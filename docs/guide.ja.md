@@ -313,7 +313,7 @@ set -g @ccm-dashboard-dock-edge 179    # 作業ペイン側の縁に引く線の
 ccm send demo "前回のレビュー結果をまとめてください"
 
 # ファイルから
-ccm send research --file /tmp/brief.md
+ccm send frontend --file /tmp/brief.md
 
 # パイプから — MCP サーバー（Gmail, GitHub 等）から直接渡すのに便利
 echo "parser リポジトリの Issue #42 の調査をお願いします" | ccm send parser --stdin -y

@@ -315,7 +315,7 @@ hints between panes registered to the same directory.
 ccm send demo "Summarize the last review cycle."
 
 # From a file
-ccm send research --file /tmp/brief.md
+ccm send frontend --file /tmp/brief.md
 
 # From a pipe — perfect for wiring up an MCP server (Gmail, GitHub, etc.)
 echo "Please investigate issue #42 in the parser repo" | ccm send parser --stdin -y

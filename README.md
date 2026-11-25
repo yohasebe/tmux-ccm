@@ -569,7 +569,7 @@ That section teaches every Claude Code session two things.
 
 ### Organize Projects by Category with tmux Sessions
 
-Use separate tmux sessions to group projects by context (e.g., work, OSS, research). `ccm add` creates project windows in your current session, while the dashboard and status bar show projects from all sessions.
+Use separate tmux sessions to group projects by context (e.g., work, OSS, hobby). `ccm add` creates project windows in your current session, while the dashboard and status bar show projects from all sessions.
 
 ```bash
 tmux new-session -s work       # Work projects
