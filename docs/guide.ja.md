@@ -665,7 +665,7 @@ ccm status --json self        # このコマンドを実行した窓
 ```json
 {
   "schema": 1,
-  "ccm_version": "0.13.0",
+  "ccm_version": "0.14.0",
   "generated_at": 1794261478,
   "hooks": {"configured": true},
   "warnings": [],
