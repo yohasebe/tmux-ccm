@@ -28,6 +28,7 @@ from ccm_constants import (
 from ccm_core import get_session, log_caught_exception, ps_snapshot, tmux_cmd, tmux_query
 from ccm_pane_state import enumerate_all_window_panes, enumerate_window_panes
 from ccm_render import (
+    bg_note,
     display_width,
     EXTERNAL_AGENT_MARK,
     external_agent_badge,
@@ -257,18 +258,12 @@ class RenderMixin:
     _BG_PREVIEW_MAX_LINES = 3
 
     def _bg_note(self, proj, now_ts):
-        """The `(bg)` note of an IDLE row, with how long the oldest of
-        the background tasks the newest Stop reported has been running
-        once that is a minute or more: `(bg 9h)`. Plain `(bg)` when no
-        task list is known (live child processes, a Stop before ccm
-        kept the list). Keeps the tasks for the preview."""
+        """The `(bg)` note of an IDLE row (`bg_note`). Keeps the tasks
+        for the preview."""
         tasks = ccm_signals.read_stop_background_tasks(
             proj.dir, session_id=proj.cached_session_id or "")
         self._bg_tasks[proj.win_target] = tasks
-        if not tasks:
-            return "(bg)"
-        age = now_ts - min(t["since"] for t in tasks)
-        return f"(bg {format_age_short(age)})" if age >= 60 else "(bg)"
+        return bg_note(tasks, now_ts)
 
     def _preview_bg_lines(self, room):
         """Lines naming the selected project's background tasks, at

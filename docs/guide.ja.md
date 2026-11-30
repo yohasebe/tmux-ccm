@@ -678,6 +678,7 @@ ccm status --json self        # このコマンドを実行した窓
       "dir_raw": "/projects/my-project",
       "state": "IDLE",
       "bg": false,
+      "bg_since": null,
       "permission_mode": "default",
       "completed_at": 1794261400,
       "branch": "main",
@@ -700,6 +701,10 @@ ccm status --json self        # このコマンドを実行した窓
   `window_id` です。
 - `permission_mode` は Claude Code が報告するモード（`default`、
   `acceptEdits`、`plan`、`auto` など）で、分からなければ `null` です。
+- `bg` は窓が `(bg)` を表示している間 true です。`bg_since` は
+  記録されたバックグラウンドの作業のうち一番古いものが始まった時刻
+  （エポック秒）で、transcript かその作業を報告した Stop から ccm が推定
+  したものです。`bg` が false のときや作業が分からないときは `null` です。
 - `completed_at` は最後のターンが完了した時刻（エポック秒）で、まだ無ければ
   `null` です。
 - `hooks.configured` は設定を読めなければ `null` です。

@@ -769,20 +769,16 @@ class TestPrintStatusColumnAlignment:
         assert "(8m)" in plain
         assert plain.index("staleproj") == 13
 
-    def test_stale_permit_suffix_dropped_to_keep_alignment(
-            self, monkeypatch, capsys):
-        """A stale-signal suffix can overflow the 12-col STATUS
-        column: `⚠ PERMIT (12m)` is 14 visible cols, and
-        pad_to_width passes overlong content through unchanged, which
-        shoved the PROJECT column (and everything after it) rightward
-        on stale rows. The age suffix is dropped rather than
-        truncated mid-number (`(1` would read as a wrong age), so
-        every row keeps the same column offsets."""
-        projects = [self._project("staleproj", "PERMIT")]
-        ts = 9_999_999
+    def _stub_status(self, monkeypatch, projects, ts, signal_age=None,
+                     tasks_by_dir=None):
         monkeypatch.setattr("time.time", lambda: ts)
-        monkeypatch.setattr(ccm_signals, "read_hook_signal",
-                            lambda d, session_id=None: (ts - 720, "PERMIT", ""))
+        monkeypatch.setattr(
+            ccm_signals, "read_hook_signal",
+            lambda d, session_id=None:
+            (ts - signal_age, "PERMIT", "") if signal_age else None)
+        monkeypatch.setattr(
+            ccm_signals, "read_stop_background_tasks",
+            lambda d, session_id=None: list((tasks_by_dir or {}).get(d, [])))
         monkeypatch.setattr(ccm_core, "build_project_list",
                             lambda fast=False: projects)
         for fn in ("hooks_log_warning", "disable_all_hooks_warning",
@@ -793,12 +789,48 @@ class TestPrintStatusColumnAlignment:
         monkeypatch.setattr(ccm_canaries, "hook_silence_warnings",
                             lambda p: [])
         monkeypatch.setattr(ccm_core, "hooks_configured", lambda: True)
+
+    def _rows(self, capsys, names):
         ccm_render.print_status()
-        row = next(line for line in capsys.readouterr().out.splitlines()
-                   if "staleproj" in line)
-        plain = _strip_ansi(row)
-        assert "(12m)" not in plain
-        assert plain.index("staleproj") == 13
+        lines = [_strip_ansi(line) for line in capsys.readouterr().out.splitlines()]
+        return {n: next(line for line in lines if f" {n} " in line) for n in names}
+
+    def test_stale_permit_age_widens_the_column_for_every_row(
+            self, monkeypatch, capsys):
+        """`⚠ PERMIT (12m)` is wider than the 12-col STATUS column: the
+        column widens for every row, so the age stays and the PROJECT
+        column starts at one offset."""
+        ts = 9_999_999
+        projects = [self._project("staleproj", "PERMIT",
+                                  directory="/w/stale"),
+                    self._project("calmproj", "IDLE", directory="/w/calm")]
+        self._stub_status(monkeypatch, projects, ts, signal_age=720)
+        rows = self._rows(capsys, ["staleproj", "calmproj"])
+        assert "⚠ PERMIT (12m)" in rows["staleproj"]
+        assert rows["staleproj"].index("staleproj") == 15
+        assert rows["calmproj"].index("calmproj") == 15
+
+    def test_bg_note_shows_the_oldest_tasks_age(self, monkeypatch, capsys):
+        """An IDLE (bg) row says how long its oldest background task has
+        run, as the dashboard does; under a minute, or with no task
+        list, it reads plain `(bg)`."""
+        ts = 9_999_999
+        projects = [
+            self._project("oldbg", "IDLE", directory="/w/old", bg_active=True),
+            self._project("newbg", "IDLE", directory="/w/new", bg_active=True),
+            self._project("nolist", "IDLE", directory="/w/none", bg_active=True),
+            self._project("quiet", "IDLE", directory="/w/quiet"),
+        ]
+        task = lambda age: {"kind": "shell", "label": "", "since": ts - age}
+        self._stub_status(monkeypatch, projects, ts, tasks_by_dir={
+            "/w/old": [task(600), task(30 * 3600)],
+            "/w/new": [task(30)],
+            "/w/quiet": [task(600)]})
+        rows = self._rows(capsys, ["oldbg", "newbg", "nolist", "quiet"])
+        assert rows["oldbg"].startswith("● IDLE (bg 1d) oldbg")
+        assert rows["newbg"].startswith("● IDLE (bg)    newbg")
+        assert rows["nolist"].startswith("● IDLE (bg)    nolist")
+        assert rows["quiet"].startswith("● IDLE         quiet")
 
     def test_overlong_name_truncated_to_column(self, monkeypatch, capsys):
         long_name = "a" * 30

@@ -437,8 +437,12 @@ def read_stop_background_tasks(project_dir: str,
     Code listed it, or [].
 
     Written by `on-stop.sh` beside `.stop-bg` while that count is
-    positive, and removed when it is not. `since` is the time a Stop
-    first reported the task. Display-only: the `(bg)` note itself is
+    positive, and removed when it is not. `since` is when the task
+    started, as the hook estimates it: kept from the previous list for
+    the same id and kind; otherwise the first readable timestamp on a
+    transcript line naming the id (normally its launch), if it is
+    positive and no later than this Stop; otherwise the time of this
+    Stop. The hook keeps the first 20 tasks only. Display-only: the `(bg)` note itself is
     decided from the count (`background_work_reported`). A missing
     or unreadable file, or an entry of the wrong shape, reads as
     nothing."""

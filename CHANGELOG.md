@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- **`ccm status` shows how long background work has run**, as `(bg 9h)` like the dashboard, and `ccm status --json` gives the estimated start time of the oldest recorded task as `bg_since`. A stale PERMIT keeps its age; the STATUS column widens instead.
+
 ## [0.14.0] - 2026-11-26
 
 ### Added

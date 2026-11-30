@@ -18,6 +18,7 @@ import time
 
 import ccm_core
 import ccm_render
+import ccm_signals
 import ccm_spool
 from ccm_constants import CCM_VERSION
 
@@ -130,6 +131,16 @@ def status_payload(projects):
     }
 
 
+def _bg_since(p):
+    """When the oldest background task of an IDLE (bg) window started,
+    None when the window has no `(bg)` or ccm keeps
+    no task list for it."""
+    if not p.bg_active:
+        return None
+    return ccm_render.bg_since(ccm_signals.read_stop_background_tasks(
+        p.dir, session_id=p.cached_session_id or ""))
+
+
 def _project(p):
     return {
         "window_id": p.window_id or None,
@@ -138,6 +149,7 @@ def _project(p):
         "dir_raw": p.dir,
         "state": p.state,
         "bg": p.bg_active,
+        "bg_since": _bg_since(p),
         "permission_mode": p.permission_mode or None,
         "completed_at": p.completed_raw,
         "branch": p.branch or None,

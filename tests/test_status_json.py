@@ -235,3 +235,31 @@ class TestStatusText:
         ccm_render.print_status()
         assert "⚠ look here" in capsys.readouterr().out
         assert ccm_json.status_payload([])["warnings"] == ["look here"]
+
+
+class TestBgSince:
+    """`bg_since`: when the oldest background task of an IDLE (bg)
+    window started, from the task list the dashboard and
+    the text table read."""
+
+    def _project(self, monkeypatch, bg_active, tasks):
+        import ccm_signals
+        monkeypatch.setattr(ccm_signals, "read_stop_background_tasks",
+                            lambda d, session_id=None: list(tasks))
+        return ccm_json._project(ccm_core.Project(
+            "s:1", "1", "one", "/d", "IDLE", bg_active=bg_active))
+
+    def test_the_oldest_tasks_start(self, monkeypatch):
+        tasks = [{"kind": "shell", "label": "", "since": 2000},
+                 {"kind": "subagent", "label": "", "since": 1000}]
+        record = self._project(monkeypatch, True, tasks)
+        assert (record["bg"], record["bg_since"]) == (True, 1000)
+
+    def test_null_without_a_task_list(self, monkeypatch):
+        record = self._project(monkeypatch, True, [])
+        assert (record["bg"], record["bg_since"]) == (True, None)
+
+    def test_null_without_bg(self, monkeypatch):
+        tasks = [{"kind": "shell", "label": "", "since": 1000}]
+        record = self._project(monkeypatch, False, tasks)
+        assert (record["bg"], record["bg_since"]) == (False, None)

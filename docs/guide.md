@@ -675,6 +675,7 @@ ccm status --json self        # the window this command runs in
       "dir_raw": "/projects/my-project",
       "state": "IDLE",
       "bg": false,
+      "bg_since": null,
       "permission_mode": "default",
       "completed_at": 1794261400,
       "branch": "main",
@@ -697,6 +698,10 @@ ccm status --json self        # the window this command runs in
   a window; `window_id` does.
 - `permission_mode` is the mode as Claude Code reports it (`default`,
   `acceptEdits`, `plan`, `auto`, …), `null` when none is known.
+- `bg` is true while the window shows `(bg)`; `bg_since` is ccm's
+  estimate of when the oldest recorded background task started (epoch
+  seconds), taken from the transcript or from the Stop that reported it.
+  It is `null` when `bg` is false or the tasks are not known.
 - `completed_at` is when the last turn completed (epoch seconds), `null`
   when none has.
 - `hooks.configured` is `null` when the settings cannot be read.

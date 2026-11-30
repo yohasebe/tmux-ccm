@@ -294,6 +294,23 @@ def format_age_short(seconds):
     return f"{seconds // 86400}d"
 
 
+def bg_since(tasks):
+    """When the oldest of `tasks` (`ccm_signals.read_stop_background_tasks`)
+    started (epoch seconds), or None for no tasks."""
+    return min((t["since"] for t in tasks), default=None)
+
+
+def bg_note(tasks, now):
+    """The `(bg)` note of an IDLE window, with how long the oldest of
+    its background `tasks` has been running once that is a minute or
+    more: `(bg 9h)`. Plain `(bg)` when no task list is known (live
+    child processes, a Stop before ccm kept the list)."""
+    since = bg_since(tasks)
+    if since is None or now - since < 60:
+        return "(bg)"
+    return f"(bg {format_age_short(now - since)})"
+
+
 def format_dir(directory, prefix_len, cols):
     d = ccm_core.shorten_home(directory)
     avail = cols - prefix_len - 4
@@ -361,6 +378,10 @@ def external_agent_badge(project):
 #: project's name it keeps beside long markers before it widens.
 PROJECT_COL_W = 20
 PROJECT_NAME_KEEP = 12
+#: `ccm status` STATUS column's usual width. A SHELL row hosting an
+#: external agent says so with the `▸name` badge beside the project
+#: name, not here, so this column stays narrow.
+STATUS_COL_W = 12
 
 def status_warnings(projects):
     """The warnings `ccm status` prints above its table, and
@@ -402,11 +423,8 @@ def print_status():
         print(f"\033[33m⚠ {warning}\033[0m")
     print()
 
-    # A SHELL row hosting an external agent says so once, with the
-    # `▸name` badge beside the project name, so this column stays narrow
-    # and no row's layout shifts for it.
-    status_w = 12
     rows = []
+    now = int(time.time())
 
     for p in projects:
         color = C_STATE.get(p.state, C_DIM)
@@ -417,28 +435,18 @@ def print_status():
         # for IDLE.
         suffix = signal_age_suffix(
             p.dir, p.state, session_id=p.cached_session_id or "")
-        bg = " (bg)" if p.bg_active else ""
-        # Pad the STATUS column by VISIBLE width (pad_to_width), not by
-        # len(): the per-state colour codes differ in length (256-colour
-        # `\033[38;5;209m` is 11 chars vs `\033[1;33m` at 7), so a
-        # len()-based width would put the PROJECT column at a
-        # different offset for BUSY/SHELL vs PERMIT/IDLE/DOWN rows.
+        bg = ""
+        if p.bg_active:
+            bg = " " + bg_note(ccm_signals.read_stop_background_tasks(
+                p.dir, session_id=p.cached_session_id or ""), now)
+        # Padded by visible width, not len(): the colour codes differ in
+        # length from state to state.
         status_text = f"{icon} {p.state}{suffix}{bg}"
-        if display_width(status_text) > status_w:
-            # pad_to_width passes overlong content through unchanged,
-            # so a stale-signal row (`⚠ PERMIT (12m)` = 14 cols) would
-            # shove every later column rightward. Drop the age suffix
-            # instead of truncating it mid-number (`(1` reads as a
-            # wrong age); the icon/colour still flags the state, and
-            # only PERMIT can overflow (BUSY + suffix fits exactly).
-            status_text = f"{icon} {p.state}"
-            suffix = bg = ""
         # `(bg)` takes the working colour: the window is IDLE, but
         # something Claude started is still running.
         status_field = (
             f"{color}{icon} {p.state}{suffix}{C_RESET}"
             f"{f'{C_BG_WORK}{bg}{C_RESET}' if bg else ''}"
-            f"{' ' * max(0, status_w - display_width(status_text))}"
         )
         # Pane-count marker `[N]` belongs to the PROJECT column.
         # Brackets dim, digit cyan to draw the eye to the count.
@@ -515,8 +523,9 @@ def print_status():
         # whole) instead of being clamped to zero padding, which
         # would let an overlong name shove every later column
         # rightward and break the table.
-        rows.append((status_field, p.name, pane_marker, pane_marker_visible_w,
-                     mode_field, branch, ports, d))
+        rows.append((status_field, display_width(status_text), p.name,
+                     pane_marker, pane_marker_visible_w, mode_field, branch,
+                     ports, d))
 
     # The PROJECT column is 20 wide, wider when a row's markers would
     # leave its name fewer than PROJECT_NAME_KEEP columns (several
@@ -524,16 +533,21 @@ def print_status():
     # so the later columns stay aligned.
     project_w = max([PROJECT_COL_W] + [
         marker_w + min(display_width(name), PROJECT_NAME_KEEP)
-        for _, name, _, marker_w, *_ in rows])
+        for _, _, name, _, marker_w, *_ in rows])
+    # The STATUS column is 12 wide, wider when a row's state carries an
+    # age (`⚠ PERMIT (12m)`, `● IDLE (bg 9h)`), so every row's later
+    # columns start at the same offset.
+    status_w = max([STATUS_COL_W] + [w for _, w, *_ in rows])
     print(f"{C_BOLD}{'STATUS':<{status_w}} {pad_to_width('PROJECT', project_w)} {'MODE':<8} {'BRANCH':<16} {'PORTS':<12} {'DIRECTORY'}{C_RESET}")
     print(f"{'------':<{status_w}} {pad_to_width('-------', project_w)} {'----':<8} {'------':<16} {'-----':<12} {'---------'}")
-    for (status_field, name, pane_marker, marker_w, mode_field, branch,
-         ports, d) in rows:
+    for (status_field, status_text_w, name, pane_marker, marker_w,
+         mode_field, branch, ports, d) in rows:
         name_avail = max(0, project_w - marker_w)
         name_text = truncate_to_width(name, name_avail)
         name_pad_w = max(0, name_avail - display_width(name_text))
         name_field = f"{name_text}{pane_marker}{' ' * name_pad_w}"
-        print(f"{status_field} {name_field} {mode_field} "
+        status_pad = " " * (status_w - status_text_w)
+        print(f"{status_field}{status_pad} {name_field} {mode_field} "
               f"{pad_to_width(branch, 16)} {pad_to_width(ports, 12)} {d}")
 
     _print_spool_summary(spool_counts)
