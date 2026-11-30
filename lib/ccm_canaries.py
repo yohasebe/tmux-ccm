@@ -1,4 +1,4 @@
-"""Runtime health canaries.
+"""Runtime canaries: checks that warn when ccm's inputs stop working.
 
 Each function returns a one-line warning string when its check
 trips, or "" when everything is fine. `ccm status`, `ccm doctor`,
