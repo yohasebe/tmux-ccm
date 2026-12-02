@@ -703,6 +703,7 @@ class Project:
         "ignored_panes", "permission_mode", "sort_key",
         "cached_session_id", "external_agents", "attention_agents",
         "busy_agents", "window_id", "completed_raw", "sidekicks",
+        "permit_where", "detect_failed",
     )
 
     def __init__(self, win_target, win_idx, name, directory, state,
@@ -710,7 +711,8 @@ class Project:
                  pane_count=1, permission_mode="", ignored_panes=0,
                  cached_session_id=None, external_agents=(),
                  attention_agents=(), busy_agents=(), window_id="",
-                 completed_raw=None, sidekicks=()):
+                 completed_raw=None, sidekicks=(), permit_where="",
+                 detect_failed=False):
         self.win_target = win_target
         self.win_idx = win_idx
         self.name = name
@@ -769,6 +771,14 @@ class Project:
         self.completed_raw = completed_raw
         # SidekickObservation per sidekick pane; () on the fast path.
         self.sidekicks = sidekicks
+        # Name of the external approval tool where this PERMIT can be
+        # answered, when nothing in the terminal can (`@ccm_permit_where`);
+        # "" otherwise. Display only.
+        self.permit_where = permit_where
+        # True when this pass's detection raised and `state` is the
+        # previous pass's, kept for display. Whatever types into the
+        # window detects it again first (`build_project_list(strict=True)`).
+        self.detect_failed = detect_failed
         self.sort_key = (STATE_PRIORITY.get(state, 4), -(completed_at or 0))
 
 
@@ -818,7 +828,8 @@ _WINDOW_FORMAT = (
     "#{@ccm_prev_state}\t#{@ccm_completed_at}\t#{window_activity}\t"
     "#{@ccm_bg_active}\t#{@ccm_session_id}\t#{@ccm-sidekick-attention}\t"
     "#{@ccm_work_clock}\t#{@ccm_work_clock_ts}\t#{@ccm_unresolved_idle}\t"
-    "#{status-interval}\t#{@ccm_restore_pending}\t#{window_id}"
+    "#{status-interval}\t#{@ccm_restore_pending}\t#{window_id}\t"
+    "#{@ccm_permit_where}\t#{@ccm-approval-dir}"
 )
 _WINDOW_FIELDS_MIN = 6  # win_target, project, dir, prev_state, completed_at, win_activity
 
@@ -923,6 +934,12 @@ def _parse_window_line(line):
         "unresolved_idle": parts[11] if len(parts) >= 12 else "",
         "status_interval": parts[12] if len(parts) >= 13 else "",
         "window_id": parts[14] if len(parts) >= 15 else "",
+        # The window's `@ccm_permit_where` and the global
+        # `@ccm-approval-dir` (a global user option resolves in every
+        # window's format, as the attention toggle above does). A row
+        # without them reads as unset: not worth a subprocess each.
+        "permit_where": parts[15] if len(parts) >= 16 else "",
+        "approval_dir": parts[16].strip() if len(parts) >= 17 else "",
     }
 
 
@@ -937,17 +954,31 @@ def _safe_int(value, default=0):
         return default
 
 
+class DetectionFailed(Exception):
+    """A window's state could not be detected (`build_project_list`
+    with `strict`)."""
+
+
 def _resolve_window_state(row, fast, panes_cache, ps_lines, own_pgid):
     """Run the per-window detection. On failure, carry forward
     `@ccm_prev_state` so a single buggy project does not freeze
     every other project's state."""
     try:
         if fast:
+            # A PERMIT only an external approval tool reports has no
+            # hook signal for the fast rules to see; while the last
+            # full pass found one, it stands until the next full pass
+            # says otherwise, even over a main-conversation hook's
+            # newer BUSY.
+            if (row["permit_where"] and row["prev_state"]
+                    and row["prev_state"] not in ("SHELL", "DOWN", "IGNORED")):
+                return "PERMIT"
             return ccm_rules.evaluate_fast(
                 row["prev_state"], row["proj_dir"],
                 session_id=row["cached_session_id"],
             )
-        return ccm_detection.detect_window_state(
+        where = []
+        state = ccm_detection.detect_window_state(
             row["win_target"], row["proj_dir"], row["prev_state"],
             panes_cache, ps_lines, own_pgid,
             prev_bg_active=bool(row["bg_active_str"]),
@@ -955,9 +986,16 @@ def _resolve_window_state(row, fast, panes_cache, ps_lines, own_pgid):
             cached_work_clock=(row["work_clock"], row["work_clock_ts"]),
             cached_unresolved_idle=row["unresolved_idle"],
             cached_status_interval=row["status_interval"],
+            approval_dir=row["approval_dir"],
+            prev_permit_where=row["permit_where"],
+            where_out=where,
         )
+        if where:
+            row["permit_where"] = where[0]
+        return state
     except Exception:
         log_caught_exception(f"build_project_list[{row['project']}]")
+        row["detect_failed"] = True
         return row["prev_state"] or "IDLE"
 
 
@@ -1293,7 +1331,7 @@ def _codex_hook_activity(strict=False):
 
 
 def build_project_list(fast=False, *, by_window=False, window_id=None,
-                       windows=None):
+                       windows=None, strict=False):
     """Build the active project list from tmux state.
 
     One Project per project directory, the first window that has it
@@ -1303,6 +1341,9 @@ def build_project_list(fast=False, *, by_window=False, window_id=None,
     other windows are neither detected, observed nor reconciled.
     `windows` is a `list-windows` output in `_WINDOW_FORMAT` the caller
     already holds, so a selection and the records come from one listing.
+    With `strict`, a window whose detection failed raises
+    `DetectionFailed` instead of carrying its previous state forward:
+    for a caller about to act on the state rather than show it.
 
     Two paths:
       - fast=True  → statusline path. Uses `@ccm_prev_state` plus a
@@ -1379,6 +1420,8 @@ def build_project_list(fast=False, *, by_window=False, window_id=None,
         state = _resolve_window_state(
             row, fast, panes_cache, ps_lines, own_pgid,
         )
+        if strict and row.get("detect_failed"):
+            raise DetectionFailed(row["project"])
 
         proj_dir = row["proj_dir"]
         branch = read_cache_file(CCM_GIT_CACHE_DIR, proj_dir) if proj_dir else ""
@@ -1448,6 +1491,8 @@ def build_project_list(fast=False, *, by_window=False, window_id=None,
             window_id=row["window_id"],
             completed_raw=completed_at or None,
             sidekicks=tuple(observations),
+            permit_where=(row["permit_where"] or "") if state == "PERMIT" else "",
+            detect_failed=bool(row.get("detect_failed")),
         ))
 
     projects.sort(key=lambda p: p.sort_key)

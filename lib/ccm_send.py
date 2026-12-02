@@ -151,7 +151,7 @@ def _start_composer_ready(pane_target):
 
 
 def _wait_for_target_idle(project_name, timeout_sec=None,
-                          progress=False, pane_target=None):
+                          progress=False, pane_target=None, window_id=None):
     """Poll the named project until its detected state is IDLE,
     or return the last observed non-IDLE state at timeout.
 
@@ -173,6 +173,10 @@ def _wait_for_target_idle(project_name, timeout_sec=None,
     per second while waiting, so an operator running an
     interactive `ccm send --start` knows something is happening
     rather than staring at a frozen terminal until the timeout.
+
+    With `window_id`, only that window is polled, and it must still
+    be registered as `project_name` (else `DOWN`): a second window of
+    a directory, which the full list shows once, is waited on itself.
     """
     if timeout_sec is None:
         timeout_sec = START_WAIT_SEC
@@ -183,10 +187,22 @@ def _wait_for_target_idle(project_name, timeout_sec=None,
     ready_since = None
     while time.time() < deadline:
         time.sleep(0.5)
-        projects = ccm_core.build_project_list(fast=False)
-        target = next((p for p in projects if p.name == project_name), None)
+        if window_id:
+            projects = ccm_core.build_project_list(
+                fast=False, window_id=window_id)
+            target = next((p for p in projects
+                           if p.window_id == window_id), None)
+            if target is not None and target.name != project_name:
+                target = None
+        else:
+            projects = ccm_core.build_project_list(fast=False)
+            target = next((p for p in projects if p.name == project_name), None)
         if target is None:
             return "DOWN"
+        if target.detect_failed:
+            ready_since = None
+            last_state = "STARTING"
+            continue
         last_state = target.state
         if last_state in ("PERMIT", "DOWN"):
             return last_state
@@ -456,6 +472,26 @@ def _resolve_claude_pane_strict(win_target):
     return None
 
 
+def _detect_own_window(win_target, window_id, name):
+    """The Project of the window `window_id` (shown as `win_target`),
+    detected on its own and successfully, and still registered as
+    `name` when that is given; exits the send otherwise."""
+    try:
+        own = (ccm_core.build_project_list(
+            fast=False, window_id=window_id, strict=True)
+            if window_id else [])
+    except ccm_core.DetectionFailed:
+        own = []
+    if len(own) != 1 or own[0].window_id != window_id:
+        ccm_core.ccm_die(
+            f"Cannot read the state of window {win_target} — send refused.")
+    if name is not None and own[0].name != name:
+        ccm_core.ccm_die(
+            f"Window {win_target} now holds {own[0].name}, not {name} — "
+            "send refused.")
+    return own[0]
+
+
 def _resolve_delivery_pane(win_target):
     """Return `(pane_target, active_cmd)` for the pane that should
     receive the keystrokes.
@@ -514,6 +550,23 @@ def _resolve_delivery_pane(win_target):
     )
 
 
+def _window_id_of(target):
+    """tmux's `#{window_id}` for a pane or window target; "" when it
+    cannot be read (the target is gone, or tmux did not answer)."""
+    if target.startswith("@"):
+        return target
+    return ccm_core.tmux_cmd(
+        "display-message", "-p", "-t", target, "#{window_id}")
+
+
+def pane_in_window(pane_id, window):
+    """Whether pane `pane_id` is in `window` (a window id, or any
+    window target) now, by tmux's own answer; False when either
+    cannot be read."""
+    here = _window_id_of(pane_id)
+    return bool(here) and here == _window_id_of(window)
+
+
 def _recheck_delivery_state(win_target, pane_target):
     """Re-detect the delivery pane's raw state immediately before
     typing (TOCTOU guard).
@@ -529,18 +582,21 @@ def _recheck_delivery_state(win_target, pane_target):
     cost is one ps snapshot + one list-panes + up to two capture-pane
     calls, negligible for a user-invoked command.
 
-    Returns the raw state, or None when the pane can no longer be
-    enumerated (tmux hiccup — includes the case where delivery
-    resolution already fell back to the window target). None fails
-    OPEN: refusing on a transient tmux error would break ordinary
-    sends."""
+    Returns the raw state, or None when delivery resolution already
+    fell back to the window target (no pane was pinned), or when a
+    pinned pane missing from the window's pane list is confirmed in
+    the window by its own id (its screen is then not read). None fails
+    OPEN: refusing there would break ordinary sends. `"UNPLACED"`
+    when a pinned pane is not shown in the window and tmux does not
+    confirm it is there: a pane id follows its pane, so typing to it
+    could reach another window."""
     ps_lines = ccm_core.ps_snapshot().strip().split("\n")
-    pane = next(
-        (p for p in enumerate_window_panes(win_target, ps_lines)
-         if p.pane_id == pane_target),
-        None,
-    )
+    panes = enumerate_window_panes(win_target, ps_lines)
+    pane = next((p for p in panes if p.pane_id == pane_target), None)
     if pane is None:
+        if pane_target.startswith("%") and not pane_in_window(
+                pane_target, win_target):
+            return "UNPLACED"
         return None
     return detect_pane_state(
         pane.pane_pid, pane.pane_id, ps_lines, str(os.getpgrp()),
@@ -757,6 +813,9 @@ def cmd_send(args):
     # Resolve target window
     session = ccm_core.require_session()
 
+    # The registered name the window must carry: the target, unless
+    # it was given as a window index.
+    wanted = None
     if target.startswith("#"):
         idx = target[1:]
     else:
@@ -771,12 +830,32 @@ def cmd_send(args):
                 idx = target
             else:
                 ccm_core.ccm_die(f"Project not found: {target}")
+        else:
+            wanted = target
 
     win_target = f"{session}:{idx}"
 
     # Look up project state from the current ccm scan
     projects = ccm_core.build_project_list(fast=False)
     matched = next((p for p in projects if p.win_target == win_target), None)
+    # The window this send is about, by its id: every later step reads
+    # and types into that window, even if windows are renumbered.
+    target_id = matched.window_id if matched else ""
+    if matched is None:
+        approval = ccm_signals.approval_dir_checked()
+        if approval is None:
+            ccm_core.ccm_die(
+                f"Cannot read the state of window {win_target} — send refused.")
+        target_id = ccm_core.tmux_cmd(
+            "display-message", "-p", "-t", win_target, "#{window_id}")
+        if not target_id:
+            ccm_core.ccm_die(
+                f"Cannot read the state of window {win_target} — send refused.")
+    if matched is None and approval:
+        # With an external approval tool's report in play, a sibling's
+        # state says nothing about this window's own waiting requests:
+        # run detection for this window itself.
+        matched = _detect_own_window(win_target, target_id, wanted)
     project_name = matched.name if matched else None
     if matched is None:
         # A second window registered against the SAME directory is
@@ -795,9 +874,9 @@ def cmd_send(args):
         # refused without --start (pinned by
         # test_send_same_dir_second_window_sibling_shell_refused).
         proj_tag = ccm_core.tmux_cmd(
-            "show-option", "-w", "-t", win_target, "-qv", "@ccm_project")
+            "show-option", "-w", "-t", target_id, "-qv", "@ccm_project")
         dir_tag = ccm_core.tmux_cmd(
-            "show-option", "-w", "-t", win_target, "-qv", "@ccm_dir")
+            "show-option", "-w", "-t", target_id, "-qv", "@ccm_dir")
         if proj_tag and dir_tag:
             canonical = ccm_core.canonical_dir(dir_tag)
             matched = next(
@@ -813,6 +892,15 @@ def cmd_send(args):
                 project_name = proj_tag
     if matched is None:
         ccm_core.ccm_die(f"Window is not a registered ccm project: {win_target}")
+    if wanted is not None and project_name != wanted:
+        ccm_core.ccm_die(
+            f"Window {win_target} now holds {project_name}, not {wanted} — "
+            "send refused.")
+    if matched.detect_failed:
+        # This pass could not detect the window and its state is the
+        # previous pass's, kept for display: detect it again on its own.
+        matched = _detect_own_window(win_target, target_id, project_name)
+    window_ref = target_id or win_target
 
     state = matched.state
 
@@ -820,7 +908,7 @@ def cmd_send(args):
     # gating state above is a window aggregate; delivery must go to
     # the claude-hosting pane (or, for SHELL windows, the active
     # pane where --start will launch). See _resolve_delivery_pane.
-    pane_target, active_cmd = _resolve_delivery_pane(win_target)
+    pane_target, active_cmd = _resolve_delivery_pane(window_ref)
 
     # A PERMIT made only by a subagent's waiting request leaves the
     # main conversation's input box as its screen shows it: the
@@ -829,7 +917,7 @@ def cmd_send(args):
     subagent_permit = False
     if state == "PERMIT" and ccm_signals.permit_is_subagent_only(
             matched.dir, matched.cached_session_id or ""):
-        screen = _recheck_delivery_state(win_target, pane_target)
+        screen = _recheck_delivery_state(window_ref, pane_target)
         if screen in ("IDLE", "BUSY"):
             state = screen
             subagent_permit = True
@@ -936,7 +1024,7 @@ def cmd_send(args):
         # message will now go to — the pane chosen here can differ
         # from the one checked at the top.
         result = ccm_window.launch_claude(
-            win_target, honour_setting=False,
+            window_ref, honour_setting=False,
             exclude_pane=caller_pane or None)
         if result.outcome == ccm_window.LAUNCHED:
             ccm_core.ccm_info(f"Starting Claude in {project_name}...")
@@ -952,7 +1040,7 @@ def cmd_send(args):
             # fallback here: the self-delivery guard below and the
             # final state check before typing both key on a pane id,
             # and a window target would slip past both.
-            pane_target = _resolve_claude_pane_strict(win_target)
+            pane_target = _resolve_claude_pane_strict(window_ref)
             if pane_target is None:
                 ccm_core.ccm_die(
                     f"Claude was found running in {project_name} a moment "
@@ -989,6 +1077,7 @@ def cmd_send(args):
         interactive_wait = sys.stdout.isatty()
         ready_state = _wait_for_target_idle(
             project_name, progress=interactive_wait, pane_target=pane_target,
+            window_id=target_id or None,
         )
         if ready_state != "IDLE":
             tail = ccm_core.tmux_cmd(
@@ -1059,7 +1148,11 @@ def cmd_send(args):
     # be typed into the permission dialog). A None result (pane no
     # longer enumerable) fails open, matching the delivery-pane
     # resolution fallback.
-    rechecked = _recheck_delivery_state(win_target, pane_target)
+    rechecked = _recheck_delivery_state(window_ref, pane_target)
+    if rechecked == "UNPLACED":
+        ccm_core.ccm_die(
+            f"The pane chosen in {project_name} could not be confirmed in "
+            "its window — nothing sent. Retry.")
     if rechecked is None and subagent_permit:
         # The screen let this past a PERMIT; with the screen unreadable
         # now, nothing says a dialog has not appeared since.

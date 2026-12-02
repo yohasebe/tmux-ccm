@@ -425,7 +425,7 @@ class TestSubagentRequestNotification:
         monkeypatch.setattr(inject_status, "periodic_autosave", lambda: None)
         monkeypatch.setattr(inject_status, "auto_exit_idle", lambda p: None)
         monkeypatch.setattr(inject_status.ccm_spool, "reconcile_spools",
-                            lambda p: None)
+                            lambda p, registry=None: None)
         monkeypatch.setattr(inject_status, "signal_age_suffix",
                             lambda d, s, session_id=None: "")
         sent = []

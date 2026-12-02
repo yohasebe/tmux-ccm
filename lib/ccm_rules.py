@@ -121,6 +121,15 @@ class DetectionContext:
     agent_ts: int = 0
     # Time of a subagent's open permission request, or 0.
     agent_permit_ts: int = 0
+    # The external approval tool's name when it reports a subagent
+    # request of one of this window's sessions waiting for the user
+    # there (`ccm_approval.waiting_where`), else None. Makes the
+    # window PERMIT on its own, like `agent_permit_ts`.
+    external_wait: Optional[str] = None
+    # The main conversation's own signal is a PERMIT.
+    main_permit: bool = False
+    # `@ccm_permit_where` as the previous pass stored it.
+    prev_permit_where: str = ""
     # The main conversation's latest Stop reported background work
     # still outstanding (a background agent or command, or a
     # scheduled cron). Never decides the state: it adds the `(bg)`

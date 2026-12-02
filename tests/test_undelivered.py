@@ -99,7 +99,7 @@ def test_spool_unchanged_submission_is_held(monkeypatch, clock):
     msg_id, _ = ccm_spool.enqueue("demo", "sender", "Please reply only OK.")
     monkeypatch.setattr(ccm_spool, "_deliverable_pane", lambda w: ("%1", None))
     body = []
-    monkeypatch.setattr(ccm_send, "_type_body", lambda p, lines: body.extend(lines))
+    monkeypatch.setattr(ccm_send, "_type_body", lambda p, lines, **k: body.extend(lines))
     monkeypatch.setattr(ccm_send, "_send_keys", lambda *a, **k: None)
     monkeypatch.setattr(ccm_send, "capture_composer_snapshot", lambda p: (composer_screen("❯ " + "\n".join(body)), None))
     pdir = Path(ccm_spool.SPOOL_ROOT) / "demo"

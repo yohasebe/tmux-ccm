@@ -613,7 +613,10 @@ def _deliver(project, pdir, msg_names):
                       os.path.join(pdir, sub, name) if sub else src)
 
     try:
-        pane_id, _reason = _deliverable_pane(project.win_target)
+        # The window by its id: the one settled for this queue, even
+        # if windows were renumbered since the list was read.
+        pane_id, _reason = _deliverable_pane(
+            project.window_id or project.win_target)
         if pane_id is None:
             _file(None)
             return False
@@ -662,9 +665,16 @@ def _deliver(project, pdir, msg_names):
             claimed.pop()
             items.pop()
         text = compose()
+        # The pane was chosen before the bodies were read; it must still
+        # be in the settled window when the first key goes.
+        if project.window_id and not ccm_send.pane_in_window(
+                pane_id, project.window_id):
+            _file(None)
+            return False
         ccm_send._send_keys(pane_id, "-X", "cancel", label="spool-pre-cancel")
-        ccm_send._type_body(pane_id, text.split("\n"))
-        ccm_send._send_keys(pane_id, "Enter", label="spool-submit")
+        ccm_send._type_body(pane_id, text.split("\n"), checked=True)
+        ccm_send._send_keys(pane_id, "Enter", label="spool-submit",
+                            checked=True)
         if ccm_send.held_after_submit(pane_id, message=text):
             # Typed and submitted, and the session is holding it for
             # its user to confirm (a prompt it rewrote). Recording it
@@ -690,7 +700,49 @@ def _deliver(project, pdir, msg_names):
         return False
 
 
-def reconcile_spools(projects):
+_UNREAD = object()
+
+
+def registered_windows():
+    """`{registered name: {window id, ...}}` for every ccm window on
+    the server (a window linked into several sessions once), or None
+    when tmux could not be asked."""
+    raw = ccm_core.tmux_query(
+        "list-windows", "-a", "-F", "#{window_id}\t#{@ccm_project}")
+    if raw is None:
+        return None
+    out = {}
+    for line in raw.split("\n"):
+        wid, _, name = line.partition("\t")
+        if wid and name:
+            out.setdefault(name, set()).add(wid)
+    return out
+
+
+def resolve_window(window_id, name):
+    """The Project of window `window_id`, detected on its own, when it
+    is still registered as `name` and its detection succeeded; else
+    None."""
+    try:
+        found = ccm_core.build_project_list(
+            fast=False, window_id=window_id, strict=True)
+    except ccm_core.DetectionFailed:
+        return None
+    if (len(found) != 1 or found[0].name != name
+            or found[0].window_id != window_id):
+        return None
+    return found[0]
+
+
+def _still_registered(registry, name, project):
+    """Whether `name` is still registered on exactly one window, and
+    that is `project`'s."""
+    windows = registry()
+    return (windows is not None
+            and windows.get(name, set()) == {project.window_id})
+
+
+def reconcile_spools(projects, registry=None, resolve=resolve_window):
     """One delivery pass over every project spool.
 
     Called from the `inject-status` full pass (periodic, under its
@@ -699,6 +751,19 @@ def reconcile_spools(projects):
     closed. Per project: expire first, then deliver the oldest waiting
     messages as one prompt (`_batch`, `_deliver`), and only to a
     project that currently reads IDLE.
+
+    A queue names its project, not a window. With `registry` (called
+    once a pass when some queue has messages, and once more for each
+    queue about to be delivered: see `registered_windows`), a queue is
+    delivered only when exactly one window is registered under its
+    name, both when the pass reaches it and again under its lock just
+    before typing, and to that window: the
+    list's Project when it is that window, else `resolve(window_id,
+    name)` (a second window of a directory, which the list shows
+    once). A name on two windows, or none, holds its messages, and so
+    does a window whose detection failed this pass and again on its
+    own. A queue that was empty when the pass reached it waits for
+    the next pass.
     """
     root = SPOOL_ROOT
     if not os.path.isdir(root):
@@ -712,6 +777,7 @@ def reconcile_spools(projects):
     except OSError:
         return
     now = time.time()
+    windows = _UNREAD
     senders = _sender_projects(by_name)
     for entry in entries:
         if entry.endswith(".lock"):
@@ -720,6 +786,25 @@ def reconcile_spools(projects):
         if not os.path.isdir(pdir):
             continue
         project = by_name.get(entry)
+        # Only a queue whose window was settled here is delivered this
+        # pass; one that fills after this check waits for the next.
+        settled = True
+        if registry is not None:
+            settled = bool(_pending(pdir))
+            if settled:
+                if windows is _UNREAD:
+                    windows = registry()
+                ids = (windows.get(entry, set()) if windows is not None
+                       else set())
+                if len(ids) != 1:
+                    project = None
+                else:
+                    (window_id,) = ids
+                    if (project is None or project.window_id != window_id
+                            or project.detect_failed):
+                        project = resolve(window_id, entry)
+        elif project is not None and project.detect_failed:
+            project = None
         state = _delivery_state(project)
         try:
             note_pass(pdir, state, now)
@@ -727,7 +812,7 @@ def reconcile_spools(projects):
         except Exception:
             ccm_core.log_caught_exception("spool-expire")
         pending = _pending(pdir)
-        if not pending:
+        if not pending or not settled:
             continue
         if state != "IDLE":
             continue
@@ -737,7 +822,8 @@ def reconcile_spools(projects):
             # Re-list inside the lock; the first pass's view may be
             # stale by the time the lock is taken.
             pending = _pending(pdir)
-            if pending:
+            if pending and (registry is None
+                            or _still_registered(registry, entry, project)):
                 _deliver(project, pdir, _batch(pdir, pending))
         finally:
             _release_lock(pdir)

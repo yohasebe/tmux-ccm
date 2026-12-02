@@ -7,9 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- **`@ccm-approval-dir`** names the directory where a tool that answers permission requests outside the terminal reports subagent requests waiting for you. While it reports one, the window stays PERMIT, and the dashboard and `ccm status` show the tool's name after PERMIT when ccm finds no dialog on screen and no PERMIT of the main conversation.
+
 ### Changed
 
 - **`ccm status` shows how long background work has run**, as `(bg 9h)` like the dashboard, and `ccm status --json` gives the estimated start time of the oldest recorded task as `bg_since`. A stale PERMIT keeps its age; the STATUS column widens instead.
+
+### Fixed
+
+- **Messages queued for the second window of a directory are delivered** once that window is idle. Messages for a name that two windows carry wait instead of going to either.
 
 ## [0.14.0] - 2026-11-26
 

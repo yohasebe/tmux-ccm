@@ -36,6 +36,7 @@ from ccm_render import (
     format_age_short,
     format_dir,
     format_elapsed,
+    permit_where_note,
     signal_age_suffix,
     spool_expired_warning,
     truncate_to_width,
@@ -797,6 +798,8 @@ class RenderMixin:
                     suffix_str = signal_age_suffix(
                         proj.dir, proj.state,
                         session_id=proj.cached_session_id or "").strip()
+                    suffix_str = " ".join(
+                        x for x in (suffix_str, permit_where_note(proj)) if x)
                     pane_marker = f"[{proj.pane_count}]" if proj.pane_count > 1 else ""
                     # Permission-mode badge `{label}`. The everyday
                     # default (`manual`) is suppressed to keep rows

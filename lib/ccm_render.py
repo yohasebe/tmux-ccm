@@ -194,6 +194,14 @@ C_STATE = {
 SIGNAL_STALE_DISPLAY_THRESHOLD = JSONL_HOOK_GAP_TOLERANCE  # seconds
 
 
+def permit_where_note(project):
+    """"· <tool>" for a PERMIT that only an external approval tool can
+    answer (`Project.permit_where`), else "". Shown after the state so
+    the user knows the dialog is not in the terminal."""
+    where = getattr(project, "permit_where", "")
+    return f"· {where}" if project.state == "PERMIT" and where else ""
+
+
 def signal_age_suffix(project_dir, state, session_id=None):
     """Returns a parenthesised stale-signal age (e.g. " (8m)") when
     the hook signal for this project is old enough to be worth
@@ -441,6 +449,9 @@ def print_status():
                 p.dir, session_id=p.cached_session_id or ""), now)
         # Padded by visible width, not len(): the colour codes differ in
         # length from state to state.
+        where = permit_where_note(p)
+        if where:
+            suffix += " " + where
         status_text = f"{icon} {p.state}{suffix}{bg}"
         # `(bg)` takes the working colour: the window is IDLE, but
         # something Claude started is still running.

@@ -632,7 +632,7 @@ def test_hook_main_caps_payload(monkeypatch):
 
 def test_periodic_spool_driver_delivers_typed_notice(world):
     world['emit']()
-    ccm_spool.reconcile_spools([SimpleNamespace(name='demo', state='IDLE')])
+    ccm_spool.reconcile_spools([SimpleNamespace(name='demo', state='IDLE', detect_failed=False)])
     assert records()[0]['status'] == 'delivered'
 
 

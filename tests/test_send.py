@@ -21,6 +21,7 @@ def _is_launch(call):
     return bool(call) and call[0] == "send-keys" and any(
         cmd in call for cmd in ccm_constants.LAUNCH_COMMANDS)
 import ccm_send
+import ccm_signals
 
 
 def composer_screen(*composer_rows, scrollback=True):
@@ -304,6 +305,7 @@ class TestCmdSend:
             ccm_core, "build_project_list", lambda fast=False: [sibling],
         )
         monkeypatch.setattr(ccm_core, "ps_snapshot", lambda: "")
+        monkeypatch.setattr(ccm_signals, "approval_dir_checked", lambda: "")
         monkeypatch.setattr("sys.stdin.isatty", lambda: False)
         monkeypatch.setattr("sys.stdout.isatty", lambda: False)
 
@@ -313,6 +315,8 @@ class TestCmdSend:
                     return "dup"
                 if "@ccm_dir" in args:
                     return "/tmp/shared"
+            if args[0] == "display-message" and "#{window_id}" in args:
+                return "@9"
             return ""
         return fake_tmux
 
@@ -325,8 +329,9 @@ class TestCmdSend:
         with patch("ccm_core.tmux_cmd", side_effect=fake_tmux) as mock_tmux:
             ccm_send.cmd_send(["dup", "hello"])
         calls = self._tmux_calls(mock_tmux)
-        # Delivery targets the SECOND window (0:9), not the sibling.
-        assert ("send-keys", "-t", "0:9", "-l", "--", "hello") in calls
+        # Delivery targets the SECOND window (@9, shown as 0:9), not
+        # the sibling.
+        assert ("send-keys", "-t", "@9", "-l", "--", "hello") in calls
 
     def test_send_same_dir_second_window_gated_by_sibling_state(
         self, monkeypatch, capsys
@@ -1336,8 +1341,12 @@ class TestSendSelfDeliveryGuard:
         else:
             monkeypatch.setenv("TMUX_PANE", caller_pane)
         calls = []
-        monkeypatch.setattr(ccm_core, "tmux_cmd",
-                            lambda *a: calls.append(a) or "")
+        # Every pane and the window answer as window @5.
+        monkeypatch.setattr(
+            ccm_core, "tmux_cmd",
+            lambda *a: calls.append(a) or (
+                "@5" if a[:1] == ("display-message",) and "#{window_id}" in a
+                else ""))
         return calls
 
     def test_sending_to_own_pane_is_refused(self, monkeypatch, capsys):

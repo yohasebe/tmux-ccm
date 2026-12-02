@@ -703,7 +703,8 @@ def _inject_status_impl(force_fast=False):
         # auto-exit: a session with a pending message is about to be
         # used, and delivering it flips the session to BUSY, which
         # auto-exit then leaves alone.
-        ccm_spool.reconcile_spools(projects)
+        ccm_spool.reconcile_spools(
+            projects, registry=ccm_spool.registered_windows)
 
         # Auto-exit idle sessions
         auto_exit_idle(projects)

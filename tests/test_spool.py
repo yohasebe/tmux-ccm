@@ -35,9 +35,10 @@ def spool_root(tmp_path, monkeypatch):
 
 
 def _project(name="demo", state="IDLE", win_target="0:5", directory="",
-             session_id=""):
+             session_id="", window_id="", detect_failed=False):
     return SimpleNamespace(name=name, state=state, win_target=win_target,
-                           dir=directory, cached_session_id=session_id)
+                           dir=directory, cached_session_id=session_id,
+                           window_id=window_id, detect_failed=detect_failed)
 
 
 def _pending(root, project="demo"):
@@ -292,7 +293,7 @@ class TestExpiry:
         monkeypatch.setattr(ccm_spool, "_deliverable_pane",
                             lambda w: ("%51", None))
         monkeypatch.setattr(ccm_send, "_type_body",
-                            lambda t, lines: delivered.append(lines))
+                            lambda t, lines, **k: delivered.append(lines))
         monkeypatch.setattr(ccm_send, "_send_keys", lambda *a, **k: None)
         ccm_spool.reconcile_spools([_project(state="IDLE")])
         assert not delivered, "expired message must not be delivered"
@@ -357,7 +358,7 @@ class TestReconcileDelivery:
         monkeypatch.setattr(ccm_spool, "_deliverable_pane",
                             lambda w: deliverable)
         monkeypatch.setattr(ccm_send, "_type_body",
-                            lambda t, lines: typed.extend(lines))
+                            lambda t, lines, **k: typed.extend(lines))
         monkeypatch.setattr(ccm_send, "_send_keys",
                             lambda *a, **k: keys.append(a))
         monkeypatch.setattr(ccm_send, "held_after_submit",
@@ -747,7 +748,7 @@ class TestReconcileDelivery:
         monkeypatch.setattr(ccm_send, "composer_capacity",
                             lambda pane: (200, 100))
 
-        def boom(_t, _lines):
+        def boom(_t, _lines, **_k):
             raise RuntimeError("simulated crash mid-typing")
         monkeypatch.setattr(ccm_send, "_type_body", boom)
         monkeypatch.setattr(ccm_core, "log_caught_exception",
@@ -777,7 +778,7 @@ class TestBatchHeldOnScreen:
                             if a[0] == "display-message" else "")
         typed = []
         monkeypatch.setattr(ccm_send, "_type_body",
-                            lambda t, lines: typed.extend(lines))
+                            lambda t, lines, **k: typed.extend(lines))
 
         def capture(pane):
             rows = composer_after_enter(typed)
@@ -1251,7 +1252,7 @@ class TestPausedAging:
         pdir, name = _aged_message(spool_root, 10)
         delivered = []
         monkeypatch.setattr(ccm_spool, "_deliverable_pane", lambda w: ("%51", None))
-        monkeypatch.setattr(ccm_send, "_type_body", lambda t, lines: delivered.append(lines))
+        monkeypatch.setattr(ccm_send, "_type_body", lambda t, lines, **k: delivered.append(lines))
         monkeypatch.setattr(ccm_send, "_send_keys", lambda *a, **k: None)
         monkeypatch.setattr(ccm_send, "held_after_submit", lambda *a, **k: None)
         for _ in range(200):  # 20-second passes for over an hour
@@ -1272,7 +1273,7 @@ class TestSubagentOnlyPermit:
         pdir, name = _aged_message(spool_root, 10)
         delivered = []
         monkeypatch.setattr(ccm_spool, "_deliverable_pane", lambda w: pane)
-        monkeypatch.setattr(ccm_send, "_type_body", lambda t, lines: delivered.append(lines))
+        monkeypatch.setattr(ccm_send, "_type_body", lambda t, lines, **k: delivered.append(lines))
         monkeypatch.setattr(ccm_send, "_send_keys", lambda *a, **k: None)
         monkeypatch.setattr(ccm_send, "held_after_submit", lambda *a, **k: None)
         asked = []

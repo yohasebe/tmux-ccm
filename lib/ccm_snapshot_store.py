@@ -19,6 +19,7 @@ import ccm_core
 import ccm_detection
 import ccm_pane_state
 import ccm_roles
+import ccm_signals
 
 
 WINDOW_FIELDS = ('session_id', 'window_id', 'window_index', '@ccm_project',
@@ -46,7 +47,9 @@ def _query(command, fields, target=None):
     return rows
 
 
-def _inventory():
+def _inventory(every_pane=None):
+    # With `every_pane` (a list), the unfiltered pane rows of the same
+    # listing are added to it.
     windows = [w for w in _query('list-windows', WINDOW_FIELDS) if w['@ccm_project']]
     if len({w['session_id'] for w in windows}) > 1:
         raise SnapshotError('Multiple managed sessions are not supported; snapshot unchanged')
@@ -55,7 +58,10 @@ def _inventory():
     ids = [w['window_id'] for w in windows]
     if len(set(ids)) != len(ids):
         raise SnapshotError('Linked project windows are not supported; snapshot unchanged')
-    panes = [p for p in _query('list-panes', PANE_FIELDS) if p['window_id'] in ids]
+    listed = _query('list-panes', PANE_FIELDS)
+    if every_pane is not None:
+        every_pane.extend(listed)
+    panes = [p for p in listed if p['window_id'] in ids]
     return windows, panes
 
 
@@ -237,22 +243,32 @@ def validate(data):
     return data
 
 
-def _observed_state(w, panes, ps_lines):
+def _pane_cache(every_pane):
+    # Detection's pane rows for every pane on the server but ccm's docked
+    # dashboard, as the full detection pass lists them, keyed by window
+    # id, so a session id is placed among all of them at once.
+    return [(p['window_id'], p['pane_pid'], p['pane_id'], p['pane_current_command'],
+             p['pane_active'], p['pane_height'], p['@ccm_ignore'])
+            for p in every_pane if p['@ccm_dock'] != '1']
+
+
+def _observed_state(w, cache, ps_lines):
     # Resolve without apply_actions: preparing a checkpoint sends no keys,
     # clears no ignore markers and does not alter the state detector's caches.
-    cache = [(w['window_id'], p['pane_pid'], p['pane_id'], p['pane_current_command'],
-              p['pane_active'], p['pane_height'], p['@ccm_ignore']) for p in panes]
     ctx = ccm_detection.build_detection_context(
-        w['window_id'], w['@ccm_dir'], w['@ccm_prev_state'], cache, ps_lines, str(os.getpgrp()), write_session_cache=False)
+        w['window_id'], w['@ccm_dir'], w['@ccm_prev_state'], cache, ps_lines, str(os.getpgrp()),
+        write_session_cache=False, approval_dir=ccm_signals.approval_dir())
     return ccm_detection.resolve_state_from_context(ctx, w['@ccm_dir'])[0]
 
 
 def collect(name, sealed=False):
-    before = _inventory()
+    every_pane = []
+    before = _inventory(every_pane)
     windows, panes = before
     if not windows:
         raise EmptySnapshot('No active projects to save; snapshot unchanged')
     ps_lines = ccm_core.ps_snapshot().splitlines()
+    cache = _pane_cache(every_pane) if sealed else []
     if not ps_lines:
         raise SnapshotError('Cannot read process inventory; snapshot unchanged')
     projects, interrupted, observed_roles = [], [], []
@@ -313,7 +329,7 @@ def collect(name, sealed=False):
                                      'height': int(w['window_height']), 'index': int(w['window_index']),
                                      'zoomed': w['window_zoomed_flag'] == '1', 'panes': saved,
                                      'active_slot': active[0], 'primary_claude_slot': primary}})
-        state = _observed_state(w, wp, ps_lines) if sealed else w['@ccm_prev_state']
+        state = _observed_state(w, cache, ps_lines) if sealed else w['@ccm_prev_state']
         if state in ('PERMIT', 'BUSY'):
             interrupted.append({'name': w['@ccm_project'], 'state': state})
     if _inventory() != before:

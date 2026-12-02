@@ -51,9 +51,11 @@ keeping test mocks routed via `ccm_core` reachable.
 import json
 import os
 import re
+import time
 from collections import OrderedDict
 from typing import Optional, Tuple
 
+import ccm_approval
 import ccm_core  # late-bound for tmux_cmd / md5_hash / CCM_HOOK_DIR / etc.
 
 
@@ -191,6 +193,41 @@ def permit_is_subagent_only(project_dir, session_id: Optional[str] = None) -> bo
     if session_id is None or (signal is not None and signal[1] == "PERMIT"):
         return False
     return read_agent_permit(project_dir, session_id=session_id) is not None
+
+
+_APPROVAL_DIR = (0.0, "")
+
+
+def approval_dir() -> str:
+    """The `@ccm-approval-dir` value, or "" when unset, for callers
+    that have not read it with the window list. Read at most once a
+    second."""
+    global _APPROVAL_DIR
+    at, value = _APPROVAL_DIR
+    now = time.monotonic()
+    if not at or now - at >= 1.0:
+        value = (ccm_core.tmux_cmd(
+            "show-option", "-gqv", ccm_approval.APPROVAL_DIR_OPTION) or "").strip()
+        _APPROVAL_DIR = (now, value)
+    return value
+
+
+def approval_dir_checked():
+    """The `@ccm-approval-dir` value read now, "" when unset, or None
+    when tmux could not be asked: for a caller that must not take a
+    failed read for "unset"."""
+    value = ccm_core.tmux_query(
+        "show-option", "-gqv", ccm_approval.APPROVAL_DIR_OPTION)
+    return None if value is None else value.strip()
+
+
+def main_signal_state(project_dir, session_id: str) -> str:
+    """The state of the main conversation's own signal for
+    `session_id` (`SHELL` once its `SessionEnd` has run), or ""."""
+    if not project_dir or not session_id:
+        return ""
+    signal, _sid = _read_main_signal(project_dir, session_id)
+    return signal[1] if signal is not None else ""
 
 
 # ─── Notify marker ───

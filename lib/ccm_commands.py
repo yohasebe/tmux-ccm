@@ -314,7 +314,7 @@ def cmd_unregister(name):
     tags = ["automatic-rename", "@ccm_project", "@ccm_dir", "@ccm_orig_name",
             "@ccm_prev_state", "@ccm_completed_at",
             "@ccm_state_icon", "@ccm_state_color",
-            "@ccm_shell_history"]
+            "@ccm_shell_history", "@ccm_permit_where"]
     cmds = [("set-option", "-wt", win_target, "-u", tag) for tag in tags]
     ccm_core.tmux_batch(*cmds)
 
@@ -650,6 +650,7 @@ _RESET_WINDOW_OPTIONS = (
     "@ccm_completed_at",
     "@ccm_shell_history",
     "@ccm_bg_active",
+    "@ccm_permit_where",
 )
 
 
@@ -1462,20 +1463,11 @@ def cmd_debug_trace(target_match, interval=0.3,
         # observe real kernel/tmux state, not anything ccm has
         # memoized.
         ps_lines = ccm_core.ps_snapshot().strip().split("\n")
-        # Match build_project_list's 6-field format so detect_window_raw
-        # has the same sliver-exclusion / aggregation inputs during
-        # trace runs as in production. Truncated tuples would fall
-        # through legacy fallbacks and silently observe a different
-        # detection path, defeating the trace tool.
-        panes_raw = ccm_core.tmux_cmd(
-            "list-panes", "-a", "-F",
-            "#{session_name}:#{window_index}\t#{pane_pid}\t#{pane_id}\t#{pane_current_command}\t#{pane_active}\t#{pane_height}",
-        )
-        panes_cache = []
-        for line in panes_raw.split("\n"):
-            parts = line.split("\t")
-            if len(parts) >= 6:
-                panes_cache.append(tuple(parts[:6]))
+        # The same pane rows build_project_list uses (ignore marks and
+        # all), so detect_window_raw and the session lookup see what
+        # production sees. Different rows would silently observe a
+        # different detection path, defeating the trace tool.
+        panes_cache = ccm_core._build_panes_cache()
         own_pgid = str(os.getpgrp())
 
         prev_state = ccm_core.tmux_cmd(

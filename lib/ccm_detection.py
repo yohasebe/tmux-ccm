@@ -44,6 +44,7 @@ import os
 import time
 from typing import Optional
 
+import ccm_approval
 import ccm_canaries
 import ccm_agentview
 import ccm_core  # late-bound for tmux_cmd / find_process_age
@@ -112,6 +113,74 @@ def _unresolved_idle_observation(previous, identity, raw, clock, now, prev_state
              idle_seconds=credit), separators=(",", ":"))
 
 
+# Window option naming the external approval tool where this window's
+# PERMIT can be answered, when that is the only place it can be:
+# written by `apply_actions`, read by the status and dashboard rows.
+PERMIT_WHERE_OPTION = "@ccm_permit_where"
+
+
+# The pass's pane-to-session table, kept for the `(panes_cache,
+# ps_lines)` it was built from (compared by identity, so a later
+# pass's lists rebuild it).
+_PANE_SESSIONS = (None, None, None)
+
+
+def _pane_sessions(panes_cache, ps_lines):
+    """`{pane_id: (win_targets, session_id)}` for every live, watched
+    Claude pane in the pass: not ignored, not parked, its session
+    resolved from its own registration as the tracked pane's is
+    (`resolve_pane_session`). A pane listed under several targets
+    (a linked window) is one entry. Built once per pass."""
+    global _PANE_SESSIONS
+    cached_panes, cached_ps, table = _PANE_SESSIONS
+    if cached_panes is panes_cache and cached_ps is ps_lines:
+        return table
+    table = {}
+    for entry in panes_cache:
+        if ccm_core._pane_is_ignored(entry):
+            continue
+        pane_id = entry[2]
+        if pane_id in table:
+            table[pane_id][0].add(entry[0])
+            continue
+        cp = find_claude_pid(entry[1], ps_lines)
+        if not cp:
+            continue
+        info = ccm_jsonl.read_session_info(cp, ps_lines=ps_lines)
+        if not info or info.get("parkedJobId"):
+            continue
+        sid = ccm_agentview.resolve_pane_session(info).session_id
+        if sid:
+            table[pane_id] = ({entry[0]}, sid)
+    _PANE_SESSIONS = (panes_cache, ps_lines, table)
+    return table
+
+
+def _external_wait(approval_dir, win_target, project_dir, panes_cache,
+                   ps_lines, now):
+    """`(tool name or None, main_permit)` for the window: whether the
+    external approval tool reports a waiting request for one of its
+    panes' sessions, and whether one of those sessions' own signal is
+    a PERMIT. A session id two panes share anywhere in the pass, and
+    a session whose `SessionEnd` has run (its signal is `SHELL`), are
+    left out: neither can be placed on a live pane of this window."""
+    table = _pane_sessions(panes_cache, ps_lines)
+    counts = {}
+    for _targets, sid in table.values():
+        counts[sid] = counts.get(sid, 0) + 1
+    ids = []
+    main_permit = False
+    for targets, sid in table.values():
+        if win_target not in targets or counts[sid] != 1:
+            continue
+        own = ccm_signals.main_signal_state(project_dir, sid)
+        if own == "SHELL":
+            continue
+        main_permit = main_permit or own == "PERMIT"
+        ids.append(sid)
+    return ccm_approval.waiting_where(approval_dir, ids, now), main_permit
+
+
 def build_detection_context(win_target, project_dir, prev_state,
                             panes_cache, ps_lines, own_pgid,
                             prev_bg_active: bool = False,
@@ -120,6 +189,8 @@ def build_detection_context(win_target, project_dir, prev_state,
                             cached_unresolved_idle=None,
                             cached_status_interval=None,
                             write_session_cache=True,
+                            approval_dir=None,
+                            prev_permit_where=None,
                             ) -> DetectionContext:
     """Gather all inputs needed for rule evaluation.
 
@@ -270,6 +341,19 @@ def build_detection_context(win_target, project_dir, prev_state,
             ccm_signals.read_events_tail(project_dir, session_id=session_id),
             ccm_signals.read_stop_background(project_dir, session_id=session_id))
 
+    external_wait = None
+    main_permit = False
+    if approval_dir is None:
+        approval_dir = ccm_signals.approval_dir()
+    if approval_dir and raw not in ("SHELL", "DOWN", "IGNORED"):
+        external_wait, main_permit = _external_wait(
+            approval_dir, win_target, project_dir, panes_cache, ps_lines, now)
+    if prev_permit_where is None:
+        # Only a pass that writes the label needs the stored one.
+        prev_permit_where = (ccm_core.tmux_cmd(
+            "show-option", "-w", "-t", win_target, "-qv", PERMIT_WHERE_OPTION)
+            if win_target and write_session_cache else "")
+
     return DetectionContext(
         raw=raw,
         hook_state=hook_state,
@@ -293,11 +377,14 @@ def build_detection_context(win_target, project_dir, prev_state,
         agent_ts=agent_ts,
         agent_permit_ts=agent_permit_ts,
         background_work=background,
+        external_wait=external_wait,
+        main_permit=main_permit,
+        prev_permit_where=prev_permit_where or "",
     )
 
 
 def apply_actions(win_target, project_dir, ctx: DetectionContext, rule: Rule,
-                  state: str, event_log_state=None) -> str:
+                  state: str, event_log_state=None, where_out=None) -> str:
     """Execute the side effects declared by a matched rule.
 
     Returns the resolved state string.
@@ -335,7 +422,27 @@ def apply_actions(win_target, project_dir, ctx: DetectionContext, rule: Rule,
             ccm_core.tmux_cmd("set-option", "-wut", win_target,
                               UNRESOLVED_IDLE_OPTION)
 
-    if action == Action.HOLD_NO_WRITE:
+    # Where the PERMIT can be answered, when only an external approval
+    # tool holds it: no dialog of the main conversation, none on
+    # screen. Written on change only.
+    where = (ctx.external_wait
+             if (state == "PERMIT" and ctx.external_wait is not None
+                 and ctx.raw != "PERMIT" and not ctx.main_permit)
+             else "")
+    if where_out is not None:
+        where_out.append(where)
+    if where != ctx.prev_permit_where:
+        if where:
+            ccm_core.tmux_cmd("set-option", "-wt", win_target,
+                              PERMIT_WHERE_OPTION, where)
+        else:
+            ccm_core.tmux_cmd("set-option", "-wut", win_target,
+                              PERMIT_WHERE_OPTION)
+
+    # A PERMIT an external tool reports is kept even where the rule
+    # holds: the state it sets is not the rule's guess.
+    if action == Action.HOLD_NO_WRITE and not (
+            state == "PERMIT" and ctx.external_wait is not None):
         return state
 
     # Work-clock persistence. The tick check in ccm_pane_state
@@ -443,7 +550,21 @@ def resolve_state_from_context(ctx: DetectionContext, project_dir: str):
 
     This function is the "two-path" merge in one place. The
     orchestrator just calls it.
+
+    An external approval tool's report of a waiting subagent request
+    (`ctx.external_wait`) is laid over the result last: PERMIT for a
+    window with a live Claude, whatever the main conversation is
+    doing, as a waiting request of ccm's own subagent hooks is.
     """
+    state, rule, event_log_state = _resolve_own_state(ctx, project_dir)
+    if (ctx.external_wait is not None
+            and state not in ("SHELL", "DOWN", "IGNORED")):
+        state = "PERMIT"
+    return state, rule, event_log_state
+
+
+def _resolve_own_state(ctx: DetectionContext, project_dir: str):
+    """`resolve_state_from_context` from ccm's own observations."""
     rule, legacy_state = evaluate_rules(ctx)
 
     if ctx.session_unresolved and ctx.raw not in ("SHELL", "DOWN", "IGNORED"):
@@ -493,8 +614,13 @@ def detect_window_state(win_target, project_dir, prev_state,
                         cached_session_id: Optional[str] = None,
                         cached_work_clock=None,
                         cached_unresolved_idle=None,
-                        cached_status_interval=None):
+                        cached_status_interval=None,
+                        approval_dir=None,
+                        prev_permit_where=None,
+                        where_out=None):
     """Full detection pipeline. Returns the resolved state string.
+    With `where_out` (a list), the window's `@ccm_permit_where` as
+    this pass leaves it is appended to it.
 
     Three-line orchestrator:
       1. `build_detection_context` — gather inputs (I/O heavy)
@@ -513,10 +639,12 @@ def detect_window_state(win_target, project_dir, prev_state,
         cached_work_clock=cached_work_clock,
         cached_unresolved_idle=cached_unresolved_idle,
         cached_status_interval=cached_status_interval,
+        approval_dir=approval_dir,
+        prev_permit_where=prev_permit_where,
     )
     state, rule, event_log_state = resolve_state_from_context(ctx, project_dir)
     return apply_actions(win_target, project_dir, ctx, rule, state,
-                         event_log_state=event_log_state)
+                         event_log_state=event_log_state, where_out=where_out)
 
 
 # ─── Debug trace (CCM_DEBUG_TRACE env var) ───

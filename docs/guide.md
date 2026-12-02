@@ -354,6 +354,7 @@ Delivery is deliberately conservative:
 
 - **One prompt per idle moment.** Typing a second message right after the first would land it in the turn the first just started. So when several messages are waiting for the same project, they go out together as one prompt, oldest first, each under its own envelope header: up to 5 messages and 16 KB of message text, and no more than the input box shows whole (a taller prompt would hide its own start, which is what tells a prompt left in the box from one taken). The oldest message always goes, alone if it is large; the rest wait for the next idle moment. A project that works in long turns is often idle only for a few seconds between them, and with one message per idle moment the others can run out their time.
 - **Re-checked at delivery time.** The pane's raw state is re-detected right before typing, and a composer holding a draft defers the message rather than merging into it.
+- **One window per name.** A queue is delivered to the one window registered under its project name, even a second window of a directory that the project list shows once. While two windows carry the name, its messages wait.
 - **TTL.** A queued instruction goes stale — delivered an hour late it is no longer the instruction you meant. Messages older than `CCM_SPOOL_TTL_SEC` (default 60 min) move to `expired/` and surface in `ccm status` / `ccm doctor` instead of delivering. Time the target spends waiting on a permission prompt does not count, and neither does time no delivery pass can run (the Mac asleep, no tmux client attached): a message waiting behind a prompt you have left open on purpose is delivered once the target is idle again. Any message older than `CCM_SPOOL_MAX_AGE_SEC` (default 24 hours) expires regardless. Queued messages never start a Claude session on their own.
 - **Hand-back.** When a message expires, its sender is told: ccm queues a notice for the sending project (from `ccm`, needing no reply) saying where to read the message and how to send it again, and the sender decides. Once that notice is delivered, the expired record no longer counts as undelivered in `ccm status`, `ccm doctor` or the dashboard. A sender ccm cannot reach (unknown, or not a project in this session) is not told, and the record stays listed.
 - **At-least-once.** A crash mid-delivery re-delivers on the next pass rather than losing the message; the envelope line lets the receiver tell a duplicate apart.
@@ -448,6 +449,25 @@ To remove: `ccm remove-hooks` (removes ccm's own hooks only)
 ### How each state is detected
 
 See the [diagnostics reference](diagnostics.md#how-each-state-is-detected).
+
+### External approval tools
+
+A tool whose hook holds Claude Code's permission requests and lets you answer them elsewhere (another app, a phone) can tell ccm which sessions have a subagent request waiting for you there. Claude Code shows no dialog for a request while such a tool holds it. Name the tool's directory in `~/.tmux.conf`:
+
+```tmux
+set -g @ccm-approval-dir "/absolute/path/to/tool-dir"
+```
+
+The path must be absolute, with no symlink in it. Every directory above it must belong to you or root and be writable by no one else. The directory itself, the directories in it and the files must be yours and give no access to anyone else. Unset, ccm reads nothing.
+
+While the tool reports a waiting request for a session of one of a window's watched Claude panes, the window is PERMIT, whatever the main conversation is doing and however long the request has waited. When ccm's latest full detection pass found no dialog on screen and no PERMIT of the main conversation, the state reads `⚠ PERMIT · <tool>` on the dashboard and in `ccm status`. ccm sends no notification for it: the tool notifies you itself. `ccm send` does not deliver on the strength of the tool's report: a window that is PERMIT only because of it gets your message queued, or refused with `--now`, as for any PERMIT. A subagent request that ccm's own hook recorded keeps its usual sending rule. When several windows share a directory and the option is set, a send to one of them checks that window itself, and is refused when its state cannot be read. When you answer in the tool, the tool drops the request from its record, and ccm's display follows at its next full detection pass. A PERMIT that ccm's own hook recorded for the same request does not end there; it ends at the agent's next hook, as without the tool. If the tool stops without clearing its files, its report lasts until the lease below runs out.
+
+The tool writes two kinds of file:
+
+- `<dir>/v1/provider.json` — `{"v": 1, "name": "<tool>", "gen": "<id of this run>", "alive_until": <unix seconds>}`. The tool renews `alive_until` while it runs, at most 300 seconds ahead, and uses a new `gen` (1 to 64 letters, digits, dots, underscores or hyphens) each time it starts. `name` is shown when it is 1 to 16 ASCII letters, digits, spaces, dots, underscores or hyphens, starting with a letter or digit; otherwise ccm shows `external`.
+- `<dir>/v1/sessions/<session_id>.json` — `{"v": 1, "gen": "<same gen>", "session_id": "<id>", "waiting": <count>, "since": <unix seconds>, "until": <unix seconds>}`, one per session that has at least one subagent request waiting for you in the tool. The session id is Claude Code's, a UUID. `waiting` counts those requests, `since` is when the oldest started and `until` is the latest time the tool will still hold one of them, at most 3600 seconds ahead. The tool rewrites the file whenever that set changes, and removes it when no request is left.
+
+The tool creates its directories with mode 0700 and its files with mode 0600, writes each file to a temporary file in the same directory and renames it into place, and keeps each file within 4 KiB. It handles one session's updates one at a time, up to and including the removal of its last request, so an older update never overwrites or removes a newer one, and only one running instance (one `gen`) writes at a time. ccm accepts a record only when both files have exactly this form, the `gen` values match, `alive_until` and `until` are still ahead and `since` is not; anything else reads as no report.
 
 ### Detection without hooks
 
