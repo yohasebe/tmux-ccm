@@ -35,7 +35,7 @@ class TestCurrentProjectBackground:
         projects = [make_project("0:1", "1", "alpha", "IDLE"),
                     make_project("0:2", "2", "beta", "SHELL")]
         entries = inject_status.build_detail_entries(
-            projects, with_extras=with_extras, current_win_target="0:2",
+            projects, with_extras=with_extras, current_window="0:2",
             pill_bg="#123456")
         assert "#123456" not in entries[0]
         assert entries[1].startswith("#[bg=#123456]")
@@ -43,17 +43,27 @@ class TestCurrentProjectBackground:
         styles = re.findall(r"#\[([^\]]*)\]", entries[1])
         assert styles and all("bg=#123456" in st for st in styles)
 
+    def test_the_current_window_is_found_by_id(self):
+        # alpha (@2) now sits at 0:2, where beta (@1) was.
+        projects = [make_project("0:1", "1", "alpha", "IDLE"),
+                    make_project("0:2", "2", "beta", "SHELL")]
+        projects[0].window_id, projects[1].window_id = "@2", "@1"
+        entries = inject_status.build_detail_entries(
+            projects, current_window="@1", pill_bg="#123456")
+        assert "#123456" not in entries[0]
+        assert entries[1].startswith("#[bg=#123456]")
+
     def test_dim_greys_are_lifted_on_the_background(self):
         p = make_project("0:1", "1", "alpha", "IDLE")
         p.pane_count = 2
-        entry = inject_status.build_detail_entries([p], current_win_target="0:1")[0]
+        entry = inject_status.build_detail_entries([p], current_window="0:1")[0]
         assert "#666666" not in entry
 
     def test_the_background_adds_no_columns(self):
         projects = [make_project("0:1", "1", "alpha", "IDLE")]
         plain = lambda e: re.sub(r"#\[[^\]]*\]", "", e)
-        on = inject_status.build_detail_entries(projects, current_win_target="0:1")
-        off = inject_status.build_detail_entries(projects, current_win_target="0:9")
+        on = inject_status.build_detail_entries(projects, current_window="0:1")
+        off = inject_status.build_detail_entries(projects, current_window="0:9")
         assert plain(on[0]) == plain(off[0])
 
     def test_the_cell_takes_in_the_spaces_on_each_side(self):
@@ -77,7 +87,7 @@ class TestCurrentProjectBackground:
         p = make_project("0:1", "1", "a#b", "IDLE")
         for current in ("0:1", "0:9"):
             entry = inject_status.build_detail_entries(
-                [p], current_win_target=current)[0]
+                [p], current_window=current)[0]
             assert inject_status.shown_text(entry).startswith("a#b:")
 
     def test_no_entries_keeps_the_separators(self):
@@ -101,7 +111,7 @@ class TestBuildDetailEntriesActive:
 
     def test_only_target_match_is_bold(self, monkeypatch):
         """Two windows share index '2' but live in different sessions —
-        only the one whose full target matches current_win_target should
+        only the one whose full target matches current_window should
         be highlighted as active."""
         # BUSY entries probe the stale-signal suffix, which reads the
         # hook signal via tmux; stub it to "no signal".
@@ -112,7 +122,7 @@ class TestBuildDetailEntriesActive:
             make_project("1:2", "2", "sideproject", "BUSY"),
         ]
         entries = inject_status.build_detail_entries(
-            projects, with_extras=True, current_win_target="1:2"
+            projects, with_extras=True, current_window="1:2"
         )
         assert "bold" in entries[1] and "sideproject" in entries[1]
         # sample-proj must NOT be bold even though its index is also "2"
@@ -126,7 +136,7 @@ class TestBuildDetailEntriesActive:
             make_project("0:5", "5", "docs", "IDLE"),
         ]
         entries = inject_status.build_detail_entries(
-            projects, current_win_target="0:99"
+            projects, current_window="0:99"
         )
         assert all("bold" not in e for e in entries)
 
@@ -139,7 +149,7 @@ class TestBuildDetailEntriesActive:
             make_project("1:2", "2", "sideproject", "BUSY"),
         ]
         entries = inject_status.build_detail_entries(
-            projects, with_extras=False, current_win_target="0:2"
+            projects, with_extras=False, current_window="0:2"
         )
         assert "bold" in entries[0] and "sample-proj" in entries[0]
         assert "bold" not in entries[1]
@@ -162,7 +172,7 @@ class TestStaleSignalSuffixInStatusBar:
                             lambda d, session_id=None: (ts - 480, "BUSY", ""))
         entries = inject_status.build_detail_entries(
             [make_project("0:2", "2", "sample-proj", "BUSY")],
-            with_extras=False, current_win_target="0:2",
+            with_extras=False, current_window="0:2",
         )
         assert "(8m)" in entries[0]
 
@@ -173,7 +183,7 @@ class TestStaleSignalSuffixInStatusBar:
                             lambda d, session_id=None: (ts - 120, "PERMIT", ""))
         entries = inject_status.build_detail_entries(
             [make_project("0:2", "2", "sample-proj", "PERMIT")],
-            with_extras=True, current_win_target="0:2",
+            with_extras=True, current_window="0:2",
         )
         assert "(2m)" in entries[0]
 
@@ -186,7 +196,7 @@ class TestStaleSignalSuffixInStatusBar:
                             lambda d, session_id=None: (ts - 5, "BUSY", ""))
         entries = inject_status.build_detail_entries(
             [make_project("0:2", "2", "sample-proj", "BUSY")],
-            with_extras=False, current_win_target="0:2",
+            with_extras=False, current_window="0:2",
         )
         # No "(Ns)" / "(Nm)" pattern in the entry.
         assert "(5s)" not in entries[0] and "(0m)" not in entries[0]
@@ -202,7 +212,7 @@ class TestStaleSignalSuffixInStatusBar:
         for state in ("IDLE", "SHELL", "DOWN"):
             entries = inject_status.build_detail_entries(
                 [make_project("0:2", "2", "sample-proj", state)],
-                with_extras=False, current_win_target="0:2",
+                with_extras=False, current_window="0:2",
             )
             assert "(10m)" not in entries[0], f"unexpected suffix for {state}"
 
@@ -221,21 +231,21 @@ class TestBgActiveSuffixInStatusBar:
     def test_idle_with_bg_shows_bg_suffix(self):
         entries = inject_status.build_detail_entries(
             [self._make("IDLE", True)],
-            with_extras=False, current_win_target="0:2",
+            with_extras=False, current_window="0:2",
         )
         assert "(bg)" in entries[0]
 
     def test_idle_without_bg_no_suffix(self):
         entries = inject_status.build_detail_entries(
             [self._make("IDLE", False)],
-            with_extras=False, current_win_target="0:2",
+            with_extras=False, current_window="0:2",
         )
         assert "(bg)" not in entries[0]
 
     def test_mode2_idle_with_bg_shows_bg_suffix(self):
         entries = inject_status.build_detail_entries(
             [self._make("IDLE", True)],
-            with_extras=True, current_win_target="0:2",
+            with_extras=True, current_window="0:2",
         )
         assert "(bg)" in entries[0]
 
@@ -257,7 +267,7 @@ class TestPaneCountSuffixInStatusBar:
     def test_single_pane_no_marker(self):
         entries = inject_status.build_detail_entries(
             [self._make(1)],
-            with_extras=False, current_win_target="0:99",
+            with_extras=False, current_window="0:99",
         )
         # No bracketed digit between name and the icon-colon.
         assert "[1]" not in entries[0]
@@ -267,7 +277,7 @@ class TestPaneCountSuffixInStatusBar:
     def test_two_panes_show_marker(self):
         entries = inject_status.build_detail_entries(
             [self._make(2)],
-            with_extras=False, current_win_target="0:99",
+            with_extras=False, current_window="0:99",
         )
         # The digit appears between dim brackets.
         assert "[" in entries[0] and "]" in entries[0]
@@ -276,7 +286,7 @@ class TestPaneCountSuffixInStatusBar:
     def test_three_panes_show_marker(self):
         entries = inject_status.build_detail_entries(
             [self._make(3)],
-            with_extras=False, current_win_target="0:99",
+            with_extras=False, current_window="0:99",
         )
         assert "3" in entries[0]
         # The digit was emitted with a cyan colour code so the
@@ -286,7 +296,7 @@ class TestPaneCountSuffixInStatusBar:
     def test_mode2_two_panes_show_marker(self):
         entries = inject_status.build_detail_entries(
             [self._make(2)],
-            with_extras=True, current_win_target="0:99",
+            with_extras=True, current_window="0:99",
         )
         assert "#[fg=cyan]2" in entries[0]
 
@@ -305,7 +315,7 @@ class TestPaneCountSuffixInStatusBar:
         p = self._make(2, state="PERMIT")
         entries = inject_status.build_detail_entries(
             [p],
-            with_extras=False, current_win_target="0:99",
+            with_extras=False, current_window="0:99",
         )
         # Both markers present; order: pane marker first (pre-
         # icon), stale after (post-icon).
@@ -388,7 +398,8 @@ class TestSubagentRequestNotification:
 
     SID = "test-session-agent"
 
-    def _run(self, monkeypatch, tmp_path, stop_after_request):
+    def _run(self, monkeypatch, tmp_path, stop_after_request,
+             cache="0:1\tIDLE\n", window_id=""):
         now = 9_999_999
         hook_dir = tmp_path / "hooks"
         hook_dir.mkdir()
@@ -402,8 +413,9 @@ class TestSubagentRequestNotification:
         if stop_after_request:
             (hook_dir / f"{self.SID}.events.jsonl").write_text(
                 '{"ts": %d, "type": "stop"}\n' % (now - 5))
-        (tmp_path / "notify-cache").write_text("0:1\tIDLE\n")
+        (tmp_path / "notify-cache").write_text(cache)
         project = make_project("0:1", "1", "proj", "PERMIT")
+        project.window_id = window_id
         project.cached_session_id = self.SID
 
         def fake_tmux_cmd(*args, **kwargs):
@@ -442,6 +454,16 @@ class TestSubagentRequestNotification:
     def test_an_open_request_is_notified(self, monkeypatch, tmp_path):
         sent = self._run(monkeypatch, tmp_path, stop_after_request=False)
         assert sent == [("PERMIT", "proj", "Bash: old-request")]
+
+    def test_the_previous_state_follows_a_renumbered_window(
+            self, monkeypatch, tmp_path):
+        # Last pass: this window (@1) was already PERMIT, at another
+        # number; the window then at 0:1 was idle.
+        cache = "0:2\tPERMIT\n@1\tPERMIT\n@2\tIDLE\n"
+        sent = self._run(monkeypatch, tmp_path, stop_after_request=False,
+                         cache=cache, window_id="@1")
+        assert sent == []
+        assert (tmp_path / "notify-cache").read_text() == "@1\tPERMIT\n"
 
 
 # ─── Mode 2 helpers ───
@@ -1198,30 +1220,33 @@ class TestDeclaredAmbiguousWidth:
 
 
 class TestPermitPendingTargetsOneWindow:
-    """The hook's instant PERMIT flag is matched against the full
-    window target, not the bare index — windows in different tmux
-    sessions share indexes."""
+    """The hook's instant PERMIT flag names a window by id: windows in
+    different tmux sessions share indexes, and a window can be
+    renumbered between the hook and the pass."""
 
     def _projects(self):
         import ccm_core
-        return [ccm_core.Project("A:1", "1", "alpha", "/a", "IDLE"),
-                ccm_core.Project("B:1", "1", "beta", "/b", "IDLE")]
+        # beta now sits at the number alpha had when the hook fired.
+        return [ccm_core.Project("A:2", "2", "alpha", "/a", "IDLE", window_id="@1"),
+                ccm_core.Project("A:1", "1", "beta", "/b", "IDLE", window_id="@2"),
+                ccm_core.Project("B:1", "1", "gamma", "/c", "IDLE", window_id="")]
 
     def test_only_the_named_window_turns_permit(self):
         ps = self._projects()
-        inject_status._apply_permit_pending(ps, "B:1")
-        assert [p.state for p in ps] == ["IDLE", "PERMIT"]
+        inject_status._apply_permit_pending(ps, "@1")
+        assert [p.state for p in ps] == ["PERMIT", "IDLE", "IDLE"]
 
-    def test_legacy_index_form_matches_nothing(self):
-        ps = self._projects()
-        inject_status._apply_permit_pending(ps, "1:beta")
-        assert [p.state for p in ps] == ["IDLE", "IDLE"]
+    def test_older_forms_match_nothing(self):
+        for old in ("A:1", "1:beta", ""):
+            ps = self._projects()
+            inject_status._apply_permit_pending(ps, old)
+            assert [p.state for p in ps] == ["IDLE", "IDLE", "IDLE"]
 
     def test_already_permit_is_left_alone(self):
         ps = self._projects()
         ps[0].state = "PERMIT"
-        inject_status._apply_permit_pending(ps, "A:1")
-        assert ps[0].state == "PERMIT" and ps[1].state == "IDLE"
+        inject_status._apply_permit_pending(ps, "@1")
+        assert [p.state for p in ps] == ["PERMIT", "IDLE", "IDLE"]
 
 
 def test_flags_that_hooks_write_are_not_read_from_the_start_of_a_pass():

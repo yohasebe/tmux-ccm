@@ -653,12 +653,15 @@ class TestRenderSmoke:
         def fake_tmux(*args, **kwargs):
             captured.append(args)
             if args and args[0] == "new-window":
-                return "0:9"
+                return "0:@9"
             return ""
 
         def fake_query(*args):
             if queries is not None:
                 queries.append(args)
+            if args[0] in ("select-window", "switch-client"):
+                captured.append(args)
+                return ""
             if args[0] == "list-windows" and "#{@ccm_bg_short}" not in args[-1]:
                 return ""
             return listing
@@ -702,7 +705,7 @@ class TestRenderSmoke:
         captured = []
         d, _ = self._bg_dashboard(monkeypatch, captured, listing="")
         assert d._handle_key(13, _make_mock_stdscr()) == "attached"
-        assert ("set-option", "-wt", "0:9", dashboard_actions.BG_ATTACH_TAG, "abcd1234") in captured
+        assert ("set-option", "-wt", "0:@9", dashboard_actions.BG_ATTACH_TAG, "abcd1234") in captured
 
     def test_bg_attach_switches_to_the_existing_window(self, monkeypatch):
         """Enter on a row whose attach window is open and still hosts
@@ -713,12 +716,12 @@ class TestRenderSmoke:
         captured, queries = [], []
         d, _ = self._bg_dashboard(
             monkeypatch, captured, queries=queries,
-            listing="0:3\tabcd1234\n0:4\t",
-            panes_by_target={"0:3": self._live(PaneInfo)})
+            listing="0:@3\tabcd1234\t0:3\n0:@4\t\t0:4",
+            panes_by_target={"0:@3": self._live(PaneInfo)})
         assert d._handle_key(13, _make_mock_stdscr()) == "attached"
         names = [c[0] for c in captured if c]
         assert "new-window" not in names and "send-keys" not in names
-        assert ("select-window", "-t", "0:3") in captured
+        assert ("select-window", "-t", "0:@3") in captured
         assert any(q[0] == "list-windows" and "#{@ccm_bg_short}" in q[-1] for q in queries)
 
     def test_bg_attach_opens_anew_when_the_tagged_window_lost_claude(self, monkeypatch):
@@ -727,8 +730,8 @@ class TestRenderSmoke:
         from ccm_pane_state import PaneInfo
         captured = []
         d, _ = self._bg_dashboard(
-            monkeypatch, captured, listing="0:3\tabcd1234",
-            panes_by_target={"0:3": self._shell(PaneInfo)})
+            monkeypatch, captured, listing="0:@3\tabcd1234\t0:3",
+            panes_by_target={"0:@3": self._shell(PaneInfo)})
         assert d._handle_key(13, _make_mock_stdscr()) == "attached"
         assert "new-window" in [c[0] for c in captured if c]
 
@@ -739,12 +742,12 @@ class TestRenderSmoke:
         from ccm_pane_state import PaneInfo
         captured = []
         d, _ = self._bg_dashboard(
-            monkeypatch, captured, listing="0:3\tabcd1234\n0:5\tabcd1234",
-            panes_by_target={"0:3": self._shell(PaneInfo), "0:5": self._live(PaneInfo)})
+            monkeypatch, captured, listing="0:@3\tabcd1234\t0:3\n0:@5\tabcd1234\t0:5",
+            panes_by_target={"0:@3": self._shell(PaneInfo), "0:@5": self._live(PaneInfo)})
         assert d._handle_key(13, _make_mock_stdscr()) == "attached"
         names = [c[0] for c in captured if c]
         assert "new-window" not in names
-        assert ("select-window", "-t", "0:5") in captured
+        assert ("select-window", "-t", "0:@5") in captured
 
     def test_bg_attach_names_the_windows_when_two_are_live(self, monkeypatch):
         """Two live attach windows already draw the conversation; a
@@ -752,14 +755,16 @@ class TestRenderSmoke:
         from ccm_pane_state import PaneInfo
         captured = []
         d, _ = self._bg_dashboard(
-            monkeypatch, captured, listing="0:3\tabcd1234\n0:5\tabcd1234",
-            panes_by_target={"0:3": self._live(PaneInfo), "0:5": self._live(PaneInfo)})
+            monkeypatch, captured, listing="0:@3\tabcd1234\t0:3\n0:@5\tabcd1234\t0:5",
+            panes_by_target={"0:@3": self._live(PaneInfo), "0:@5": self._live(PaneInfo)})
         shown = []
         monkeypatch.setattr(d, "_show_message", lambda st, msg, *a: shown.append(msg))
         assert d._handle_key(13, _make_mock_stdscr()) == ""
         names = [c[0] for c in captured if c]
         assert "new-window" not in names and "send-keys" not in names
+        # Named by number, as the person sees them.
         assert shown and "0:3" in shown[-1] and "0:5" in shown[-1]
+        assert "@" not in shown[-1]
 
     @pytest.mark.parametrize("case", ["listing", "ps", "panes"])
     def test_bg_attach_opens_nothing_when_it_cannot_tell(self, monkeypatch, case):
@@ -768,7 +773,7 @@ class TestRenderSmoke:
         unknown; no window is opened and the person is told."""
         from ccm_pane_state import PaneInfo
         captured = []
-        kw = dict(listing="0:3\tabcd1234", panes_by_target={"0:3": self._live(PaneInfo)})
+        kw = dict(listing="0:@3\tabcd1234\t0:3", panes_by_target={"0:@3": self._live(PaneInfo)})
         if case == "listing":
             kw["listing"] = None
         elif case == "ps":
@@ -782,6 +787,35 @@ class TestRenderSmoke:
         names = [c[0] for c in captured if c]
         assert "new-window" not in names and "send-keys" not in names
         assert shown and "not opening another" in shown[-1]
+
+    def test_bg_attach_types_and_switches_by_the_new_window_s_id(self, monkeypatch):
+        captured = []
+        d, _ = self._bg_dashboard(monkeypatch, captured, listing="")
+        assert d._handle_key(13, _make_mock_stdscr()) == "attached"
+        new = next(c for c in captured if c[0] == "new-window")
+        assert new[new.index("-F") + 1] == "#{session_name}:#{window_id}"
+        assert ("send-keys", "-t", "0:@9", "claude attach abcd1234", "Enter") in captured
+        assert ("select-window", "-t", "0:@9") in captured
+
+    def test_bg_attach_with_a_tagged_window_without_an_id_opens_nothing(self, monkeypatch):
+        captured = []
+        d, _ = self._bg_dashboard(monkeypatch, captured, listing="0:\tabcd1234\t0:3")
+        assert d._handle_key(13, _make_mock_stdscr()) == ""
+        assert "new-window" not in [c[0] for c in captured if c]
+
+    def test_bg_attach_window_opened_without_an_id_is_not_typed_into(self, monkeypatch):
+        captured = []
+        d, _ = self._bg_dashboard(monkeypatch, captured, listing="")
+        _patch_dashboard(monkeypatch, "tmux_cmd",
+                         lambda *a, **k: captured.append(a) or ("0:" if a[0] == "new-window" else ""))
+        assert d._handle_key(13, _make_mock_stdscr()) == ""
+        assert "send-keys" not in [c[0] for c in captured if c]
+
+    def test_bg_attach_whose_switch_fails_stays(self, monkeypatch):
+        captured = []
+        d, _ = self._bg_dashboard(monkeypatch, captured, listing="")
+        monkeypatch.setattr(dashboard_actions, "switch_to", lambda t: False)
+        assert d._handle_key(13, _make_mock_stdscr()) != "attached"
 
     def test_bg_row_enter_opens_new_window_and_attaches(self, monkeypatch):
         """Enter on a bg row must create a non-ccm tmux window and
@@ -798,11 +832,15 @@ class TestRenderSmoke:
         def fake_tmux(*args, **kwargs):
             captured.append(args)
             if args and args[0] == "new-window":
-                return "0:5"
+                return "0:@5"
+            return ""
+
+        def fake_query(*args):
+            captured.append(args)
             return ""
 
         _patch_dashboard(monkeypatch, "tmux_cmd", fake_tmux)
-        _patch_dashboard(monkeypatch, "tmux_query", lambda *a: "")
+        _patch_dashboard(monkeypatch, "tmux_query", fake_query)
         _patch_dashboard(monkeypatch, "get_session", lambda: "0")
         monkeypatch.setattr("os.path.isdir", lambda p: True)
 
@@ -1111,25 +1149,25 @@ class TestFastTick:
         import ccm_core
         d = Dashboard(initial_mode="dashboard")
         d.projects = [
-            ccm_core.Project("0:1", "1", "alpha", "/tmp/a", "IDLE"),
-            ccm_core.Project("0:2", "2", "beta", "/tmp/b", "BUSY"),
+            ccm_core.Project("0:1", "1", "alpha", "/tmp/a", "IDLE", window_id="@1"),
+            ccm_core.Project("0:2", "2", "beta", "/tmp/b", "BUSY", window_id="@2"),
         ]
         monkeypatch.setattr("dashboard_refresh.tmux_cmd",
                             lambda *a, **k: listing[0])
         return d
 
     def test_first_sample_is_baseline_only(self, monkeypatch):
-        listing = ["0:1\talpha\tBUSY\n0:2\tbeta\tBUSY"]
+        listing = ["@1\talpha\tBUSY\n@2\tbeta\tBUSY"]
         d = self._dash(monkeypatch, listing)
         d._fast_tick()
         assert d.projects[0].state == "IDLE"
         assert d.data_dirty is False
 
     def test_transition_overlays_state_and_marks_dirty(self, monkeypatch):
-        listing = ["0:1\talpha\tIDLE\n0:2\tbeta\tBUSY"]
+        listing = ["@1\talpha\tIDLE\n@2\tbeta\tBUSY"]
         d = self._dash(monkeypatch, listing)
         d._fast_tick()  # baseline
-        listing[0] = "0:1\talpha\tPERMIT\n0:2\tbeta\tBUSY"
+        listing[0] = "@1\talpha\tPERMIT\n@2\tbeta\tBUSY"
         d._fast_tick()
         assert d.projects[0].state == "PERMIT"
         assert d.projects[1].state == "BUSY"  # untouched
@@ -1139,7 +1177,7 @@ class TestFastTick:
         """Pushed value differs from the displayed state but does not
         CHANGE between ticks (a HOLD_NO_WRITE display) — the fast
         tick must not touch it, however many ticks pass."""
-        listing = ["0:1\talpha\tBUSY\n0:2\tbeta\tBUSY"]
+        listing = ["@1\talpha\tBUSY\n@2\tbeta\tBUSY"]
         d = self._dash(monkeypatch, listing)
         for _ in range(5):
             d._fast_tick()
@@ -1150,13 +1188,23 @@ class TestFastTick:
         """A window whose @ccm_prev_state is unset (fresh window, no
         commit yet) transitions "" → nothing; an empty NEW value must
         also never blank a displayed state."""
-        listing = ["0:1\talpha\tIDLE\n0:2\tbeta\tBUSY"]
+        listing = ["@1\talpha\tIDLE\n@2\tbeta\tBUSY"]
         d = self._dash(monkeypatch, listing)
         d._fast_tick()
-        listing[0] = "0:1\talpha\t\n0:2\tbeta\tBUSY"
+        listing[0] = "@1\talpha\t\n@2\tbeta\tBUSY"
         d._fast_tick()
         assert d.projects[0].state == "IDLE"
         assert d.data_dirty is False
+
+    def test_a_renumbered_window_takes_its_own_transition(self, monkeypatch):
+        # alpha (@1) and beta (@2) swapped numbers since the list was
+        # built; the channel names windows by id.
+        listing = ["@2\tbeta\tBUSY\n@1\talpha\tIDLE"]
+        d = self._dash(monkeypatch, listing)
+        d._fast_tick()
+        listing[0] = "@2\tbeta\tIDLE\n@1\talpha\tPERMIT"
+        d._fast_tick()
+        assert [p.state for p in d.projects] == ["PERMIT", "IDLE"]
 
     def test_scan_failure_degrades_to_polling(self, monkeypatch):
         """A broken fast tick must not kill the refresh thread — it
@@ -1321,6 +1369,20 @@ class TestResolvePreviewPane:
         assert d._resolve_preview_pane("0:5") == "%9"
         assert looked == []
 
+    def test_the_selected_project_is_previewed_by_window_id(self, monkeypatch):
+        import ccm_core
+        d = self._dash(monkeypatch, [])
+        d.projects = [ccm_core.Project("0:1", "1", "alpha", "/tmp/a", "IDLE",
+                                       window_id="@4")]
+        d.selected = 0
+        d._last_preview_target, d._preview_lines = None, []
+        d._preview_pane_cache = {"@4": "%9", "0:1": "%1"}
+        captured = []
+        monkeypatch.setattr("dashboard_render.tmux_cmd",
+                            lambda *a, **k: captured.append(a) or "text")
+        d._update_preview()
+        assert captured[0][3] == "%9"
+
     def test_window_the_pass_missed_is_looked_up_once(self, monkeypatch):
         d = self._dash(monkeypatch, [])
         looked = []
@@ -1335,10 +1397,10 @@ class TestResolvePreviewPane:
     def test_refresh_pass_resolves_every_window(self, monkeypatch):
         d = self._dash(monkeypatch, [])
         monkeypatch.setattr("dashboard_render.enumerate_all_window_panes", lambda ps: {
-            "0:1": [self._pane("%0", "100", active=True), self._pane("%1", "200", claude=True)],
-            "0:2": [self._pane("%2", "300", active=True, ignored=True, claude=True)],
+            "@1": [self._pane("%0", "100", active=True), self._pane("%1", "200", claude=True)],
+            "@2": [self._pane("%2", "300", active=True, ignored=True, claude=True)],
         })
-        assert d._collect_preview_panes() == {"0:1": "%1", "0:2": "0:2"}
+        assert d._collect_preview_panes() == {"@1": "%1", "@2": "@2"}
 
 
 # ─── Project-key selection guard (bg rows) ───
@@ -1433,12 +1495,13 @@ class TestDoExitAllTargetsClaudePane:
         import ccm_core
         d = Dashboard(initial_mode="dashboard")
         d.projects = [
-            ccm_core.Project("0:1", "1", "alpha", "/tmp/a", "IDLE"),
+            ccm_core.Project("0:1", "1", "alpha", "/tmp/a", "IDLE", window_id="@1"),
         ]
         import ccm_exit
         import ccm_roles
         import ccm_pane_state
         monkeypatch.setattr(ccm_core, "build_project_list", lambda **kw: d.projects)
+        monkeypatch.setattr(ccm_core, "window_named", lambda name: ("@1", None))
         monkeypatch.setattr(ccm_core, "ps_snapshot", lambda: "")
         monkeypatch.setattr(ccm_pane_state, "enumerate_window_panes", lambda *a: panes)
         monkeypatch.setattr(ccm_roles, "pending", lambda *a: False)
@@ -1524,7 +1587,7 @@ class TestDoAttachAutoStart:
         import ccm_core
         d = Dashboard(initial_mode="dashboard")
         d.projects = [
-            ccm_core.Project("0:1", "1", "alpha", "/tmp/a", "SHELL"),
+            ccm_core.Project("0:1", "1", "alpha", "/tmp/a", "SHELL", window_id="@1"),
         ]
         d.selected = 0
         started = []
@@ -1533,6 +1596,8 @@ class TestDoAttachAutoStart:
         monkeypatch.setattr("dashboard_actions.reset_window_after_attach",
                             lambda wt: None)
         monkeypatch.setattr("os.path.isdir", lambda p: True)
+        monkeypatch.setattr("dashboard_actions.window_still_there", lambda t: True)
+        monkeypatch.setattr("dashboard_actions.switch_to", lambda t: True)
         captured = []
         monkeypatch.setattr("dashboard_actions.tmux_cmd",
                             lambda *a, **k: captured.append(a) or "")
@@ -1540,7 +1605,7 @@ class TestDoAttachAutoStart:
         action = d._do_attach(_make_mock_stdscr())
 
         assert action == "attached"
-        assert started == ["0:1"]
+        assert started == ["0:@1"]
         # The launch command itself must not be sent straight to the
         # window target from the dashboard.
         assert not any(
@@ -1548,6 +1613,100 @@ class TestDoAttachAutoStart:
             for c in captured
         ), f"launch command bypassed auto_start_claude: {captured}"
 
+
+    def test_attach_goes_to_the_window_id(self, monkeypatch):
+        _stub_dashboard_environment(monkeypatch)
+        import ccm_core
+        import ccm_roles
+        d = Dashboard(initial_mode="dashboard")
+        d.projects = [ccm_core.Project("other:1", "1", "alpha", "/w/a", "SHELL",
+                                       window_id="@4")]
+        d.selected = 0
+        started, reset, pending = [], [], []
+        monkeypatch.setattr(ccm_roles, "pending",
+                            lambda t, query=None: pending.append(t) and False)
+        monkeypatch.setattr("dashboard_actions.auto_start_claude", started.append)
+        monkeypatch.setattr("dashboard_actions._announce_unlaunched", lambda r: None)
+        monkeypatch.setattr("dashboard_actions.reset_window_after_attach", reset.append)
+        monkeypatch.setattr("dashboard_shared.get_session", lambda: "main")
+        monkeypatch.setattr("os.path.isdir", lambda p: True)
+        monkeypatch.setattr("dashboard_actions.window_still_there", lambda t: True)
+        captured = []
+        for where in ("dashboard_actions.tmux_cmd", "dashboard_shared.tmux_cmd",
+                      "dashboard_shared.tmux_query"):
+            monkeypatch.setattr(where, lambda *a, **k: captured.append(a) or "")
+        assert d._do_attach(_make_mock_stdscr()) == "attached"
+        # The read is by id; everything that acts names the session too,
+        # so a window that left it is not acted on.
+        assert pending == ["@4"]
+        assert started == reset == ["other:@4"]
+        assert captured == [("send-keys", "-t", "other:@4", "-X", "cancel"),
+                            ("select-window", "-t", "other:@4"),
+                            ("switch-client", "-t", "other")]
+
+    def test_a_row_without_a_window_id_is_not_attached(self, monkeypatch):
+        # Its number may be another window's by now.
+        _stub_dashboard_environment(monkeypatch)
+        import ccm_core
+        d = Dashboard(initial_mode="dashboard")
+        d.projects = [ccm_core.Project("0:1", "1", "alpha", "/w/a", "SHELL")]
+        d.selected = 0
+        acted, shown = [], []
+        monkeypatch.setattr("dashboard_actions.auto_start_claude", acted.append)
+        monkeypatch.setattr("dashboard_actions.reset_window_after_attach", acted.append)
+        monkeypatch.setattr("dashboard_actions.window_still_there", lambda t: True)
+        monkeypatch.setattr(Dashboard, "_show_message",
+                            lambda self, s, msg, duration=1: shown.append(msg))
+        for where in ("dashboard_actions.tmux_cmd", "dashboard_shared.tmux_cmd",
+                      "dashboard_shared.tmux_query"):
+            monkeypatch.setattr(where, lambda *a, **k: acted.append(a) or "")
+        assert d._do_attach(_make_mock_stdscr()) == ""
+        assert acted == []
+        assert shown == ["The window could not be identified; refresh and try again"]
+
+    def test_a_switch_that_fails_keeps_the_dashboard_open(self, monkeypatch):
+        # Checked, then moved before the select: not "attached".
+        _stub_dashboard_environment(monkeypatch)
+        import ccm_core
+        d = Dashboard(initial_mode="dashboard")
+        d.projects = [ccm_core.Project("other:1", "1", "alpha", "/w/a", "IDLE",
+                                       window_id="@4")]
+        d.selected = 0
+        shown, captured = [], []
+        monkeypatch.setattr("dashboard_actions.reset_window_after_attach", lambda t: None)
+        monkeypatch.setattr("dashboard_shared.get_session", lambda: "main")
+        monkeypatch.setattr("os.path.isdir", lambda p: True)
+        monkeypatch.setattr("dashboard_actions.window_still_there", lambda t: True)
+        monkeypatch.setattr(Dashboard, "_show_message",
+                            lambda self, s, msg, duration=1: shown.append(msg))
+        monkeypatch.setattr("dashboard_actions.tmux_cmd", lambda *a, **k: "")
+        monkeypatch.setattr("dashboard_shared.tmux_query",
+                            lambda *a, **k: captured.append(a) and None)
+        assert d._do_attach(_make_mock_stdscr()) == ""
+        assert captured == [("select-window", "-t", "other:@4")]
+        assert shown == ["The window has moved; select it again"]
+
+    def test_a_window_that_left_its_session_is_not_attached(self, monkeypatch):
+        _stub_dashboard_environment(monkeypatch)
+        import ccm_core
+        d = Dashboard(initial_mode="dashboard")
+        d.projects = [ccm_core.Project("other:1", "1", "alpha", "/w/a", "SHELL",
+                                       window_id="@4")]
+        d.selected = 0
+        checked, started, shown = [], [], []
+        monkeypatch.setattr("dashboard_actions.window_still_there",
+                            lambda t: checked.append(t) and False)
+        monkeypatch.setattr("dashboard_actions.auto_start_claude", started.append)
+        monkeypatch.setattr(Dashboard, "_show_message",
+                            lambda self, s, msg, duration=1: shown.append(msg))
+        captured = []
+        for where in ("dashboard_actions.tmux_cmd", "dashboard_shared.tmux_cmd",
+                      "dashboard_shared.tmux_query"):
+            monkeypatch.setattr(where, lambda *a, **k: captured.append(a) or "")
+        assert d._do_attach(_make_mock_stdscr()) == ""
+        assert checked == ["other:@4"]
+        assert captured == [] and started == []
+        assert shown == ["The window has moved; select it again"]
 
     def test_unlaunched_attach_is_announced_on_the_message_line(self, monkeypatch):
         """The popup is gone by the time the user would notice an
@@ -1557,14 +1716,16 @@ class TestDoAttachAutoStart:
         import ccm_core
         import ccm_window
         d = Dashboard(initial_mode="dashboard")
-        d.projects = [ccm_core.Project("0:1", "1", "alpha", "/tmp/a", "SHELL")]
+        d.projects = [ccm_core.Project("0:1", "1", "alpha", "/tmp/a", "SHELL", window_id="@1")]
         d.selected = 0
         monkeypatch.setattr("dashboard_actions.auto_start_claude",
                             lambda wt: ccm_window.LaunchResult(ccm_window.UNAVAILABLE))
         monkeypatch.setattr("dashboard_actions.reset_window_after_attach", lambda wt: None)
         monkeypatch.setattr("os.path.isdir", lambda p: True)
+        monkeypatch.setattr("dashboard_actions.window_still_there", lambda t: True)
         captured = []
-        for where in ("dashboard_actions.tmux_cmd", "dashboard_shared.tmux_cmd"):
+        for where in ("dashboard_actions.tmux_cmd", "dashboard_shared.tmux_cmd",
+                      "dashboard_shared.tmux_query"):
             monkeypatch.setattr(where, lambda *a, **k: captured.append(a) or "")
         d._do_attach(_make_mock_stdscr())
         msgs = [c for c in captured if c and c[0] == "display-message"]
@@ -1576,14 +1737,16 @@ class TestDoAttachAutoStart:
         import ccm_core
         import ccm_window
         d = Dashboard(initial_mode="dashboard")
-        d.projects = [ccm_core.Project("0:1", "1", "alpha", "/tmp/a", "SHELL")]
+        d.projects = [ccm_core.Project("0:1", "1", "alpha", "/tmp/a", "SHELL", window_id="@1")]
         d.selected = 0
         monkeypatch.setattr("dashboard_actions.auto_start_claude",
                             lambda wt: ccm_window.LaunchResult(outcome))
         monkeypatch.setattr("dashboard_actions.reset_window_after_attach", lambda wt: None)
         monkeypatch.setattr("os.path.isdir", lambda p: True)
+        monkeypatch.setattr("dashboard_actions.window_still_there", lambda t: True)
         captured = []
-        for where in ("dashboard_actions.tmux_cmd", "dashboard_shared.tmux_cmd"):
+        for where in ("dashboard_actions.tmux_cmd", "dashboard_shared.tmux_cmd",
+                      "dashboard_shared.tmux_query"):
             monkeypatch.setattr(where, lambda *a, **k: captured.append(a) or "")
         d._do_attach(_make_mock_stdscr())
         assert not any(c and c[0] == "display-message" for c in captured)
@@ -1631,6 +1794,7 @@ def _interaction_dash(monkeypatch, projects, prompt_answers=()):
 
 def _one_project(name="alpha", target="0:1", state="IDLE", **kw):
     import ccm_core
+    kw.setdefault("window_id", "@" + target.split(":")[1])
     return ccm_core.Project(target, target.split(":")[1], name,
                             f"/tmp/{name}", state, **kw)
 
@@ -1641,10 +1805,26 @@ class TestDoRename:
             monkeypatch, [_one_project()], prompt_answers=["beta-new"])
         d._do_rename(_make_mock_stdscr())
 
-        assert ("set-option", "-wt", "0:1", "@ccm_project", "beta-new") in tmux_calls
-        assert ("rename-window", "-t", "0:1", "beta-new") in tmux_calls
+        assert ("set-option", "-wt", "0:@1", "@ccm_project", "beta-new") in tmux_calls
+        assert ("rename-window", "-t", "0:@1", "beta-new") in tmux_calls
         assert rebuilds == ["rebuild"]
         assert any("beta-new" in m for m in messages)
+
+    def test_rename_goes_to_the_window_id(self, monkeypatch):
+        # Another window may have taken 0:1 since the list was built.
+        d, messages, rebuilds, tmux_calls = _interaction_dash(
+            monkeypatch, [_one_project(window_id="@4")], prompt_answers=["beta-new"])
+        d._do_rename(_make_mock_stdscr())
+        assert tmux_calls == [
+            ("set-option", "-wt", "0:@4", "@ccm_project", "beta-new"),
+            ("rename-window", "-t", "0:@4", "beta-new")]
+
+    def test_rename_of_a_window_without_an_id_touches_nothing(self, monkeypatch):
+        d, messages, rebuilds, tmux_calls = _interaction_dash(
+            monkeypatch, [_one_project(window_id="")], prompt_answers=["beta-new"])
+        d._do_rename(_make_mock_stdscr())
+        assert tmux_calls == []
+        assert any("could not be identified" in m for m in messages)
 
     @pytest.mark.parametrize("answer", ["", None])
     def test_rename_cancelled_touches_nothing(self, monkeypatch, answer):
@@ -1661,11 +1841,32 @@ class TestDoRemove:
         calls = {"unregister": [], "remove": []}
         monkeypatch.setattr(
             "dashboard_actions.cmd_unregister",
-            lambda name: calls["unregister"].append(name))
+            lambda name, window=None: calls["unregister"].append(name))
         monkeypatch.setattr(
             "dashboard_actions.cmd_remove",
-            lambda name: calls["remove"].append(name))
+            lambda name, window=None: calls["remove"].append(name))
         return calls
+
+    def test_the_picked_row_s_window_is_acted_on(self, monkeypatch):
+        # Two sessions each have an "alpha"; the second row is picked.
+        seen = []
+        monkeypatch.setattr("dashboard_actions.cmd_remove",
+                            lambda name, window=None: seen.append((name, window)))
+        d, messages, rebuilds, _ = _interaction_dash(
+            monkeypatch, [_one_project(target="0:1", window_id="@1"),
+                          _one_project(target="1:1", window_id="@6")],
+            prompt_answers=["d", "y"])
+        d.selected = 1
+        d._do_remove(_make_mock_stdscr())
+        assert seen == [("alpha", "1:@6")]
+
+    def test_a_window_without_an_id_is_not_acted_on(self, monkeypatch):
+        calls = self._cmds(monkeypatch)
+        d, messages, rebuilds, _ = _interaction_dash(
+            monkeypatch, [_one_project(window_id="")], prompt_answers=["d", "y"])
+        d._do_remove(_make_mock_stdscr())
+        assert calls == {"unregister": [], "remove": []}
+        assert any("could not be identified" in m for m in messages)
 
     def test_unregister_choice(self, monkeypatch):
         calls = self._cmds(monkeypatch)
@@ -1725,10 +1926,10 @@ class TestDoRemove:
     def test_command_failure_shows_error_and_skips_rebuild(self, monkeypatch):
         import ccm_core
 
-        def _boom(name):
+        def _boom(name, window=None):
             raise ccm_core.CCMError("no such project")
         monkeypatch.setattr("dashboard_actions.cmd_unregister", _boom)
-        monkeypatch.setattr("dashboard_actions.cmd_remove", lambda name: None)
+        monkeypatch.setattr("dashboard_actions.cmd_remove", lambda name, window=None: None)
 
         d, messages, rebuilds, _ = _interaction_dash(
             monkeypatch, [_one_project()], prompt_answers=["u"])
@@ -1749,9 +1950,9 @@ class TestDoIgnoreToggle:
     def _cmds(self, monkeypatch):
         calls = {"ignore": [], "unignore": []}
         monkeypatch.setattr("dashboard_actions.cmd_ignore",
-                            lambda name: calls["ignore"].append(name))
+                            lambda name, window=None: calls["ignore"].append(name))
         monkeypatch.setattr("dashboard_actions.cmd_unignore",
-                            lambda name: calls["unignore"].append(name))
+                            lambda name, window=None: calls["unignore"].append(name))
         return calls
 
     @pytest.mark.parametrize("answer", ["y", "Y"])
@@ -2001,13 +2202,13 @@ class TestDoMenuRemoval:
         calls = {"unregister": [], "remove": [], "ignore": []}
         monkeypatch.setattr(
             "dashboard_menu.cmd_unregister",
-            lambda name: calls["unregister"].append(name))
+            lambda name, window=None: calls["unregister"].append(name))
         monkeypatch.setattr(
             "dashboard_menu.cmd_remove",
-            lambda name: calls["remove"].append(name))
+            lambda name, window=None: calls["remove"].append(name))
         monkeypatch.setattr(
             "dashboard_actions.cmd_ignore",
-            lambda name: calls["ignore"].append(name))
+            lambda name, window=None: calls["ignore"].append(name))
         return calls
 
     def test_plain_enter_targets_the_selected_project(self, monkeypatch):
@@ -2033,6 +2234,63 @@ class TestDoMenuRemoval:
             monkeypatch, projects, prompt_answers=["beta"])
         d._do_menu_removal(_make_mock_stdscr(), "unregister")
         assert calls["unregister"] == ["beta"]
+
+    def _windows(self, monkeypatch):
+        seen = []
+        monkeypatch.setattr("dashboard_menu.cmd_remove",
+                            lambda name, window=None: seen.append(window))
+        return seen
+
+    def test_the_selected_row_of_a_shared_name_is_acted_on(self, monkeypatch):
+        # Two sessions each have an "alpha"; the second row is selected.
+        seen = self._windows(monkeypatch)
+        projects = [_one_project(), _one_project(target="1:1", window_id="@6")]
+        d, _, _, _ = _interaction_dash(monkeypatch, projects, prompt_answers=["", "y"])
+        d.selected = 1
+        d._do_menu_removal(_make_mock_stdscr(), "delete")
+        assert seen == ["1:@6"]
+
+    def _refresh_during_prompt(self, monkeypatch, d, fresh, answers):
+        # The refresh thread swaps the list while the prompt is open.
+        answers = iter(answers)
+        def prompt(self, s, text, path_completion=False):
+            self.projects = fresh
+            return next(answers, None)
+        monkeypatch.setattr(Dashboard, "_prompt", prompt)
+
+    def test_a_row_replaced_while_the_prompt_is_open_is_not_acted_on(self, monkeypatch):
+        seen = self._windows(monkeypatch)
+        a = _one_project(target="0:1", window_id="@1")
+        b = _one_project(target="1:1", window_id="@6")
+        d, messages, _, _ = _interaction_dash(monkeypatch, [a, b])
+        d.selected = 0
+        self._refresh_during_prompt(monkeypatch, d, [b], ["", "y"])
+        d._do_menu_removal(_make_mock_stdscr(), "delete")
+        assert seen == []
+        assert any("select it again" in m for m in messages)
+
+    def test_the_selected_row_is_followed_through_a_refresh(self, monkeypatch):
+        seen = self._windows(monkeypatch)
+        a = _one_project(target="0:1", window_id="@1")
+        b = _one_project(target="1:1", window_id="@6")
+        d, _, _, _ = _interaction_dash(monkeypatch, [a, b])
+        d.selected = 0
+        # Re-sorted, and renumbered: the same window is still @1.
+        self._refresh_during_prompt(
+            monkeypatch, d, [b, _one_project(target="0:4", window_id="@1")], ["", "y"])
+        d._do_menu_removal(_make_mock_stdscr(), "delete")
+        assert seen == ["0:@1"]
+
+    def test_a_shared_name_typed_away_from_its_rows_is_refused(self, monkeypatch):
+        seen = self._windows(monkeypatch)
+        projects = [_one_project("beta", "0:3"), _one_project(),
+                    _one_project(target="1:1", window_id="@6")]
+        d, messages, _, _ = _interaction_dash(
+            monkeypatch, projects, prompt_answers=["alpha", "y"])
+        d.selected = 0
+        d._do_menu_removal(_make_mock_stdscr(), "delete")
+        assert seen == []
+        assert any("More than one project is named alpha" in m for m in messages)
 
     def test_menu_delete_still_confirms(self, monkeypatch):
         """The default fills in the name, not the consent."""
@@ -2138,7 +2396,7 @@ class TestEveryKeyAndOperationIsFindable:
 
 
 class TestInitialProjectSelection:
-    def _open(self, monkeypatch, index="2", projects=True, failure=None, bg=True):
+    def _open(self, monkeypatch, window="@6", projects=True, failure=None, bg=True):
         from types import SimpleNamespace
         import ccm_core
 
@@ -2146,17 +2404,19 @@ class TestInitialProjectSelection:
         d = Dashboard()
         d.running = False
         d.bg_visible = bg
-        rows = [ccm_core.Project("other:2", "2", "alpha", "/tmp/a", "PERMIT"),
-                ccm_core.Project("popup:2", "2", "beta", "/tmp/b", "IDLE")]
+        rows = [ccm_core.Project("other:2", "2", "alpha", "/tmp/a", "PERMIT",
+                                 window_id="@4"),
+                ccm_core.Project("popup:2", "2", "beta", "/tmp/b", "IDLE",
+                                 window_id="@6")]
         _patch_dashboard(monkeypatch, "build_project_list",
                          lambda fast=False: rows if projects else [])
         _patch_dashboard(monkeypatch, "get_session", lambda: "popup")
 
         def tmux(*args):
-            assert args == ("display-message", "-p", "#{window_index}")
+            assert args == ("display-message", "-p", "#{window_id}")
             if failure:
                 raise RuntimeError("window query unavailable")
-            return index
+            return window
 
         _patch_dashboard(monkeypatch, "tmux_cmd", tmux)
         _patch_dashboard(monkeypatch, "log_caught_exception", lambda *a: None)
@@ -2175,11 +2435,11 @@ class TestInitialProjectSelection:
         d, painted = self._open(monkeypatch)
         assert painted == [1]
         assert d.projects[d.selected].win_target == "popup:2"
-        assert d._display_order == ["other:2", "popup:2"]
+        assert d._display_order == ["@4", "@6"]
         assert d._selected_bg_index() is None
 
     @pytest.mark.parametrize("kwargs", [
-        {"index": "9"}, {"index": ""}, {"projects": False}, {"failure": True},
+        {"window": "@9"}, {"window": ""}, {"projects": False}, {"failure": True},
     ])
     def test_unlisted_or_unreadable_window_falls_back_to_zero(self, monkeypatch, kwargs):
         d, painted = self._open(monkeypatch, **kwargs)

@@ -614,9 +614,11 @@ def _deliver(project, pdir, msg_names):
 
     try:
         # The window by its id: the one settled for this queue, even
-        # if windows were renumbered since the list was read.
-        pane_id, _reason = _deliverable_pane(
-            project.window_id or project.win_target)
+        # if windows were renumbered since the list was read. Without
+        # one there is no window to type into safely.
+        pane_id = None
+        if ccm_core.is_window_id(project.window_id or ""):
+            pane_id, _reason = _deliverable_pane(project.window_id)
         if pane_id is None:
             _file(None)
             return False
@@ -667,8 +669,7 @@ def _deliver(project, pdir, msg_names):
         text = compose()
         # The pane was chosen before the bodies were read; it must still
         # be in the settled window when the first key goes.
-        if project.window_id and not ccm_send.pane_in_window(
-                pane_id, project.window_id):
+        if not ccm_send.pane_in_window(pane_id, project.window_id):
             _file(None)
             return False
         ccm_send._send_keys(pane_id, "-X", "cancel", label="spool-pre-cancel")
@@ -703,35 +704,10 @@ def _deliver(project, pdir, msg_names):
 _UNREAD = object()
 
 
-def registered_windows():
-    """`{registered name: {window id, ...}}` for every ccm window on
-    the server (a window linked into several sessions once), or None
-    when tmux could not be asked."""
-    raw = ccm_core.tmux_query(
-        "list-windows", "-a", "-F", "#{window_id}\t#{@ccm_project}")
-    if raw is None:
-        return None
-    out = {}
-    for line in raw.split("\n"):
-        wid, _, name = line.partition("\t")
-        if wid and name:
-            out.setdefault(name, set()).add(wid)
-    return out
+registered_windows = ccm_core.registered_windows
 
 
-def resolve_window(window_id, name):
-    """The Project of window `window_id`, detected on its own, when it
-    is still registered as `name` and its detection succeeded; else
-    None."""
-    try:
-        found = ccm_core.build_project_list(
-            fast=False, window_id=window_id, strict=True)
-    except ccm_core.DetectionFailed:
-        return None
-    if (len(found) != 1 or found[0].name != name
-            or found[0].window_id != window_id):
-        return None
-    return found[0]
+resolve_window = ccm_core.resolve_window
 
 
 def _still_registered(registry, name, project):

@@ -218,19 +218,18 @@ def _join_entries(entries, separators, pill_bg, block_bg, block_fg):
     return out
 
 
-def build_detail_entries(projects, with_extras=False, current_win_target="",
+def build_detail_entries(projects, with_extras=False, current_window="",
                          pill_bg=CURRENT_PILL_BG):
     """Build status bar entries for mode 1/2.
-    current_win_target: full `session:window_index` of the active
-    window. Compared against `Project.win_target`, not just the
-    index, so that two windows sharing an index across sessions are
-    not both highlighted as active.
+    current_window: the active window, as `Project.window_ref` names
+    it (its id), so a window renumbered since the projects were built
+    is still the one highlighted.
     """
     entries = []
     for p in projects:
         color = TMUX_COLORS.get(p.state, TMUX_COLORS["SHELL"])
         icon = STATE_ICONS.get(p.state, "○")
-        is_current = (p.win_target == current_win_target)
+        is_current = (p.window_ref == current_window)
         # The entry is a status format: the name and branch come from
         # outside, so they go in as literal text.
         name = tmux_literal(p.name)
@@ -561,12 +560,11 @@ def inject_status(force_fast=False):
 
 def _apply_permit_pending(projects, pending):
     """Force PERMIT on the one window the hook named, if detection has
-    not caught up yet. `pending` is the window target the hook wrote
-    (`session:index`); it is compared whole, so two tmux sessions
-    with a window at the same index cannot be confused. A value in
-    the older `index:name` form matches nothing and is dropped."""
+    not caught up yet. `pending` is the window id the hook wrote, so a
+    window renumbered since then is still the one found. A value in an
+    older form (a window target) matches nothing and is dropped."""
     for p in projects:
-        if p.win_target == pending:
+        if p.window_id and p.window_id == pending:
             if p.state != "PERMIT":
                 p.state = "PERMIT"
             return
@@ -666,8 +664,11 @@ def _inject_status_impl(force_fast=False):
             tmp = notify_cache + ".tmp"
             with open(tmp, "w", encoding="utf-8") as f:
                 for p in projects:
-                    f.write(f"{p.win_target}\t{p.state}\n")
-                    prev = prev_states.get(p.win_target, "")
+                    # By id: a window renumbered since the last pass
+                    # is compared with its own previous state.
+                    key = p.window_ref
+                    f.write(f"{key}\t{p.state}\n")
+                    prev = prev_states.get(key, "")
                     # Notify on PERMIT transitions
                     if p.state != prev and p.state == "PERMIT":
                         # Per-project dedup: if the hook already instant-
@@ -723,12 +724,9 @@ def _inject_status_impl(force_fast=False):
     original = tmux_cmd("show-option", "-gqv", "@ccm-orig-status-right")
     refresh = refresh_command()
 
-    # Current window target (session:index) for highlighting the active
-    # project in mode 1/2. Indices alone are not unique across sessions,
-    # so we must compare the full target.
-    current_win_target = tmux_cmd(
-        "display-message", "-p", "#{session_name}:#{window_index}"
-    )
+    # The current window, by id, for highlighting the active project in
+    # mode 1/2.
+    current_window = tmux_cmd("display-message", "-p", "#{window_id}")
 
     if mode == "1":
         # Mode 1: ccm-style window list in status-right (fit as many as possible)
@@ -745,7 +743,7 @@ def _inject_status_impl(force_fast=False):
 
         pill_bg = _opt_color("@ccm-status-current-bg", CURRENT_PILL_BG)
         entries = build_detail_entries(
-            all_projects, current_win_target=current_win_target,
+            all_projects, current_window=current_window,
             pill_bg=pill_bg)
 
         # The terminal width bounds the entry budget below and, after
@@ -898,7 +896,7 @@ def _inject_status_impl(force_fast=False):
         SEP = f"  #[fg={FG_DIM}]·#[fg={FG_DEFAULT}]  "
         pill_bg = _opt_color("@ccm-status-current-bg", CURRENT_PILL_BG)
         entries = build_detail_entries(
-            all_projects, with_extras=True, current_win_target=current_win_target,
+            all_projects, with_extras=True, current_window=current_window,
             pill_bg=pill_bg)
         SEP_VISIBLE_W = 5  # "  ·  "
         GUTTER_FMT = f"#[fill={GUTTER_BG}]#[bg={GUTTER_BG}] "

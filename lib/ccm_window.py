@@ -428,7 +428,7 @@ def _waiting_sidekick_pane(win_target, rows, ps_lines):
                          "@ccm-sidekick-attention") == "off":
         return None
     target = ccm_core.tmux_cmd("display-message", "-p", "-t", win_target,
-                               "#{session_name}:#{window_index}")
+                               "#{window_id}")
     if not target:
         return None
     try:

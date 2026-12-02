@@ -342,7 +342,7 @@ class TestSendGate:
 class TestFastPath:
     def _row(self, prev, where):
         return {"prev_state": prev, "proj_dir": "/p", "cached_session_id": SID,
-                "permit_where": where, "project": "p"}
+                "permit_where": where, "project": "p", "window_id": "@1"}
 
     def test_external_permit_stands_on_fast_pass(self):
         with patch.object(ccm_core.ccm_rules, "evaluate_fast",
@@ -646,7 +646,8 @@ class TestSpoolForSecondWindow:
     def _p(self, name, state, target, wid, detect_failed=False):
         return SimpleNamespace(name=name, state=state, win_target=target,
                                window_id=wid, dir="", cached_session_id="",
-                               detect_failed=detect_failed)
+                               detect_failed=detect_failed,
+                               window_ref=wid or target)
 
     def test_hidden_window_held_while_permit_then_delivered_once(
             self, tmp_path, monkeypatch):

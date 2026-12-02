@@ -467,7 +467,8 @@ _ccm_hook_pane_pid() {
 }
 
 # The window the firing session belongs to, as
-# "<target>\t<project>\t<prev_state>", or nothing.
+# "<window id>\t<project>\t<prev_state>", or nothing. By id, so what
+# the caller writes lands on this window even if it is renumbered.
 # Args: $1=CWD, $2=KEY (the firing session's id).
 #
 # A matching `@ccm_dir` does not prove it: hooks are user-scope, so a
@@ -478,21 +479,22 @@ _ccm_hook_pane_pid() {
 # names a pane of that window and that pane's Claude fired this hook
 # (`_ccm_hook_from_pane`). Anything else reaches no window; the caller
 # has already written the session's own signal and events. A failed
-# tmux call leaves the window unknown.
+# tmux call leaves the window unknown, and so does a window whose id
+# came back empty (a leading empty field would shift the caller's read).
 ccm_hook_window() {
     local cwd="$1" key="$2" windows pane_info pane_window
-    windows=$(tmux list-windows -a -F '#{session_name}:#{window_index}	#{@ccm_dir}	#{@ccm_project}	#{@ccm_prev_state}	#{@ccm_session_id}' 2>/dev/null) \
+    windows=$(tmux list-windows -a -F '#{window_id}	#{@ccm_dir}	#{@ccm_project}	#{@ccm_prev_state}	#{@ccm_session_id}' 2>/dev/null) \
         || return 0
     if [[ -n "$key" ]] && awk -F'\t' -v d="$cwd" -v k="$key" \
-            '$2==d && $5==k {print $1"\t"$3"\t"$4; found=1; exit} END {exit !found}' <<< "$windows"; then
+            '$1!="" && $2==d && $5==k {print $1"\t"$3"\t"$4; found=1; exit} END {exit !found}' <<< "$windows"; then
         return 0
     fi
     [[ -n "${TMUX_PANE:-}" ]] || return 0
-    # A pane that is gone prints ": " rather than failing.
-    pane_info=$(tmux display-message -t "$TMUX_PANE" -p '#{session_name}:#{window_index} #{pane_pid}' 2>/dev/null) \
+    # A pane that is gone prints " " rather than failing.
+    pane_info=$(tmux display-message -t "$TMUX_PANE" -p '#{window_id} #{pane_pid}' 2>/dev/null) \
         || return 0
     pane_window=${pane_info% *}
-    [[ "$pane_window" == ?*:?* ]] || return 0
+    [[ "$pane_window" == @?* ]] || return 0
     _ccm_hook_from_pane "${pane_info##* }" || return 0
     awk -F'\t' -v d="$cwd" -v w="$pane_window" \
         '$2==d && $5=="" && $1==w {print $1"\t"$3"\t"$4; exit}' <<< "$windows"
@@ -586,9 +588,8 @@ ccm_write_signal() {
 _ccm_instant_permit_icon() {
     local win_target="$1" project="$2"
 
-    # Set the flag with the full window target (`session:index`) so
-    # the reader matches one window, not every window that shares an
-    # index across tmux sessions.
+    # Set the flag with the window id so the reader matches this one
+    # window, whatever its number is by then.
     tmux set -g @ccm-permit-pending "${win_target}" 2>/dev/null || true
 
     # Force tmux to redraw status bar — this triggers #(ccm inject-status)
@@ -653,7 +654,7 @@ _ccm_schedule_completed_notify() {
 # finally sent.
 _ccm_window_still_takes() {
     local target="$1" cwd="$2" key="$3" windows
-    windows=$(tmux list-windows -a -F '#{session_name}:#{window_index}	#{@ccm_dir}	#{@ccm_project}	#{@ccm_prev_state}	#{@ccm_session_id}' 2>/dev/null) \
+    windows=$(tmux list-windows -a -F '#{window_id}	#{@ccm_dir}	#{@ccm_project}	#{@ccm_prev_state}	#{@ccm_session_id}' 2>/dev/null) \
         || return 1
     awk -F'\t' -v t="$target" -v d="$cwd" -v k="$key" \
         '$1==t && $2==d && ($5=="" || $5==k) {found=1; exit} END {exit !found}' <<< "$windows"

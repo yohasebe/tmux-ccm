@@ -661,8 +661,8 @@ class TestAutoFocusWaitingSidekick:
             if args[:2] == ("show-option", "-gqv") and args[-1] == "@ccm-sidekick-attention":
                 return toggle
             if args[0] == "list-panes" and "-a" in args:
-                return ("main:5\t100\t%0\tclaude\t{}\t40\t\t\n"
-                        "main:5\t200\t%1\t{}\t{}\t40\t\t").format(
+                return ("@5\t100\t%0\tclaude\t{}\t40\t\t\n"
+                        "@5\t200\t%1\t{}\t{}\t40\t\t").format(
                             "0" if codex_active else "1", agent,
                             "1" if codex_active else "0")
             if args[0] == "list-panes":
@@ -670,7 +670,7 @@ class TestAutoFocusWaitingSidekick:
                         .format("0" if codex_active else "1", agent,
                                 "1" if codex_active else "0"))
             if args[0] == "display-message":
-                return "main:5"
+                return "@5" if "#{window_id}" in args else ""
             if args[0] == "capture-pane":
                 return codex_screen if args[args.index("-t") + 1] == "%1" else claude_screen
             if args[0] == "select-pane":

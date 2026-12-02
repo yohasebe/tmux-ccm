@@ -626,7 +626,7 @@ def print_tree():
     current_session = ccm_core.get_session()
 
     projects = ccm_core.build_project_list(fast=True)
-    project_map = {p.win_target: p for p in projects}
+    project_map = {p.window_ref: p for p in projects}
 
     for si, sess in enumerate(sessions):
         is_last_s = si == len(sessions) - 1
@@ -636,21 +636,24 @@ def print_tree():
         print(f"{s_pre}{C_BOLD}{sess}{C_RESET}{marker}")
 
         windows_raw = ccm_core.tmux_cmd("list-windows", "-t", sess, "-F",
-                               "#{window_index}\t#{window_name}\t#{@ccm_project}\t#{@ccm_dir}")
+                               "#{window_index}\t#{window_name}\t#{@ccm_project}\t#{@ccm_dir}"
+                               "\t#{window_id}")
         if not windows_raw:
             continue
         windows = windows_raw.split("\n")
 
         for wi, wline in enumerate(windows):
             parts = wline.split("\t")
-            while len(parts) < 4:
+            while len(parts) < 5:
                 parts.append("")
-            win_idx, win_name, project, wdir = parts[:4]
-            win_target = f"{sess}:{win_idx}"
+            win_idx, win_name, project, wdir, window_id = parts[:5]
+            # By id: the project list was read before this listing, and a
+            # window may have been renumbered in between.
+            win_target = f"{sess}:{window_id or win_idx}"
             is_last_w = wi == len(windows) - 1
             w_pre = f"{s_cont}└── " if is_last_w else f"{s_cont}├── "
 
-            proj = project_map.get(win_target)
+            proj = project_map.get(window_id or win_target)
             if proj:
                 color = C_STATE.get(proj.state, C_DIM)
                 icon = STATE_ICONS.get(proj.state, "?")

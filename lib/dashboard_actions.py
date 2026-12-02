@@ -23,8 +23,11 @@ from ccm_core import (
     CCMError,
     build_project_list,
     get_session,
+    is_window_id,
     ps_snapshot,
     raise_on_die,
+    registered_windows,
+    resolve_window,
     tmux_cmd,
     tmux_literal,
     tmux_query,
@@ -33,12 +36,18 @@ from ccm_pane_state import enumerate_window_panes
 from ccm_render import display_width
 from ccm_snapshot import cmd_snapshot_save
 from ccm_window import auto_start_claude, reset_window_after_attach
-from dashboard_shared import _announce_unlaunched
+from dashboard_shared import (
+    MOVED_MESSAGE,
+    UNIDENTIFIED_MESSAGE,
+    _announce_unlaunched,
+    attach_target,
+    switch_to,
+    window_still_there,
+)
 
 #: Window option marking a window the dashboard opened to attach to a
 #: background session; its value is the session's short id.
 BG_ATTACH_TAG = "@ccm_bg_short"
-
 
 
 class ActionsMixin:
@@ -138,17 +147,34 @@ class ActionsMixin:
                             status = str(e)
                     elif key == ord("o") and "open" in actions:
                         # Selecting alone sends no keys and never auto-starts.
-                        projects = build_project_list(fast=False)
-                        project = next((p for p in projects if p.name == record["project"]), None)
-                        if project is None:
+                        # The record names its project, not a window: open
+                        # it only when one window is registered under that
+                        # name, counted from the registrations (a window
+                        # the project list leaves out counts too).
+                        registry = registered_windows()
+                        ids = (registry or {}).get(record["project"], set())
+                        project = (resolve_window(next(iter(ids)), record["project"])
+                                   if len(ids) == 1 else None)
+                        target = attach_target(project) if project else None
+                        if registry is None:
+                            status = "Could not ask tmux for the windows; try again"
+                        elif len(ids) > 1:
+                            status = (f"More than one project is named {record['project']};"
+                                      " open it from the list")
+                        elif not ids:
                             status = "Project is not open. Open it first, then return here."
+                        elif project is None:
+                            status = "The window could not be read; try again"
+                        elif target is None:
+                            status = UNIDENTIFIED_MESSAGE
+                        elif not window_still_there(target):
+                            status = MOVED_MESSAGE
                         else:
                             self._before_switch()
-                            target_session = project.win_target.split(":")[0]
-                            if target_session != get_session():
-                                tmux_cmd("switch-client", "-t", target_session)
-                            tmux_cmd("select-window", "-t", project.win_target)
-                            return "attached"
+                            if switch_to(target):
+                                return "attached"
+                            self._switch_not_made()
+                            status = MOVED_MESSAGE
                     elif (key == ord("d") and "discard" in actions) or (key == ord("r") and "resend" in actions):
                         action = "discard" if key == ord("d") else "resend"
                         flags = ["--yes"]
@@ -239,14 +265,17 @@ class ActionsMixin:
         verdict, windows = self._find_bg_attach_windows(session, s.short)
         if verdict == "one":
             self._before_switch()
-            tmux_cmd("select-window", "-t", windows[0])
-            return "attached"
+            if switch_to(windows[0][0]):
+                return "attached"
+            self._show_message(stdscr, MOVED_MESSAGE, 2)
+            return ""
         if verdict == "many":
             # Two live attach windows already draw this conversation;
             # a third would only add to the garbling. Name them and
             # let the person pick.
+            labels = ", ".join(label for _, label in windows)
             self._show_message(
-                stdscr, f"Already attached in {', '.join(windows)} — switch there", 3)
+                stdscr, f"Already attached in {labels} — switch there", 3)
             return ""
         if verdict == "unknown":
             self._show_message(
@@ -254,14 +283,15 @@ class ActionsMixin:
             return ""
         # `new-window -t <session>:` (no index) places the window at
         # the next available index. `-P -F` makes tmux print the new
-        # window's resolved target (`session:idx`), which we then
-        # send-keys to and select. Append `-c <cwd>` (NOT insert) so
-        # we never sit between `-t` and its required value.
+        # window as `session:@id`, which we then tag, type into and
+        # select: an id keeps naming it if windows are renumbered in
+        # between. Append `-c <cwd>` (NOT insert) so we never sit
+        # between `-t` and its required value.
         # `-d`: created without switching to it, so the switch below is the
         # only one (a docked dashboard that is about to close is marked
         # before it; see `_before_switch`).
         args = ["new-window", "-d", "-t", f"{session}:", "-P",
-                "-F", "#{session_name}:#{window_index}",
+                "-F", "#{session_name}:#{window_id}",
                 "-n", f"bg-{s.short}"]
         # Tagged as this session's attach window so a later Enter on
         # the same row finds it (see `_find_bg_attach_windows`).
@@ -280,17 +310,24 @@ class ActionsMixin:
             self._show_message(stdscr, "Failed to open attach window", 2)
             return ""
         new_target = new_target.strip()
+        if not is_window_id(new_target.partition(":")[2]):
+            self._show_message(stdscr, "Failed to open attach window", 2)
+            return ""
         tmux_cmd("set-option", "-wt", new_target, BG_ATTACH_TAG, s.short)
         tmux_cmd("send-keys", "-t", new_target,
                  f"claude attach {s.short}", "Enter")
         self._before_switch()
-        tmux_cmd("select-window", "-t", new_target)
-        return "attached"
+        if switch_to(new_target):
+            return "attached"
+        self._show_message(stdscr, MOVED_MESSAGE, 2)
+        return ""
 
     def _find_bg_attach_windows(self, session, short):
         """Windows in `session` tagged as attach windows for `short`
         and still hosting claude — the ones drawing its conversation.
-        Returns `(verdict, targets)`: `("one", [t])` when exactly one
+        Each window is `(session:@id, session:index)`: the first to act
+        on, the second to show. Returns `(verdict, windows)`:
+        `("one", [w])` when exactly one
         live window was found, `("many", [...])` for more, `("none",
         [])` when there is none (tagged windows whose attach has
         ended are shells now, and do not count), and `("unknown",
@@ -300,11 +337,17 @@ class ActionsMixin:
         before counting: a tagged window left behind by a finished
         attach must not make the live one ambiguous."""
         raw = tmux_query("list-windows", "-t", f"{session}:", "-F",
-                         "#{session_name}:#{window_index}\t#{" + BG_ATTACH_TAG + "}")
+                         "#{session_name}:#{window_id}\t#{" + BG_ATTACH_TAG + "}"
+                         "\t#{session_name}:#{window_index}")
         if raw is None:
             return "unknown", []
-        tagged = [line.split("\t")[0] for line in raw.split("\n")
-                  if line.count("\t") == 1 and line.split("\t")[1] == short]
+        tagged = []
+        for line in raw.split("\n"):
+            parts = line.split("\t")
+            if len(parts) == 3 and parts[1] == short:
+                if not is_window_id(parts[0].partition(":")[2]):
+                    return "unknown", []
+                tagged.append((parts[0], parts[2]))
         if not tagged:
             return "none", []
         ps_raw = ps_snapshot().strip()
@@ -312,12 +355,12 @@ class ActionsMixin:
             return "unknown", []
         ps_lines = ps_raw.split("\n")
         live = []
-        for target in tagged:
-            panes = enumerate_window_panes(target, ps_lines)
+        for window in tagged:
+            panes = enumerate_window_panes(window[0], ps_lines)
             if not panes:
                 return "unknown", []
             if any(p.claude_pid for p in panes):
-                live.append(target)
+                live.append(window)
         if not live:
             return "none", []
         return ("one" if len(live) == 1 else "many"), live
@@ -325,7 +368,15 @@ class ActionsMixin:
     def _do_attach(self, stdscr):
         p = self.projects[self.selected]
         import ccm_roles
-        if ccm_roles.pending(p.win_target, query=tmux_cmd):
+        target = attach_target(p)
+        if target is None:
+            self._show_message(stdscr, UNIDENTIFIED_MESSAGE, 2)
+            return ""
+        # Checked before anything is typed or started in the window.
+        if not window_still_there(target):
+            self._show_message(stdscr, MOVED_MESSAGE, 2)
+            return ""
+        if ccm_roles.pending(p.window_ref, query=tmux_cmd):
             self._show_message(stdscr, "Restore incomplete; retry the snapshot load", 3)
             return ""
         # Check if project directory still exists
@@ -337,22 +388,19 @@ class ActionsMixin:
         # copy-mode bindings (e.g. the user could land in a search
         # prompt instead of the shell). `-X cancel` is a safe no-op
         # when the pane is already in normal input mode.
-        tmux_cmd("send-keys", "-t", p.win_target, "-X", "cancel")
+        tmux_cmd("send-keys", "-t", target, "-X", "cancel")
         # Auto-start if SHELL. Routed through ccm_window.auto_start_claude
         # so the launch command goes to a shell-foreground pane only —
         # a bare `send-keys -t <window>` would type it into the active
         # pane, which in a split window may be an editor or pager.
         if p.state == "SHELL":
-            _announce_unlaunched(auto_start_claude(p.win_target))
-        reset_window_after_attach(p.win_target)
+            _announce_unlaunched(auto_start_claude(target))
+        reset_window_after_attach(target)
         self._before_switch()
-        # Cross-session switch
-        session = get_session()
-        target_session = p.win_target.split(":")[0]
-        if target_session != session:
-            tmux_cmd("switch-client", "-t", target_session)
-        tmux_cmd("select-window", "-t", p.win_target)
-        return "attached"
+        if switch_to(target):
+            return "attached"
+        self._show_message(stdscr, MOVED_MESSAGE, 2)
+        return ""
 
     def _do_save(self, stdscr):
         default_name = time.strftime("save-%Y%m%d-%H%M")
@@ -381,7 +429,7 @@ class ActionsMixin:
 
     def _do_preview(self, stdscr):
         p = self.projects[self.selected]
-        pane = self._resolve_preview_pane(p.win_target)
+        pane = self._resolve_preview_pane(p.window_ref)
         captured = tmux_cmd("capture-pane", "-t", pane, "-p", "-S", "-30")
         if not captured or not captured.strip():
             captured = tmux_cmd("capture-pane", "-a", "-t", pane, "-p", "-S", "-30")
@@ -446,16 +494,22 @@ class ActionsMixin:
 
     def _do_rename(self, stdscr):
         p = self.projects[self.selected]
+        window = self._picked_window(stdscr, p)
+        if not window:
+            return
         new_name = self._prompt(stdscr, f"New name for '{p.name}': ")
         if not new_name:
             return
-        tmux_cmd("set-option", "-wt", p.win_target, "@ccm_project", new_name)
-        tmux_cmd("rename-window", "-t", p.win_target, new_name)
+        tmux_cmd("set-option", "-wt", window, "@ccm_project", new_name)
+        tmux_cmd("rename-window", "-t", window, new_name)
         self._show_message(stdscr, f"Renamed: {p.name} → {new_name}", 1)
         self._trigger_rebuild()
 
     def _do_remove(self, stdscr):
         p = self.projects[self.selected]
+        window = self._picked_window(stdscr, p)
+        if not window:
+            return
         # `ignore` is deliberately NOT an option here. It is a
         # reversible state, and putting it beside an irreversible
         # delete invites the confirmation for one to be pressed on
@@ -468,7 +522,7 @@ class ActionsMixin:
         if not choice:
             return
         if choice.lower() == "u":
-            ok = self._run_cmd(stdscr, cmd_unregister, p.name)
+            ok = self._run_cmd(stdscr, cmd_unregister, p.name, window=window)
         elif choice.lower() == "d":
             # One more step than unregister gets, because this one
             # cannot be undone: the window closes and the session in
@@ -478,7 +532,7 @@ class ActionsMixin:
                 stdscr, f"Close {p.name}'s window and its session? [y/N]: ")
             if not confirm or confirm.lower() != "y":
                 return
-            ok = self._run_cmd(stdscr, cmd_remove, p.name)
+            ok = self._run_cmd(stdscr, cmd_remove, p.name, window=window)
         else:
             return
         if ok:
@@ -494,17 +548,30 @@ class ActionsMixin:
         if self._toggle_project_ignore(stdscr, p):
             self._trigger_rebuild()
 
+    def _picked_window(self, stdscr, project):
+        """The row's own window as `session:@id`, for acting on what the
+        user picked rather than on whatever window now carries its name
+        in the current session; None, with a message, when its id is
+        not known."""
+        target = attach_target(project)
+        if target is None:
+            self._show_message(stdscr, UNIDENTIFIED_MESSAGE, 2)
+        return target
+
     def _toggle_project_ignore(self, stdscr, project):
         """Confirm hiding a project; restoring it needs no confirmation."""
+        window = self._picked_window(stdscr, project)
+        if not window:
+            return False
         if getattr(project, "ignored_panes", 0):
-            return self._run_cmd(stdscr, cmd_unignore, project.name)
+            return self._run_cmd(stdscr, cmd_unignore, project.name, window=window)
         confirm = self._prompt(
             stdscr, f"Ignore {project.name}? It stops tracking, sends, "
             "auto-exit and notifications. [y/N]: ")
         if confirm not in ("y", "Y"):
             self._show_message(stdscr, "Ignore cancelled.", 1)
             return False
-        return self._run_cmd(stdscr, cmd_ignore, project.name)
+        return self._run_cmd(stdscr, cmd_ignore, project.name, window=window)
 
     def _do_register(self, stdscr):
         # List untagged windows

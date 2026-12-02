@@ -119,17 +119,22 @@ def enumerate_window_panes(win_target, ps_lines):
 
 
 def enumerate_all_window_panes(ps_lines):
-    """`{win_target: [PaneInfo]}` for every window, from one
-    `list-panes -a` instead of one query per window."""
+    """`{window_id: [PaneInfo]}` for every window, from one
+    `list-panes -a` instead of one query per window. Keyed by id, so a
+    window renumbered meanwhile keeps its panes; a window linked into
+    several sessions is listed once per session, and each pane is kept
+    once."""
     raw = ccm_core.tmux_cmd(
         "list-panes", "-a", "-F",
-        "#{session_name}:#{window_index}\t" + _PANE_FORMAT,
+        "#{window_id}\t" + _PANE_FORMAT,
     )
-    rows = {}
+    rows, seen = {}, set()
     for line in (raw or "").split("\n"):
-        win_target, sep, rest = line.partition("\t")
-        if sep:
-            rows.setdefault(win_target, []).append(rest)
+        window_id, sep, rest = line.partition("\t")
+        pane = rest.partition("\t")[0]
+        if sep and pane not in seen:
+            seen.add(pane)
+            rows.setdefault(window_id, []).append(rest)
     return {w: _pane_infos(r, ps_lines) for w, r in rows.items()}
 
 

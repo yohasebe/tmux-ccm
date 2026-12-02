@@ -113,7 +113,8 @@ def test_invalid_credit_restarts(polling, credit):
 def test_bulk_query_carries_status_cadence(monkeypatch):
     history = '{"idle_seconds":20}'
     row = ccm_core._parse_window_line('\t'.join(
-        ['test:1', 'synthetic', '/example', 'BUSY', '', '', '', '', '', '', '', history, '90']))
+        ['test:1', 'synthetic', '/example', 'BUSY', '', '', '', '', '', '', '', history, '90',
+         '', '@1']))
     assert row.get('status_interval') == '90'
     detect = Mock(return_value='BUSY')
     monkeypatch.setattr(ccm_detection, 'detect_window_state', detect)
@@ -137,7 +138,7 @@ def test_trace_is_read_only_and_reports_persisted_credit(polling, monkeypatch, c
     def tmux(*args):
         calls.append(args)
         if args[0] == 'list-panes':
-            return 'test:1\t40\t%1\tclaude\t1\t48'
+            return '@1\t40\t%1\tclaude\t1\t48'
         if args[0] == 'display-message':
             return 'test:1\t@1\t100'
         return actual_tmux(*args)
@@ -175,8 +176,8 @@ def test_status_only_bulk_detection_at_default_reconcile_interval(polling):
         row = ccm_core._parse_window_line('\t'.join([
             'test:1', 'synthetic', pane.project, options['@ccm_prev_state'],
             '', '', '', options.get('@ccm_session_id', ''), '', '', '',
-            options.get(OPTION, ''), options['status-interval']]))
+            options.get(OPTION, ''), options['status-interval'], '', '@1']))
         state = ccm_core._resolve_window_state(
-            row, False, [('test:1', '40', '%1', 'claude', '1', '48')], [], '999')
+            row, False, [('@1', '40', '%1', 'claude', '1', '48')], [], '999')
         assert state == ('IDLE' if t > 60 else 'BUSY')
     assert options['@ccm_prev_state'] == 'IDLE'

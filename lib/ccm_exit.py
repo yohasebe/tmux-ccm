@@ -41,21 +41,27 @@ def cmd_exit(args):
     parser.add_argument('name')
     parser.add_argument('-y', '--yes', action='store_true', help='Allow BUSY/PERMIT; Escape rejects the pending tool call in PERMIT')
     opts = parser.parse_args(args)
-    project = next((p for p in ccm_core.build_project_list(fast=False) if p.name == opts.name), None)
-    if project is None:
-        ccm_core.ccm_die('Project not found: ' + ccm_roles.clean(opts.name))
-    name = ccm_roles.clean(project.name)
-    if ccm_roles.pending(project.win_target):
+    # The window first, from the registrations; then that window's state.
+    window, why = ccm_core.window_named(opts.name)
+    if window is None:
+        ccm_core.ccm_die(ccm_roles.clean(why))
+    if ccm_roles.pending(window):
         ccm_core.ccm_die('Restore incomplete; continue restoration before exiting Claude')
+    # Still that name, and its state actually read: a stale state could
+    # let an exit through that BUSY or PERMIT would refuse.
+    project = ccm_core.resolve_window(window, opts.name)
+    if project is None:
+        ccm_core.ccm_die(ccm_roles.clean(opts.name) + ': its window could not be read; try again')
+    name = ccm_roles.clean(project.name)
     if project.state in ('BUSY', 'PERMIT') and not opts.yes:
         ccm_core.ccm_die(f'{name}: {project.state}; use -y to exit. In PERMIT, Escape rejects the pending tool call.')
     if project.state == 'SHELL':
         ccm_core.ccm_info(name + ': Claude is already stopped; window retained')
         return
-    panes = ccm_pane_state.enumerate_window_panes(project.win_target, ccm_core.ps_snapshot().splitlines())
+    panes = ccm_pane_state.enumerate_window_panes(window, ccm_core.ps_snapshot().splitlines())
     candidates = [p for p in panes if not p.ignored and p.claude_pid
                   and str(p.claude_pid) != str(p.pane_pid)]
-    choice = ccm_roles.selection(project.win_target, panes)
+    choice = ccm_roles.selection(window, panes)
     if choice.state == ccm_roles.SelectionState.BLOCKED:
         ccm_core.ccm_die(name + ': ' + choice.reason)
     candidates = [p for p in candidates if p.pane_id in choice.eligible]

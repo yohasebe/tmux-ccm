@@ -781,6 +781,14 @@ class Project:
         self.detect_failed = detect_failed
         self.sort_key = (STATE_PRIORITY.get(state, 4), -(completed_at or 0))
 
+    @property
+    def window_ref(self):
+        """The window as a tmux target and as a key: its id, which stays
+        with the window when it is renumbered, or its `session:index`
+        when the id is unknown (a Project built outside
+        `build_project_list`)."""
+        return self.window_id or self.win_target
+
 
 def canonical_dir(path):
     """Canonical form of a project directory for equality checks
@@ -843,25 +851,30 @@ def _force_mock_state() -> bool:
 
 def _build_panes_cache():
     """One bulk `list-panes -a` query returning pane tuples
-    `(target, pid, pane_id, current_command, pane_active, pane_height,
-    ignore, optional_restore_role)` for every pane across every session. Used by detection
-    and pane-count phases. `ignore` is the `@ccm_ignore` pane option
+    `(window_id, pid, pane_id, current_command, pane_active, pane_height,
+    ignore, optional_restore_role)` for every pane on the server, once
+    each (a window linked into several sessions is listed under each of
+    them). Keyed by window id, not `session:index`, so a window
+    renumbered between this listing and the window listing still gets
+    its own panes. Used by detection and pane-count phases. `ignore` is the `@ccm_ignore` pane option
     ("1" when the pane hosts a CCM_IGNORE'd session, "" otherwise) —
     carried here so every detection consumer can drop the pane without
     an extra tmux call. Empty tuple in fast mode (caller skips ps
     too)."""
     panes_raw = tmux_cmd(
         "list-panes", "-a", "-F",
-        "#{session_name}:#{window_index}\t#{pane_pid}\t#{pane_id}\t"
+        "#{window_id}\t#{pane_pid}\t#{pane_id}\t"
         "#{pane_current_command}\t#{pane_active}\t#{pane_height}\t"
         "#{@ccm_ignore}\t#{@ccm_restore_role}\t#{@ccm_dock}"
     )
     cache = []
+    seen = set()
     for line in panes_raw.split("\n"):
         parts = line.split("\t")
         if is_dock_field(parts, 8):
             continue  # ccm's own docked dashboard is not a project pane
-        if len(parts) >= 6:
+        if len(parts) >= 6 and parts[2] not in seen:
+            seen.add(parts[2])
             # Pad the ignore field so older tmux output (6 fields)
             # stays valid — treated as "not ignored".
             while len(parts) < 7:
@@ -964,6 +977,11 @@ def _resolve_window_state(row, fast, panes_cache, ps_lines, own_pgid):
     `@ccm_prev_state` so a single buggy project does not freeze
     every other project's state."""
     try:
+        # Without an id the window's panes cannot be told apart and
+        # nothing can be written to it safely: a failed detection on
+        # either path.
+        if not row["window_id"]:
+            raise ValueError("window id unknown")
         if fast:
             # A PERMIT only an external approval tool reports has no
             # hook signal for the fast rules to see; while the last
@@ -977,9 +995,11 @@ def _resolve_window_state(row, fast, panes_cache, ps_lines, own_pgid):
                 row["prev_state"], row["proj_dir"],
                 session_id=row["cached_session_id"],
             )
+        # By window id: the panes are keyed by it, and the state options
+        # land on this window even if it was renumbered meanwhile.
         where = []
         state = ccm_detection.detect_window_state(
-            row["win_target"], row["proj_dir"], row["prev_state"],
+            row["window_id"], row["proj_dir"], row["prev_state"],
             panes_cache, ps_lines, own_pgid,
             prev_bg_active=bool(row["bg_active_str"]),
             cached_session_id=row["cached_session_id"],
@@ -999,16 +1019,16 @@ def _resolve_window_state(row, fast, panes_cache, ps_lines, own_pgid):
         return row["prev_state"] or "IDLE"
 
 
-def _count_panes(panes_cache, win_target):
-    """Count tmux panes belonging to `win_target` in the bulk panes
+def _count_panes(panes_cache, window_id):
+    """Count tmux panes belonging to `window_id` in the bulk panes
     cache. Always returns >= 1 (no panes is impossible for a real
     window — defensive default). Counts ALL panes including ignored
     ones (physical truth); the live-ignored subset is counted
     separately by `_resolve_ignored_panes`."""
-    return sum(1 for pc in panes_cache if pc[0] == win_target) or 1
+    return sum(1 for pc in panes_cache if pc[0] == window_id) or 1
 
 
-def _resolve_ignored_panes(panes_cache, win_target, ps_lines):
+def _resolve_ignored_panes(panes_cache, window_id, ps_lines):
     """Number of LIVE ignored panes (`@ccm_ignore` set AND currently
     hosting claude or a known external-agent CLI) for the window's `⊘`
     marker — and self-heal stale markers.
@@ -1027,7 +1047,7 @@ def _resolve_ignored_panes(panes_cache, win_target, ps_lines):
     fire, so a rare spurious clear self-corrects."""
     count = 0
     for pc in panes_cache:
-        if pc[0] != win_target or not _pane_is_ignored(pc):
+        if pc[0] != window_id or not _pane_is_ignored(pc):
             continue
         if (ccm_detection.find_claude_pid(pc[1], ps_lines)
                 or external_agent_name(pc[3])):
@@ -1182,7 +1202,7 @@ def _read_attention_markers(panes_cache, ps_lines, strict=False):
     return live
 
 
-def _resolve_external_agent_panes(panes_cache, win_target):
+def _resolve_external_agent_panes(panes_cache, window_id):
     """Foreground command names of this window's panes that match
     EXTERNAL_AGENT_COMMANDS — one tuple entry per matching pane.
 
@@ -1198,7 +1218,7 @@ def _resolve_external_agent_panes(panes_cache, win_target):
     # is neither readable nor stable across machines.
     return tuple(
         external_agent_name(pc[3]) for pc in panes_cache
-        if pc[0] == win_target and external_agent_name(pc[3])
+        if pc[0] == window_id and external_agent_name(pc[3])
     )
 
 
@@ -1212,7 +1232,7 @@ SidekickObservation = namedtuple(
     "SidekickObservation", "agent pane state state_source keys")
 
 
-def observe_sidekicks(panes_cache, win_target, markers, hooks_cache, ps_lines,
+def observe_sidekicks(panes_cache, window_id, markers, hooks_cache, ps_lines,
                       strict=False):
     """The sidekick panes of one window, observed now: a
     SidekickObservation per pane running a known external agent CLI,
@@ -1238,7 +1258,7 @@ def observe_sidekicks(panes_cache, win_target, markers, hooks_cache, ps_lines,
     a caller about to type (`ccm sidekick-send`)."""
     observed = []
     for pc in panes_cache:
-        if pc[0] != win_target:
+        if pc[0] != window_id:
             continue
         name = external_agent_name(pc[3])
         marker = markers.get(pc[2])
@@ -1364,12 +1384,7 @@ def build_project_list(fast=False, *, by_window=False, window_id=None,
            else tmux_cmd("list-windows", "-a", "-F", _WINDOW_FORMAT))
     if not raw:
         return []
-    # The selected window under every session it is linked into.
-    only = None
-    if window_id is not None:
-        only = {row["win_target"] for row in map(
-            _parse_window_line, raw.split("\n"))
-            if row and row["window_id"] == window_id}
+    only = None if window_id is None else {window_id}
 
     ps_lines = [] if fast else ps_snapshot().strip().split("\n")
     panes_cache = [] if fast else _build_panes_cache()
@@ -1426,11 +1441,11 @@ def build_project_list(fast=False, *, by_window=False, window_id=None,
         proj_dir = row["proj_dir"]
         branch = read_cache_file(CCM_GIT_CACHE_DIR, proj_dir) if proj_dir else ""
         ports = read_cache_file(CCM_PORT_CACHE_DIR, proj_dir) if proj_dir else ""
-        pane_count = 1 if fast else _count_panes(panes_cache, row["win_target"])
+        pane_count = 1 if fast else _count_panes(panes_cache, row["window_id"])
         ignored_panes = (0 if fast else _resolve_ignored_panes(
-            panes_cache, row["win_target"], ps_lines))
+            panes_cache, row["window_id"], ps_lines))
         external_agents = (() if fast else _resolve_external_agent_panes(
-            panes_cache, row["win_target"]))
+            panes_cache, row["window_id"]))
         if attention_markers is None:
             attention_markers = {}
             # The reader runs even when the display is toggled off,
@@ -1449,7 +1464,7 @@ def build_project_list(fast=False, *, by_window=False, window_id=None,
         # says; off only keeps their state off the badge (the `▸ name`
         # presence stays).
         observations = (observe_sidekicks(
-            panes_cache, row["win_target"], attention_markers, codex_hooks,
+            panes_cache, row["window_id"], attention_markers, codex_hooks,
             ps_lines) if not fast else [])
         pane_states = (sidekick_pane_states(observations)
                        if row["attention_toggle"] != "off" else {})
@@ -1744,37 +1759,114 @@ def validate_name(name):
     return name
 
 
-def find_window(session, name):
-    """Find window index by project name. Returns index string or None."""
+def is_window_id(value):
+    """True for a tmux window id (`@N`). Anything else as the window part
+    of a target is not safe to act on: an empty one (`session:`) names
+    the session's current window."""
+    return len(value) > 1 and value[0] == "@" and value[1:].isdigit()
+
+
+def find_window(session, name, require_id=True):
+    """The id of the window carrying project `name` in `session`, or
+    None. An id, not an index: `f"{session}:{id}"` keeps naming that
+    window if windows are renumbered while the caller works on it. A
+    window whose id did not come back is not returned unless
+    `require_id` is off (asking only whether the name is taken)."""
+    # Name first: the reply is stripped, and a leading empty id would
+    # take its tab with it.
     raw = tmux_cmd("list-windows", "-t", session, "-F",
-                   "#{window_index}\t#{@ccm_project}")
+                   "#{@ccm_project}\t#{window_id}")
     if not raw:
         return None
     for line in raw.split("\n"):
-        parts = line.split("\t")
-        if len(parts) >= 2 and parts[1] == name:
-            return parts[0]
+        project, _, window_id = line.partition("\t")
+        if project == name and (is_window_id(window_id) or not require_id):
+            return window_id
     return None
 
 
+def registered_windows():
+    """`{registered name: {window id, ...}}` for every ccm window on
+    the server (a window linked into several sessions once, one whose
+    restore has not finished included), or None when tmux could not be
+    asked."""
+    raw = tmux_query(
+        "list-windows", "-a", "-F", "#{window_id}\t#{@ccm_project}")
+    if raw is None:
+        return None
+    out = {}
+    for line in raw.split("\n"):
+        wid, _, name = line.partition("\t")
+        if wid and name:
+            out.setdefault(name, set()).add(wid)
+    return out
+
+
+def window_named(name):
+    """The id of the one window registered as `name`, for a command
+    that takes a project name: the current session's when several
+    are, as with the other commands. `(id, None)`, or `(None, why)`.
+    Counted from the registrations themselves, so a window the project
+    list leaves out (a restore that has not finished) still counts."""
+    registry = registered_windows()
+    if registry is None:
+        return None, "tmux could not be asked which windows exist"
+    ids = registry.get(name, set())
+    if len(ids) > 1:
+        ids = ids & (session_window_ids(get_session()) or set())
+        if len(ids) != 1:
+            return None, (f"More than one project is named {name}; "
+                          "run this from the session that has the one you mean")
+    if not ids:
+        return None, f"Project not found: {name}"
+    return next(iter(ids)), None
+
+
+def resolve_window(window_id, name):
+    """The Project of window `window_id`, detected on its own, when it
+    is still registered as `name` and its detection succeeded; else
+    None."""
+    try:
+        found = build_project_list(fast=False, window_id=window_id, strict=True)
+    except DetectionFailed:
+        return None
+    if (len(found) != 1 or found[0].name != name
+            or found[0].window_id != window_id):
+        return None
+    return found[0]
+
+
+def session_window_ids(session):
+    """Ids of the windows `session` has (a linked window included), or
+    None when tmux could not be asked."""
+    raw = tmux_query("list-windows", "-t", session, "-F", "#{window_id}")
+    if raw is None:
+        return None
+    return {wid for wid in raw.split("\n") if is_window_id(wid)}
+
+
 def project_exists(session, name):
-    """Check if project name already exists in session."""
-    return find_window(session, name) is not None
+    """Check if project name already exists in session, whether or not
+    its window's id could be read."""
+    return find_window(session, name, require_id=False) is not None
 
 
 def list_windows_raw(session):
-    """List ccm-managed windows. Returns list of (idx, name, project, dir)."""
+    """List ccm-managed windows. Returns list of (idx, name, project,
+    dir, window id); act on a window through its id, and only when
+    `is_window_id` accepts it."""
     raw = tmux_cmd("list-windows", "-t", session, "-F",
-                   "#{window_index}\t#{window_name}\t#{@ccm_project}\t#{@ccm_dir}")
+                   "#{window_index}\t#{window_name}\t#{@ccm_project}\t#{@ccm_dir}"
+                   "\t#{window_id}")
     if not raw:
         return []
     result = []
     for line in raw.split("\n"):
         parts = line.split("\t")
-        while len(parts) < 4:
+        while len(parts) < 5:
             parts.append("")
         if parts[2]:  # has @ccm_project tag
-            result.append(tuple(parts[:4]))
+            result.append(tuple(parts[:5]))
     return result
 
 

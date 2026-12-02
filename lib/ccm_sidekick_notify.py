@@ -896,10 +896,12 @@ def doctor_rows(projects):
     result = []
     active = []
     for project in projects:
-        binding = ccm_core.tmux_query('show-options', '-wqv', '-t', project.win_target, BINDING) or 'unbound'
-        setting, setting_source = effective_option(project.win_target, OPTION)
-        limit, limit_source = effective_option(project.win_target, LIMIT)
-        excerpt, excerpt_source = effective_option(project.win_target, EXCERPT)
+        # By id: the project's number may belong to another window by now.
+        window = project.window_ref
+        binding = ccm_core.tmux_query('show-options', '-wqv', '-t', window, BINDING) or 'unbound'
+        setting, setting_source = effective_option(window, OPTION)
+        limit, limit_source = effective_option(window, LIMIT)
+        excerpt, excerpt_source = effective_option(window, EXCERPT)
         result.append((False, f'{project.name}: notify={setting} [{setting_source}]; '
                        f'limit={limit}/hour [{limit_source}]; '
                        f'excerpt={excerpt} [{excerpt_source}]; binding={binding}'))
@@ -936,9 +938,8 @@ def doctor_rows(projects):
     latest = max((s.get('received', 0) for s in states), default=0)
     result.append((False, 'Recent Codex hook reception: ' + (f'{int(time.time() - latest)}s ago (not proof of current trust)' if latest else 'none observed')))
     for project in active:
-        # Bindings record tmux's window ID, not the session:index target.
-        window_id = ccm_core.tmux_query('display-message', '-p', '-t', project.win_target, '#{window_id}')
-        if not any(s.get('received') and s.get('binding', {}).get('window') in (window_id, project.win_target)
+        # Bindings record tmux's window ID.
+        if not any(s.get('received') and s.get('binding', {}).get('window') == project.window_id
                    for s in states):
             result.append((True, f'{project.name}: no Codex hook reception observed in the last {STATE_RETENTION // 86400} days — complete a turn in Codex; if this stays, check hook installation and trust in Codex'))
     counts = {}

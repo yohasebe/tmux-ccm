@@ -52,7 +52,8 @@ def world(monkeypatch):
     monkeypatch.setattr(core, 'tmux_cmd', lambda *a, **kw: query(*a, **kw) or '')
     monkeypatch.setattr(core, 'ps_snapshot', lambda: '100 1 100 sh 00:10')
     monkeypatch.setattr(core, 'build_project_list', lambda **kw: [SimpleNamespace(
-        name='alpha', state='IDLE', win_target='@1')])
+        name='alpha', state='IDLE', win_target='@1', window_id='@1', window_ref='@1')])
+    monkeypatch.setattr(core, 'window_named', lambda name: ('@1', None))
     monkeypatch.setattr(ccm_pane_state, 'enumerate_window_panes', panes)
     monkeypatch.setattr(window, 'enumerate_window_panes', panes)
     monkeypatch.setattr(window, 'continue_blocker_notice', lambda *a: None)

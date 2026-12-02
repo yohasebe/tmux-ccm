@@ -102,23 +102,26 @@ fi
 case "$cmd" in
     capture-pane)   _mock_capture_pane "$@" ;;
     list-panes)     [[ -f "${MOCK_STATE_DIR}/panes" ]] && cat "${MOCK_STATE_DIR}/panes" ;;
-    list-windows)   [[ -f "${MOCK_STATE_DIR}/windows" ]] && cat "${MOCK_STATE_DIR}/windows" ;;
+    # The "windows" file lists windows by id, so it answers only a
+    # format that leads with the id.
+    list-windows)   [[ " $* " == *" -F #{window_id}"* && -f "${MOCK_STATE_DIR}/windows" ]] \
+                        && cat "${MOCK_STATE_DIR}/windows" ;;
     list-sessions)  [[ -f "${MOCK_STATE_DIR}/sessions" ]] && cat "${MOCK_STATE_DIR}/sessions" ;;
     show-option)    _mock_show_option "$@" ;;
     set-option|set) _mock_set_option "$@" ;;
     display-message)
-        # `-t <pane> -p '#{session_name}:#{window_index} #{pane_pid}'`
-        # answers from the "panes" file ("<pane>\t<session>:<index>\t<pid>"
-        # lines) when it exists. A pane it does not list prints ": " and
-        # succeeds, as tmux does for a pane that is gone.
+        # `-t <pane> -p '#{window_id} #{pane_pid}'` answers from the
+        # "panes" file ("<pane>\t<window id>\t<pid>" lines) when it
+        # exists. A pane it does not list prints " " and succeeds, as
+        # tmux does for a pane that is gone.
         dm_target=""
         while [[ $# -gt 0 ]]; do
             case "$1" in
                 -t) dm_target="$2"; shift 2 ;;
                 -p) shift
-                    if [[ "$dm_target" == %* && "${1:-}" == '#{session_name}:#{window_index} #{pane_pid}' \
+                    if [[ "$dm_target" == %* && "${1:-}" == '#{window_id} #{pane_pid}' \
                           && -f "${MOCK_STATE_DIR}/panes" ]]; then
-                        awk -F'\t' -v p="$dm_target" '$1==p {print $2 " " $3; f=1} END {if (!f) print ": "}' \
+                        awk -F'\t' -v p="$dm_target" '$1==p {print $2 " " $3; f=1} END {if (!f) print " "}' \
                             "${MOCK_STATE_DIR}/panes"
                     else
                         echo "${1:-}"

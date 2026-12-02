@@ -274,9 +274,10 @@ def test_a_new_background_attach_window_is_created_unselected(monkeypatch):
         order.append(args[0])
         if args[0] == 'new-window':
             assert '-d' in args
-            return 'w:3'
+            return 'w:@3'
         return 'on' if args[-1] == '@ccm-dashboard-dock-close-on-open' else ''
     _patch_dashboard(monkeypatch, 'tmux_cmd', tmux_cmd)
+    _patch_dashboard(monkeypatch, 'tmux_query', tmux_cmd)
     monkeypatch.setattr(dock, 'mark_leaving', lambda *a, **k: order.append('mark'))
     monkeypatch.setattr(d, '_find_bg_attach_windows', lambda *a: ('none', []))
     from types import SimpleNamespace
@@ -303,9 +304,10 @@ def test_a_background_attach_window_opens_its_directory_literally(monkeypatch, t
     def tmux_cmd(*args, **kwargs):
         if args[0] == 'new-window':
             created.append(args)
-            return 'w:3'
+            return 'w:@3'
         return ''
     _patch_dashboard(monkeypatch, 'tmux_cmd', tmux_cmd)
+    _patch_dashboard(monkeypatch, 'tmux_query', lambda *a: '')
     monkeypatch.setattr(dock, 'mark_leaving', lambda *a, **k: None)
     monkeypatch.setattr(d, '_find_bg_attach_windows', lambda *a: ('none', []))
     from types import SimpleNamespace
@@ -334,15 +336,19 @@ def test_window_enumeration_drops_the_dock(monkeypatch):
     assert [p.pane_id for p in panes] == ['%1']
 
 
-def test_all_window_enumeration_groups_by_window_and_drops_the_dock(monkeypatch):
+def test_all_window_enumeration_groups_by_window_id_and_drops_the_dock(monkeypatch):
     import ccm_pane_state
-    rows = ['w:0\t%1\t11\t1\tclaude\t\t',
-            'w:0\t%5\t15\t0\tpython3\t\t1',
-            'w:1\t%2\t12\t1\tzsh\t1\t']
-    monkeypatch.setattr(ccm_core, 'tmux_cmd', lambda *a, **k: '\n'.join(rows))
+    rows = ['@1\t%1\t11\t1\tclaude\t\t',
+            '@1\t%5\t15\t0\tpython3\t\t1',
+            '@2\t%2\t12\t1\tzsh\t1\t',
+            '@2\t%2\t12\t1\tzsh\t1\t']      # @2 linked into a second session
+    seen = []
+    monkeypatch.setattr(ccm_core, 'tmux_cmd',
+                        lambda *a, **k: seen.append(a) or '\n'.join(rows))
     panes = ccm_pane_state.enumerate_all_window_panes([])
-    assert {w: [p.pane_id for p in ps] for w, ps in panes.items()} == {'w:0': ['%1'], 'w:1': ['%2']}
-    assert panes['w:1'][0].ignored
+    assert seen[0][3].startswith('#{window_id}\t')
+    assert {w: [p.pane_id for p in ps] for w, ps in panes.items()} == {'@1': ['%1'], '@2': ['%2']}
+    assert panes['@2'][0].ignored
 
 
 def test_popup_and_dock_keep_separate_pid_files(monkeypatch, tmp_path):

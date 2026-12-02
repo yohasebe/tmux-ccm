@@ -228,7 +228,7 @@ class Dashboard(RefreshMixin, InputMixin, ActionsMixin, RenderMixin, MenuMixin,
     def __init__(self, initial_mode="dashboard", start_in_search=False, docked=False):
         self.projects = []
         # Frozen display order for the dashboard's lifetime: a list of
-        # win_targets in the order first seen. `build_project_list`
+        # window refs (`Project.window_ref`) in the order first seen. `build_project_list`
         # re-sorts by state on every refresh, which would reshuffle
         # rows under the user's cursor mid-interaction; freezing the
         # order keeps rows put while the popup is open. Each open is a
@@ -241,7 +241,7 @@ class Dashboard(RefreshMixin, InputMixin, ActionsMixin, RenderMixin, MenuMixin,
         self.data_dirty = False
         self.initial_load = True
         # Last fast-tick snapshot of the pushed-state channel
-        # ({win_target: @ccm_prev_state}). Only used by the refresh
+        # ({window_id: @ccm_prev_state}). Only used by the refresh
         # thread; see `_fast_tick`.
         self._pushed_states = {}
         self.hooks_on = hooks_configured()
@@ -431,14 +431,18 @@ class Dashboard(RefreshMixin, InputMixin, ActionsMixin, RenderMixin, MenuMixin,
             ccm_dock.mark_leaving(os.environ.get("TMUX_PANE", ""))
             self._closing_after_switch = True
 
+    def _switch_not_made(self):
+        """Undo `_before_switch` when the switch did not happen: stay,
+        and follow again."""
+        if getattr(self, "_closing_after_switch", False):
+            import ccm_dock
+            ccm_dock.mark_leaving(os.environ.get("TMUX_PANE", ""), False)
+            self._closing_after_switch = False
+
     def _should_stop(self, action):
         """Whether the main loop ends after `action`."""
         if action not in ("quit", "attached"):
-            if getattr(self, "_closing_after_switch", False):
-                # The switch did not happen: stay, and follow again.
-                import ccm_dock
-                ccm_dock.mark_leaving(os.environ.get("TMUX_PANE", ""), False)
-                self._closing_after_switch = False
+            self._switch_not_made()
             return False
         if not self.docked:
             return True

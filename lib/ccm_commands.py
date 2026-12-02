@@ -159,7 +159,7 @@ def cmd_add(directory, name="", start_claude=True, _loading=False,
         ccm_core.ccm_die(f"Project window already exists: {name}")
 
     # Check for duplicate directory
-    for _idx, _wn, _proj, existing_dir in ccm_core.list_windows_raw(session):
+    for _idx, _wn, _proj, existing_dir, _wid in ccm_core.list_windows_raw(session):
         try:
             real_existing = os.path.realpath(os.path.expanduser(existing_dir))
         except OSError:
@@ -167,14 +167,15 @@ def cmd_add(directory, name="", start_claude=True, _loading=False,
         if directory == real_existing:
             ccm_core.ccm_die(f"Directory already registered as project '{_proj}': {existing_dir}")
 
-    # Create new window. `-c` expands tmux formats.
-    win_idx = ccm_core.tmux_cmd("new-window", "-P", "-F", "#{window_index}",
-                                "-t", f"{session}:", "-n", name,
-                                "-c", ccm_core.tmux_literal(directory))
-    if not win_idx:
+    # Create new window. `-c` expands tmux formats. Addressed by id from
+    # here on, which keeps naming it if windows are renumbered meanwhile.
+    window_id = ccm_core.tmux_cmd("new-window", "-P", "-F", "#{window_id}",
+                                  "-t", f"{session}:", "-n", name,
+                                  "-c", ccm_core.tmux_literal(directory))
+    if not window_id:
         ccm_core.ccm_die("Failed to create tmux window — check `tmux info` for server status")
 
-    win_target = f"{session}:{win_idx}"
+    win_target = f"{session}:{window_id}"
 
     # Tag the window with ccm metadata
     orig_name = ccm_core.tmux_cmd("display-message", "-t", win_target, "-p", "#{window_name}") or name
@@ -234,22 +235,24 @@ def cmd_register(source_target, new_name=""):
 
     session = ccm_core.require_session()
 
-    # Find window by index or name
+    # Find window by index or name, then address it by id: the tags must
+    # land on this window even if another one takes its number meanwhile.
     if source_target.isdigit():
-        win_idx = source_target
-        win_name = ccm_core.tmux_cmd("display-message", "-t", f"{session}:{win_idx}",
-                                     "-p", "#{window_name}")
-        if not win_name:
+        found = ccm_core.tmux_cmd("display-message", "-t", f"{session}:{source_target}",
+                                  "-p", "#{window_id}\t#{window_name}")
+        win_idx, _, win_name = found.partition("\t")
+        if not ccm_core.is_window_id(win_idx) or not win_name:
             ccm_core.ccm_die(f"Window not found at index: {source_target}")
     else:
         raw = ccm_core.tmux_cmd("list-windows", "-t", session, "-F",
-                                "#{window_index}\t#{window_name}")
+                                "#{window_id}\t#{window_name}")
         win_idx = None
         win_name = source_target
         if raw:
             for line in raw.split("\n"):
                 parts = line.split("\t")
-                if len(parts) >= 2 and parts[1] == source_target:
+                if (len(parts) >= 2 and parts[1] == source_target
+                        and ccm_core.is_window_id(parts[0])):
                     win_idx = parts[0]
                     break
         if win_idx is None:
@@ -289,17 +292,25 @@ def cmd_register(source_target, new_name=""):
     ccm_commands._autosave_trigger()
 
 
-def cmd_unregister(name):
-    """Unregister window from ccm (keep window alive)."""
+def _project_target(name, window):
+    """`session:@id` of project `name`: `window` when the caller already
+    holds it (the dashboard, from the row the user picked), else the
+    window carrying `name` in the current session."""
     if not name:
         ccm_core.ccm_die("Project name is required")
-
+    if window:
+        return window
     session = ccm_core.get_session()
     idx = ccm_core.find_window(session, name)
     if idx is None:
         ccm_core.ccm_die(f"Project window not found: {name}")
+    return f"{session}:{idx}"
 
-    win_target = f"{session}:{idx}"
+
+def cmd_unregister(name, window=None):
+    """Unregister window from ccm (keep window alive). `window`
+    (`session:@id`) names the window instead of looking `name` up."""
+    win_target = _project_target(name, window)
 
     # Capture @ccm_dir BEFORE we clear it — needed for runtime-file
     # cleanup below.
@@ -357,22 +368,16 @@ def cmd_rename(old_name, new_name):
     ccm_commands._autosave_trigger()
 
 
-def cmd_remove(name):
-    """Remove a ccm project window (kill window)."""
-    if not name:
-        ccm_core.ccm_die("Project name is required")
-
-    session = ccm_core.get_session()
-    idx = ccm_core.find_window(session, name)
-    if idx is None:
-        ccm_core.ccm_die(f"Project window not found: {name}")
-
-    win_target = f"{session}:{idx}"
+def cmd_remove(name, window=None):
+    """Remove a ccm project window (kill window). `window`
+    (`session:@id`) names the window instead of looking `name` up."""
+    win_target = _project_target(name, window)
     # Capture @ccm_dir BEFORE killing the window — kill-window removes
     # the tmux options along with it.
     proj_dir = ccm_core.tmux_cmd("show-option", "-wt", win_target, "-qv", "@ccm_dir")
 
-    ccm_core.tmux_cmd("kill-window", "-t", win_target)
+    if ccm_core.tmux_query("kill-window", "-t", win_target) is None:
+        ccm_core.ccm_die(f"{name}: the window could not be closed; it may have moved — run the command again")
     ccm_signals.cleanup_project_runtime_files(proj_dir)
 
     ccm_core.ccm_info(f"Removed project: {name}")
@@ -394,7 +399,7 @@ def cmd_list():
     print(f"{_C_BOLD}{'PROJECT':<20} {'DIRECTORY'}{_C_RESET}")
     print(f"{'-------':<20} {'---------'}")
 
-    for _idx, _wn, project, proj_dir in windows:
+    for _idx, _wn, project, proj_dir, _wid in windows:
         print(f"{ccm_render.pad_to_width(project, 20)} {proj_dir}")
 
 
@@ -409,9 +414,9 @@ def cmd_attach(target):
     if target.isdigit():
         # By window index
         windows = ccm_core.list_windows_raw(session)
-        for w_idx, _, _, _ in windows:
-            if w_idx == target:
-                idx = w_idx
+        for w_idx, _, _, _, wid in windows:
+            if w_idx == target and ccm_core.is_window_id(wid):
+                idx = wid
                 break
         if idx is None:
             ccm_core.ccm_die(f"No ccm project at window index: {target}")
@@ -420,19 +425,22 @@ def cmd_attach(target):
         if idx is None:
             # Try by window name
             raw = ccm_core.tmux_cmd("list-windows", "-t", session, "-F",
-                                    "#{window_index}\t#{window_name}")
+                                    "#{window_id}\t#{window_name}")
             if raw:
                 for line in raw.split("\n"):
                     parts = line.split("\t")
-                    if len(parts) >= 2 and parts[1] == target:
+                    if (len(parts) >= 2 and parts[1] == target
+                            and ccm_core.is_window_id(parts[0])):
                         idx = parts[0]
                         break
             if idx is None:
                 ccm_core.ccm_die(f"Project not found: {target}")
 
     # Check if already on this window
-    current_idx = ccm_core.tmux_cmd("display-message", "-t", session, "-p", "#{window_index}")
-    if current_idx == idx:
+    # `idx` is the window's id from here on, so the window stays the
+    # one found even if windows are renumbered meanwhile.
+    current = ccm_core.tmux_cmd("display-message", "-t", session, "-p", "#{window_id}")
+    if current == idx:
         ccm_core.ccm_info("Already in this window")
         return
 
@@ -454,7 +462,8 @@ def cmd_attach(target):
         ccm_core.ccm_warn(result.notice)
 
     ccm_window.reset_window_after_attach(win_target)
-    ccm_core.tmux_cmd("select-window", "-t", f"{session}:{idx}")
+    if ccm_core.tmux_query("select-window", "-t", win_target) is None:
+        ccm_core.ccm_die(f"{target}: the window has left this session; run the command again")
 
 
 def _capture_pane_label(pane):
@@ -555,9 +564,9 @@ def cmd_capture(args):
         windows = ccm_core.list_windows_raw(session)
         idx = None
         proj_name = None
-        for w_idx, _, proj, _ in windows:
-            if w_idx == num:
-                idx = w_idx
+        for w_idx, _, proj, _, wid in windows:
+            if w_idx == num and ccm_core.is_window_id(wid):
+                idx = wid
                 proj_name = proj
                 break
         if idx is None:
@@ -620,8 +629,14 @@ def cmd_stop(target):
         except Exception as exc:
             ccm_core.ccm_warn(f"Autosave failed: {exc} — proceeding with stop")
 
-        for w_idx, _, project, _ in windows:
-            ccm_core.tmux_cmd("kill-window", "-t", f"{session}:{w_idx}")
+        # By id: closing one window can renumber the ones after it.
+        for _, _, project, _, wid in windows:
+            if not ccm_core.is_window_id(wid):
+                ccm_core.ccm_warn(f"Not stopped: {project} (its window could not be identified)")
+                continue
+            if ccm_core.tmux_query("kill-window", "-t", f"{session}:{wid}") is None:
+                ccm_core.ccm_warn(f"Not stopped: {project} (its window has left the session)")
+                continue
             ccm_core.ccm_info(f"Stopped: {project}")
     elif target:
         cmd_remove(target)
@@ -634,10 +649,11 @@ def cmd_reset_window():
     on the current window. Internal plumbing used by the bash wrapper
     for attach paths that cannot call `reset_window_after_attach`
     directly; not user-facing."""
-    session_name = ccm_core.tmux_cmd("display-message", "-p", "#{session_name}")
-    win_idx = ccm_core.tmux_cmd("display-message", "-p", "#{window_index}")
-    if session_name and win_idx:
-        ccm_window.reset_window_after_attach(f"{session_name}:{win_idx}")
+    # One read: two would let the window be renumbered in between.
+    here = ccm_core.tmux_cmd("display-message", "-p", "#{session_name}\t#{window_id}")
+    session_name, _, window_id = here.partition("\t")
+    if session_name and ccm_core.is_window_id(window_id):
+        ccm_window.reset_window_after_attach(f"{session_name}:{window_id}")
 
 
 # Per-window tmux options that `ccm reset` unsets. Keep this list
@@ -716,13 +732,19 @@ def cmd_reset(name):
 _IGNORE_PANE_TITLE = "⊘ ccm-ignored"
 
 
-def _resolve_ignore_targets(name):
+def _resolve_ignore_targets(name, window=None):
     """Return the list of tmux pane ids to (un)ignore.
 
     No name → the cwd-verified pane from $TMUX_PANE.
-    A project name → all panes of that project's
-    window. Dies with a clear message when the target cannot be
-    resolved."""
+    A project name → all panes of that project's window, or of
+    `window` (`session:@id`) when given. Dies with a clear message when
+    the target cannot be resolved."""
+    if window:
+        raw = ccm_core.tmux_cmd("list-panes", "-t", window, "-F", "#{pane_id}")
+        panes = [ln.strip() for ln in (raw or "").split("\n") if ln.strip()]
+        if not panes:
+            ccm_core.ccm_die(f"No panes found for project: {name}")
+        return panes
     if not name:
         _, pane = ccm_core.caller_context(resolve_project=False)
         if not pane:
@@ -763,10 +785,10 @@ def _ignore_marker_path(session_id):
     return os.path.join(ccm_core.CCM_HOOK_DIR, f"{session_id}.ignore")
 
 
-def cmd_ignore(name=""):
+def cmd_ignore(name="", window=None):
     """`ccm ignore [project]` — hide a pane (default: current) or a
     whole project's window from ccm."""
-    targets = _resolve_ignore_targets(name)
+    targets = _resolve_ignore_targets(name, window)
     ps_lines = ccm_core.ps_snapshot().strip().split("\n")
     border_optin = (ccm_core.tmux_cmd(
         "show-option", "-gqv", "@ccm-ignore-pane-border") == "on")
@@ -793,9 +815,9 @@ def cmd_ignore(name=""):
         f"{' ' + name if name else ''}`.")
 
 
-def cmd_unignore(name=""):
+def cmd_unignore(name="", window=None):
     """`ccm unignore [project]` — restore a pane/project to ccm."""
-    targets = _resolve_ignore_targets(name)
+    targets = _resolve_ignore_targets(name, window)
     ps_lines = ccm_core.ps_snapshot().strip().split("\n")
     for pane in targets:
         ccm_roles.unignore(pane)
@@ -1102,7 +1124,7 @@ def cmd_doctor(verbose=False):
         }.get(p.state, "")
         state_label = f"{state_color}{p.state:<6}{ccm_core._C_RESET}"
         sid = ccm_core.tmux_cmd(
-            "show-option", "-w", "-t", p.win_target,
+            "show-option", "-w", "-t", p.window_ref,
             "-qv", "@ccm_session_id",
         ) or "(no session)"
         ver = version_map.get(sid, "")
@@ -1141,7 +1163,7 @@ def cmd_doctor(verbose=False):
     for p in projects if (doctor_ps and panes_cache) else ():
         visible = sum(
             1 for pc in panes_cache
-            if pc[0] == p.win_target
+            if pc[0] == p.window_id
             and not ccm_core._pane_is_ignored(pc)
             and ccm_pane_state.find_claude_pid(pc[1], doctor_ps)
         )
@@ -1287,15 +1309,18 @@ def _resolve_trace_target(target):
     if not target or not target.strip():
         return None
 
+    # Windows as `session:@id`: the trace follows the window it found,
+    # even if it is renumbered before the next question to tmux.
     raw = ccm_core.tmux_cmd(
         "list-windows", "-a", "-F",
-        "#{session_name}:#{window_index}\t#{@ccm_project}\t#{@ccm_dir}",
+        "#{session_name}:#{window_id}\t#{@ccm_project}\t#{@ccm_dir}",
     )
     if raw:
         rows = []
         for line in raw.split("\n"):
             parts = line.split("\t")
-            if len(parts) >= 3 and parts[1]:
+            if (len(parts) >= 3 and parts[1]
+                    and ccm_core.is_window_id(parts[0].partition(":")[2])):
                 rows.append((parts[0], parts[1], parts[2]))
         # Exact match on name first
         for wt, name, d in rows:
@@ -1319,12 +1344,12 @@ def _resolve_trace_target(target):
     # phantom window and the trace prints rows for nothing.
     resolved = ccm_core.tmux_cmd(
         "display-message", "-p", "-t", target,
-        "#{session_name}:#{window_index}\t#{pane_current_path}",
+        "#{session_name}:#{window_id}\t#{pane_current_path}",
     )
     if resolved:
         parts = resolved.split("\t")
-        sess, _, index = parts[0].partition(":")
-        if sess and index:
+        sess, _, window_id = parts[0].partition(":")
+        if sess and ccm_core.is_window_id(window_id):
             pane_dir = parts[1] if len(parts) >= 2 else ""
             return parts[0], f"{target} (unregistered)", pane_dir
     return None
@@ -1456,8 +1481,6 @@ def cmd_debug_trace(target_match, interval=0.3,
             _time.sleep(interval)
             continue
         missing_since = None
-        # Follow the window if it was moved or renumbered.
-        win_target = located[0]
 
         # Fresh ps + pane snapshots each tick. No caching — we want to
         # observe real kernel/tmux state, not anything ccm has
@@ -1470,8 +1493,10 @@ def cmd_debug_trace(target_match, interval=0.3,
         panes_cache = ccm_core._build_panes_cache()
         own_pgid = str(os.getpgrp())
 
+        # By id, like the context below: the window may have been
+        # renumbered since it was located.
         prev_state = ccm_core.tmux_cmd(
-            "show-option", "-wqv", "-t", win_target, "@ccm_prev_state",
+            "show-option", "-wqv", "-t", window_id, "@ccm_prev_state",
         ) or ""
 
         # Invalidate the JSONL activity cache so each tick is a fresh
@@ -1480,7 +1505,7 @@ def cmd_debug_trace(target_match, interval=0.3,
         ccm_jsonl._jsonl_activity_cache.clear()
 
         ctx = ccm_detection.build_detection_context(
-            win_target, proj_dir, prev_state,
+            window_id, proj_dir, prev_state,
             panes_cache, ps_lines, own_pgid,
             write_session_cache=False,
         )

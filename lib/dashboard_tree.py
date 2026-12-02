@@ -5,9 +5,17 @@ import curses
 import os
 
 from ccm_constants import STATE_ICONS
-from ccm_core import get_session, tmux_cmd
+from ccm_core import get_session, is_window_id, tmux_cmd
 from ccm_window import auto_start_claude, reset_window_after_attach
-from dashboard_shared import C_DIM, C_SHELL, STATE_COLOR_PAIR, _announce_unlaunched
+from dashboard_shared import (
+    C_DIM,
+    C_SHELL,
+    MOVED_MESSAGE,
+    STATE_COLOR_PAIR,
+    _announce_unlaunched,
+    switch_to,
+    window_still_there,
+)
 
 
 class TreeMixin:
@@ -23,13 +31,13 @@ class TreeMixin:
             return
         sessions = sorted(sessions_raw.split("\n"))
         current_session = get_session()
-        current_win_idx = tmux_cmd("display-message", "-p", "#{window_index}")
+        current_window = tmux_cmd("display-message", "-p", "#{window_id}")
 
         # Build project state lookup
         project_states = {}
         with self.lock:
             for p in self.projects:
-                project_states[p.win_target] = p
+                project_states[p.window_ref] = p
 
         for si, sess in enumerate(sessions):
             is_last_session = si == len(sessions) - 1
@@ -42,6 +50,7 @@ class TreeMixin:
             windows_raw = tmux_cmd(
                 "list-windows", "-t", sess, "-F",
                 "#{window_index}\t#{window_name}\t#{@ccm_project}\t#{@ccm_dir}"
+                "\t#{window_id}"
             )
             if not windows_raw:
                 continue
@@ -52,15 +61,17 @@ class TreeMixin:
                 if len(parts) < 2:
                     continue
                 # Pad missing fields (non-ccm windows have empty @ccm_project/@ccm_dir)
-                while len(parts) < 4:
+                while len(parts) < 5:
                     parts.append("")
-                win_idx, win_name, project, wdir = parts[0], parts[1], parts[2], parts[3]
-                win_target = f"{sess}:{win_idx}"
+                win_idx, win_name, project, wdir, window_id = parts[:5]
+                # The window in this session, by id when known: the
+                # line keeps naming it if it is renumbered meanwhile.
+                win_target = f"{sess}:{window_id or win_idx}"
                 is_last_win = wi == len(windows) - 1
                 w_prefix = f"{s_cont}└── " if is_last_win else f"{s_cont}├── "
 
                 # State and display for ccm projects
-                proj = project_states.get(win_target)
+                proj = project_states.get(window_id or win_target)
                 if proj:
                     icon = STATE_ICONS.get(proj.state, "?")
                     color_pair = STATE_COLOR_PAIR.get(proj.state, C_SHELL)
@@ -97,12 +108,15 @@ class TreeMixin:
                     line_text += f" {display_dir}"
 
                 # Current window marker
-                if sess == current_session and win_idx == current_win_idx:
+                if sess == current_session and window_id == current_window:
                     line_text += " ◀"
 
                 sel_idx = len(self.tree_lines)
                 self.tree_selectable.append(sel_idx)
-                self.tree_lines.append((1, line_text, curses.color_pair(color_pair), win_target))
+                # Selectable only by id: a number may be another window's
+                # by the time Enter is pressed.
+                self.tree_lines.append((1, line_text, curses.color_pair(color_pair),
+                                        win_target if is_window_id(window_id) else None))
 
                 # Multi-pane: show panes if window has more than one
                 panes_raw = tmux_cmd(
@@ -183,7 +197,10 @@ class TreeMixin:
             if n > 0:
                 idx = self.tree_selectable[self.tree_selected]
                 _, _, _, wt = self.tree_lines[idx]
-                if wt:
+                if wt and not window_still_there(wt):
+                    # Checked before anything is typed or started there.
+                    self._show_message(stdscr, MOVED_MESSAGE, 2)
+                elif wt:
                     # Defensively exit any stuck tmux copy/view mode on
                     # the target pane before sending keys to it.
                     tmux_cmd("send-keys", "-t", wt, "-X", "cancel")
@@ -193,17 +210,14 @@ class TreeMixin:
                     # pane happens to be active).
                     with self.lock:
                         for p in self.projects:
-                            if p.win_target == wt and p.state == "SHELL":
+                            if wt.partition(":")[2] == p.window_ref and p.state == "SHELL":
                                 _announce_unlaunched(auto_start_claude(wt))
                                 break
                     reset_window_after_attach(wt)
                     self._before_switch()
-                    target_session = wt.split(":")[0]
-                    session = get_session()
-                    if target_session != session:
-                        tmux_cmd("switch-client", "-t", target_session)
-                    tmux_cmd("select-window", "-t", wt)
-                    return "attached"
+                    if switch_to(wt):
+                        return "attached"
+                    self._show_message(stdscr, MOVED_MESSAGE, 2)
         elif key in (ord("d"), ord("D")):
             self.mode = "dashboard"
         elif key in (ord("q"), ord("Q"), 27, curses.KEY_F1):

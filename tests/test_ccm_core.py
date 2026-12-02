@@ -293,8 +293,8 @@ class TestBuildProjectListIsolation:
     ):
         # Two projects: first raises, second resolves to IDLE.
         mock_tmux.return_value = (
-            "0:1\tproj-a\t/p/a\tBUSY\t0\t1234567890\t\n"
-            "0:2\tproj-b\t/p/b\tIDLE\t0\t1234567890\t"
+            "0:1\tproj-a\t/p/a\tBUSY\t0\t1234567890" + "\t" * 9 + "@1\n"
+            "0:2\tproj-b\t/p/b\tIDLE\t0\t1234567890" + "\t" * 9 + "@2"
         )
 
         def evaluate_side_effect(prev_state, proj_dir, now=None, **kwargs):
@@ -436,10 +436,10 @@ class TestBuildProjectListSubprocessCount:
         are provoked. Returns the recorded tmux argv list."""
         self._isolate_runtime(monkeypatch, tmp_path)
         windows_out = "\n".join(
-            f"0:{i+1}\tproj-{i}\t/p/{i}\tIDLE\t0\t1234567890\t\t\t\t\t"
+            f"0:{i+1}\tproj-{i}\t/p/{i}\tIDLE\t0\t1234567890" + "\t" * 9 + f"@{i+1}"
             for i in range(n_projects))
         panes_out = "\n".join(
-            f"0:{i+1}\t{1000+i}\t%{i}\tclaude\t1\t40\t" for i in range(n_projects))
+            f"@{i+1}\t{1000+i}\t%{i}\tclaude\t1\t40\t" for i in range(n_projects))
         ps_out = "\n".join(
             f"{1000+i} 1 {1000+i} zsh 00:10:00\n{2000+i} {1000+i} {2000+i} claude 00:05:00"
             for i in range(n_projects)) + "\n"
@@ -555,12 +555,14 @@ class TestValidateName:
 class TestFindWindow:
     @patch("ccm_core.tmux_cmd")
     def test_found(self, mock_tmux):
-        mock_tmux.return_value = "1\tmy-proj\n2\tother"
-        assert ccm_core.find_window("main", "my-proj") == "1"
+        # The window's id, which keeps naming it if it is renumbered.
+        mock_tmux.return_value = "my-proj\t@4\nother\t@5"
+        assert ccm_core.find_window("main", "my-proj") == "@4"
+        assert mock_tmux.call_args.args[-1] == "#{@ccm_project}\t#{window_id}"
 
     @patch("ccm_core.tmux_cmd")
     def test_not_found(self, mock_tmux):
-        mock_tmux.return_value = "1\tother"
+        mock_tmux.return_value = "other\t@1"
         assert ccm_core.find_window("main", "missing") is None
 
     @patch("ccm_core.tmux_cmd")
@@ -568,6 +570,51 @@ class TestFindWindow:
         mock_tmux.return_value = ""
         assert ccm_core.find_window("main", "any") is None
 
+
+
+class TestWindowNamed:
+    def _world(self, monkeypatch, listing, here="@1\n@4"):
+        def query(*a):
+            if a[:2] == ("list-windows", "-a"):
+                return listing
+            return here
+        monkeypatch.setattr(ccm_core, "tmux_query", query)
+        monkeypatch.setattr(ccm_core, "get_session", lambda: "main")
+
+    def test_the_one_window_of_that_name(self, monkeypatch):
+        self._world(monkeypatch, "@1\talpha\n@2\tbeta")
+        assert ccm_core.window_named("alpha") == ("@1", None)
+
+    def test_a_window_the_project_list_leaves_out_still_counts(self, monkeypatch):
+        # @1 (this session) is mid-restore and absent from the project
+        # list; @9 is another session's. Neither is chosen for the other.
+        self._world(monkeypatch, "@1\tdemo\n@9\tdemo", here="@1\n@4")
+        assert ccm_core.window_named("demo") == ("@1", None)
+        self._world(monkeypatch, "@1\tdemo\n@9\tdemo", here="@4")
+        window, why = ccm_core.window_named("demo")
+        assert window is None and "More than one project" in why
+
+    def test_a_linked_window_counts_once(self, monkeypatch):
+        self._world(monkeypatch, "@1\talpha\n@1\talpha", here="@7")
+        assert ccm_core.window_named("alpha") == ("@1", None)
+
+    def test_not_found_and_unreadable(self, monkeypatch):
+        self._world(monkeypatch, "@1\tbeta")
+        assert ccm_core.window_named("alpha")[0] is None
+        self._world(monkeypatch, None)
+        assert ccm_core.window_named("alpha")[0] is None
+
+
+class TestSessionWindowIds:
+    def test_ids_of_the_session(self, monkeypatch):
+        seen = []
+        monkeypatch.setattr(ccm_core, "tmux_query", lambda *a: seen.append(a) or "@1\n@4\n")
+        assert ccm_core.session_window_ids("main") == {"@1", "@4"}
+        assert seen == [("list-windows", "-t", "main", "-F", "#{window_id}")]
+
+    def test_unreadable(self, monkeypatch):
+        monkeypatch.setattr(ccm_core, "tmux_query", lambda *a: None)
+        assert ccm_core.session_window_ids("main") is None
 
 
 class TestProjectExists:
@@ -586,11 +633,13 @@ class TestProjectExists:
 class TestListWindowsRaw:
     @patch("ccm_core.tmux_cmd")
     def test_returns_tagged_only(self, mock_tmux):
-        mock_tmux.return_value = "1\twin1\tproj1\t/dir1\n2\twin2\t\t/dir2\n3\twin3\tproj3\t/dir3"
+        mock_tmux.return_value = ("1\twin1\tproj1\t/dir1\t@4\n2\twin2\t\t/dir2\t@5\n"
+                                  "3\twin3\tproj3\t/dir3\t@6")
         result = ccm_core.list_windows_raw("main")
         assert len(result) == 2
-        assert result[0] == ("1", "win1", "proj1", "/dir1")
-        assert result[1] == ("3", "win3", "proj3", "/dir3")
+        assert result[0] == ("1", "win1", "proj1", "/dir1", "@4")
+        assert result[1] == ("3", "win3", "proj3", "/dir3", "@6")
+        assert mock_tmux.call_args.args[-1].endswith("\t#{window_id}")
 
     @patch("ccm_core.tmux_cmd")
     def test_empty(self, mock_tmux):

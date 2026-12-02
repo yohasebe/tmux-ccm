@@ -38,6 +38,7 @@ class TestUpdateWindowNames:
             name=name,
             directory=directory,
             state=state,
+            window_id="@" + win_target.split(":")[1],
         )
 
     def _run(self, projects, listing):
@@ -58,13 +59,13 @@ class TestUpdateWindowNames:
 
     def test_renames_stale_name_to_state_icon(self):
         projects = [self._project("main:1", "demo", "/tmp/demo", "BUSY")]
-        listing = "main:1\tdemo\told-name\t/tmp/demo"
+        listing = "@1\tdemo\told-name\t/tmp/demo"
         renames = self._run(projects, listing)
-        assert renames == [("rename-window", "-t", "main:1", "◉ demo")]
+        assert renames == [("rename-window", "-t", "@1", "◉ demo")]
 
     def test_noop_when_name_already_matches(self):
         projects = [self._project("main:1", "demo", "/tmp/demo", "IDLE")]
-        listing = "main:1\tdemo\t● demo\t/tmp/demo"
+        listing = "@1\tdemo\t● demo\t/tmp/demo"
         assert self._run(projects, listing) == []
 
     def test_same_dir_second_window_inherits_sibling_state(self):
@@ -74,12 +75,12 @@ class TestUpdateWindowNames:
         state instead."""
         projects = [self._project("main:1", "demo", "/tmp/shared", "BUSY")]
         listing = (
-            "main:1\tdemo\t◉ demo\t/tmp/shared\n"
-            "main:2\tdemo2\t● demo2\t/tmp/shared"
+            "@1\tdemo\t◉ demo\t/tmp/shared\n"
+            "@2\tdemo2\t● demo2\t/tmp/shared"
         )
         renames = self._run(projects, listing)
         assert renames == [
-            ("rename-window", "-t", "main:2", "◉ demo2")
+            ("rename-window", "-t", "@2", "◉ demo2")
         ], (
             "second same-dir window must inherit the tracked sibling's "
             "state, not be overwritten with the IDLE icon"
@@ -94,11 +95,11 @@ class TestUpdateWindowNames:
         import os
         linked = os.path.realpath("/tmp/shared")
         listing = (
-            f"main:1\tdemo\t⚠ demo\t/tmp/shared\n"
-            f"main:2\tdemo2\t● demo2\t{linked}"
+            f"@1\tdemo\t⚠ demo\t/tmp/shared\n"
+            f"@2\tdemo2\t● demo2\t{linked}"
         )
         renames = self._run(projects, listing)
-        assert renames == [("rename-window", "-t", "main:2", "⚠ demo2")]
+        assert renames == [("rename-window", "-t", "@2", "⚠ demo2")]
 
     def test_untracked_window_without_sibling_is_skipped(self):
         """A tagged window absent from `projects` with no same-dir
@@ -107,16 +108,28 @@ class TestUpdateWindowNames:
         picks it up."""
         projects = [self._project("main:1", "demo", "/tmp/demo", "IDLE")]
         listing = (
-            "main:1\tdemo\t● demo\t/tmp/demo\n"
-            "main:2\tfresh\tfresh\t/tmp/elsewhere"
+            "@1\tdemo\t● demo\t/tmp/demo\n"
+            "@2\tfresh\tfresh\t/tmp/elsewhere"
         )
         assert self._run(projects, listing) == []
 
     def test_untracked_window_with_empty_dir_is_skipped(self):
         """No @ccm_dir tag → no dir fallback possible → skip."""
         projects = [self._project("main:1", "demo", "/tmp/demo", "IDLE")]
-        listing = "main:2\tghost\t● ghost\t"
+        listing = "@2\tghost\t● ghost\t"
         assert self._run(projects, listing) == []
+
+
+    def test_a_renumbered_window_gets_its_own_state(self):
+        # Built when `one` was at main:1 and `two` at main:2; since then
+        # they swapped numbers, which the ids do not show.
+        # No directories, so no same-directory fallback can stand in.
+        projects = [self._project("main:1", "one", "", "BUSY"),
+                    self._project("main:2", "two", "", "IDLE")]
+        listing = "@2\ttwo\ttwo\t\n@1\tone\tone\t"
+        renames = self._run(projects, listing)
+        assert sorted(renames) == [("rename-window", "-t", "@1", "◉ one"),
+                                   ("rename-window", "-t", "@2", "● two")]
 
 
 class TestForceAutosave:
@@ -266,10 +279,8 @@ class TestAutoExitIdle:
                 return ""
             if args[:2] == ("display-message", "-p"):
                 fmt = args[2]
-                if fmt == "#{session_name}":
-                    return "main"
-                if fmt == "#{window_index}":
-                    return "0"
+                if fmt == "#{window_id}":
+                    return "@0"
             if args[:2] == ("display-message", "-t"):
                 fmt = args[-1]
                 if fmt == "#{pane_current_command}":
@@ -277,14 +288,14 @@ class TestAutoExitIdle:
             if args[0] == "list-panes":
                 # One listing of every pane, each row led by its window.
                 if "-a" in args:
-                    return "\n".join(f"main:1\t{row}" for row in panes_listing.split("\n") if row)
+                    return "\n".join(f"@1\t%{row}" for row in panes_listing.split("\n") if row)
                 return panes_listing
             if args[0] == "list-windows":
                 # Single ccm window at main:1 (NOT main:0 → not focused),
                 # IDLE for 9999 s (well past the 600 s default timeout).
                 old = "1"
                 return (f"main:1\tdemo\tIDLE\t{old}\t{old}\t"
-                        f"{self_session_id}")
+                        f"{self_session_id}\t\t\t@1")
             return ""
         return side_effect
 
@@ -328,11 +339,11 @@ class TestAutoExitIdle:
             if args[0] == "list-windows":
                 return "\n".join(
                     f"main:{w[0]}\tdemo{w[0]}\tIDLE\t1\t1\t{self.SESSION_ID}\t{w[1]}"
-                    + (f"\t{w[2]}" if len(w) > 2 else "")
+                    f"\t{w[2] if len(w) > 2 else ''}\t@{w[0]}"
                     for w in windows)
             if args[0] == "list-panes" and "-a" in args:
                 pid = pane_pid if isinstance(pane_pid, dict) else {}
-                return "\n".join(f"main:{w[0]}\t0\t{pid.get(w[0], pane_pid or 1000)}"
+                return "\n".join(f"@{w[0]}\t%{w[0]}\t{pid.get(w[0], pane_pid or 1000)}"
                                   for w in windows)
             return base(*args)
 
@@ -345,6 +356,77 @@ class TestAutoExitIdle:
              patch("ccm_runtime.time.sleep"):
             ccm_runtime.auto_exit_idle([])
         return sends, ps, calls
+
+    def _run_ids(self, windows, panes, focused="@0", ps_after=None):
+        """auto_exit_idle with literal window and pane listings; returns
+        (send-keys and set-option calls, the SHELL writes)."""
+        sends = []
+        base = self._build_tmux_side_effect("zsh", self.DEFAULT_PANES_LISTING)
+
+        def tmux(*args):
+            if args[0] in ("send-keys", "set-option"):
+                sends.append(args)
+            if args[:3] == ("display-message", "-p", "#{window_id}"):
+                return focused
+            if args[0] == "list-windows":
+                return "\n".join(windows)
+            if args[0] == "list-panes" and "-a" in args:
+                return "\n".join(panes)
+            return base(*args)
+
+        ps = ("1000 999 1000 zsh 00:01:00\n1001 1000 1001 claude 00:00:30\n"
+              "2000 999 2000 zsh 00:01:00\n2001 2000 2001 claude 00:00:30\n")
+        # `ps_after`: what ps shows once a first exit has been made.
+        snaps = [ps] + [ps_after or ps] * 10
+        with patch("ccm_core.tmux_cmd", side_effect=tmux), \
+             patch("ccm_core.ps_snapshot", side_effect=snaps), \
+             patch("ccm_detection._set_win_state") as state, \
+             patch("ccm_runtime._force_autosave"), \
+             patch("ccm_runtime.ccm_notify"), \
+             patch("ccm_runtime.time.sleep"):
+            ccm_runtime.auto_exit_idle([])
+        return sends, [c.args for c in state.call_args_list]
+
+    def test_a_renumbered_window_exits_its_own_claude(self):
+        # The window listing saw the idle `one` at s:1 and the busy `two`
+        # at s:2; by the pane listing they had swapped numbers.
+        sends, states = self._run_ids(
+            [f"s:1\tone\tIDLE\t1\t1\t{self.SESSION_ID}\t\t\t@1",
+             f"s:2\ttwo\tBUSY\t1\t1\t{self.SESSION_ID}\t\t\t@2"],
+            ["@2\t%20\t2000\tzsh", "@1\t%10\t1000\tzsh",
+             "@1\t%10\t1000\tzsh"])        # @1 linked into a second session
+        exits = [c for c in sends if "/exit" in c]
+        assert [c[2] for c in exits] == ["%10"]
+        assert states == [("@1", "SHELL")]
+
+    def test_a_linked_window_loses_one_claude_per_pass(self):
+        # @1 is listed under two sessions and has two Claudes; the first
+        # one's exit does not open the way to the second.
+        sends, states = self._run_ids(
+            [f"s:1\tone\tIDLE\t1\t1\t{self.SESSION_ID}\t\t\t@1",
+             f"t:4\tone\tIDLE\t1\t1\t{self.SESSION_ID}\t\t\t@1"],
+            ["@1\t%10\t1000\tzsh", "@1\t%11\t2000\tzsh"],
+            ps_after=("1000 999 1000 zsh 00:01:00\n"
+                      "2000 999 2000 zsh 00:01:00\n2001 2000 2001 claude 00:00:30\n"))
+        assert [c[2] for c in sends if "/exit" in c] == ["%10"]
+
+    def test_the_focused_window_is_kept_under_any_of_its_names(self):
+        # Focus is on @1 through another session; this name of it is not
+        # the focused session's.
+        sends, states = self._run_ids(
+            [f"other:3\tone\tIDLE\t1\t1\t{self.SESSION_ID}\t\t\t@1"],
+            ["@1\t%10\t1000\tzsh"], focused="@1")
+        assert sends == []
+
+    def test_a_window_without_an_id_is_left_alone(self):
+        # No idle time recorded either: the first sight of an idle window
+        # stamps it, which must not go to an empty target (tmux reads
+        # that as the current window).
+        sends, states = self._run_ids(
+            [f"s:1\tone\tIDLE\t\t\t{self.SESSION_ID}\t\t\t"],
+            ["@1\t%10\t1000\tzsh"])
+        assert sends == []
+        assert states == []
 
     def test_a_window_waiting_for_restore_is_left_alone(self):
         sends, ps, calls = self._run_windows([("1", "1")])
@@ -433,10 +515,10 @@ class TestAutoExitIdle:
             if args[:2] == ("display-message", "-p"):
                 return ""  # focused session/window unresolved
             if args[0] == "list-windows":
-                return "main:1\tdemo\tIDLE\t1\t1"
+                return "main:1\tdemo\tIDLE\t1\t1\t\t\t\t@1"
             if args[0] == "list-panes":
                 if "-a" in args:
-                    return "\n".join(f"main:1\t{row}" for row in self.DEFAULT_PANES_LISTING.split("\n") if row)
+                    return "\n".join(f"@1\t%{row}" for row in self.DEFAULT_PANES_LISTING.split("\n") if row)
                 return self.DEFAULT_PANES_LISTING
             if args and args[0] == "send-keys":
                 send_calls.append(args)
@@ -516,7 +598,7 @@ class TestAutoExitIdle:
         )
         targets = [c[2] for c in send_calls if len(c) >= 3]
         assert targets, "no send-keys fired; expected the auto-exit sequence"
-        assert all(t == "main:1.1" for t in targets), (
+        assert all(t == "%1" for t in targets), (
             f"send-keys leaked to a non-Claude pane: {send_calls}. "
             "Auto-exit must target `win:idx.pane_idx` for the Claude pane "
             "so a focused shell pane never receives the keystrokes."
@@ -585,7 +667,7 @@ class TestAutoExitIdle:
         )
         # All keystrokes go to the Claude pane (`main:1.0`); the
         # default scaffold puts Claude at pane index 0.
-        assert all(t == "main:1.0" for t in targets), send_calls
+        assert all(t == "%0" for t in targets), send_calls
 
 
 class TestAutoExitBackgroundWorkGuard:
@@ -962,7 +1044,7 @@ def test_idle_exit_handles_unreserved_pane(monkeypatch, has_primary, command):
         if a[-1] == ccm_roles.MANAGED_OPTION:
             return '1'
         target = a[a.index('-t') + 1]
-        if target.endswith('.1') and has_primary:
+        if target == '%1' and has_primary:
             return json.dumps({'role': 'primary', 'agent': 'claude', 'ignore': False})
         return ''
     monkeypatch.setattr(ccm_core, 'tmux_query', query)
@@ -981,7 +1063,7 @@ def test_idle_exit_with_unreserved_sibling_respects_background_work(monkeypatch,
         if a[-1] == ccm_roles.MANAGED_OPTION:
             return '1'
         target = a[a.index('-t') + 1]
-        if target.endswith('.0') and has_primary:
+        if target == '%0' and has_primary:
             return json.dumps({'role': 'primary', 'agent': 'claude', 'ignore': False})
         return ''
     monkeypatch.setattr(ccm_core, 'tmux_query', query)
@@ -990,4 +1072,4 @@ def test_idle_exit_with_unreserved_sibling_respects_background_work(monkeypatch,
         ps_output='1000 999 1000 zsh 01:00:00\n1001 1000 1001 claude 00:30:00\n'
                   f'2000 999 2000 {command} 01:00:00\n')
     # A running sibling agent still triggers the independent live-work guard.
-    assert any(a[3] == '/exit' and a[2].endswith('.0') for a in calls) is (command == 'zsh')
+    assert any(a[3] == '/exit' and a[2] == '%0' for a in calls) is (command == 'zsh')

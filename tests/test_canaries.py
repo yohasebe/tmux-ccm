@@ -501,11 +501,11 @@ class TestShellClusterDetection:
         fake, store = self._tmux_mock()
         monkeypatch.setattr(ccm_core, "tmux_cmd", fake)
         now = int(time.time())
-        store["0:1/@ccm_shell_history"] = f"{now},{now - 60},{now - 120}"  # over threshold
-        store["0:2/@ccm_shell_history"] = f"{now}"  # below threshold
+        store["@1/@ccm_shell_history"] = f"{now},{now - 60},{now - 120}"  # over threshold
+        store["@2/@ccm_shell_history"] = f"{now}"  # below threshold
         projects = [
-            ccm_core.Project("0:1", "1", "alpha", "/tmp/a", "IDLE"),
-            ccm_core.Project("0:2", "2", "beta",  "/tmp/b", "IDLE"),
+            ccm_core.Project("0:1", "1", "alpha", "/tmp/a", "IDLE", window_id="@1"),
+            ccm_core.Project("0:2", "2", "beta",  "/tmp/b", "IDLE", window_id="@2"),
         ]
         msgs = ccm_canaries.shell_cluster_warnings(projects)
         assert len(msgs) == 1
@@ -841,12 +841,12 @@ class TestHookSilenceCanary:
         # Default off → no reads, no warnings, zero impact on default UX.
         monkeypatch.setattr(ccm_canaries, "hook_silence_enabled",
                             lambda: False)
-        projects = [ccm_core.Project("0:1", "1", "a", "/tmp/a", "BUSY")]
+        projects = [ccm_core.Project("0:1", "1", "a", "/tmp/a", "BUSY", window_id="@1")]
         assert ccm_canaries.hook_silence_warnings(projects) == []
 
     def test_warnings_empty_when_hooks_not_configured(self, monkeypatch):
         monkeypatch.setattr(ccm_core, "hooks_configured", lambda: False)
-        projects = [ccm_core.Project("0:1", "1", "a", "/tmp/a", "BUSY")]
+        projects = [ccm_core.Project("0:1", "1", "a", "/tmp/a", "BUSY", window_id="@1")]
         assert ccm_canaries.hook_silence_warnings(
             projects, enabled=True) == []
 
@@ -857,7 +857,7 @@ class TestHookSilenceCanary:
         monkeypatch.setattr(ccm_core, "hooks_configured", lambda: True)
         monkeypatch.setattr(
             ccm_canaries, "_read_all_session_ids",
-            lambda: {"0:1": "sid-alpha", "0:2": "sid-beta"})
+            lambda: {"@1": "sid-alpha", "@2": "sid-beta"})
         # alpha: fresh JSONL (20s) but event log frozen 400s ago → silent.
         # beta:  fresh JSONL and fresh event (30s) → healthy.
         monkeypatch.setattr(
@@ -871,8 +871,8 @@ class TestHookSilenceCanary:
                 "/tmp/b": ({"ts": now - 30, "type": "pretool"},),
             }[project_dir])
         projects = [
-            ccm_core.Project("0:1", "1", "alpha", "/tmp/a", "BUSY"),
-            ccm_core.Project("0:2", "2", "beta",  "/tmp/b", "BUSY"),
+            ccm_core.Project("0:1", "1", "alpha", "/tmp/a", "BUSY", window_id="@1"),
+            ccm_core.Project("0:2", "2", "beta",  "/tmp/b", "BUSY", window_id="@2"),
         ]
         msgs = ccm_canaries.hook_silence_warnings(
             projects, enabled=True, now=now)
@@ -890,7 +890,7 @@ class TestHookSilenceCanary:
             "ccm_jsonl.read_jsonl_tail_info_for_session",
             lambda project_dir, session_id:
                 called.append(project_dir) or (20, "tool_use"))
-        projects = [ccm_core.Project("0:1", "1", "a", "/tmp/a", "BUSY")]
+        projects = [ccm_core.Project("0:1", "1", "a", "/tmp/a", "BUSY", window_id="@1")]
         assert ccm_canaries.hook_silence_warnings(
             projects, enabled=True, now=self.NOW) == []
         assert called == []  # no session_id → no JSONL read attempted
@@ -906,7 +906,7 @@ class TestHookSilenceCanary:
         now = self.NOW
         monkeypatch.setattr(ccm_core, "hooks_configured", lambda: True)
         monkeypatch.setattr(ccm_canaries, "_read_all_session_ids",
-                            lambda: {"0:1": "sid-main"})
+                            lambda: {"@1": "sid-main"})
         # Session-scoped read returns the TRACKED (main) session's JSONL,
         # which is stale (main is idle) — NOT the sidekick's fresh one.
         called = {}
@@ -919,7 +919,7 @@ class TestHookSilenceCanary:
             "ccm_signals.read_events_tail",
             lambda project_dir, session_id=None:
                 ({"ts": now - 1320, "type": "stop"},))
-        projects = [ccm_core.Project("0:1", "1", "a project", "/tmp/w", "BUSY")]
+        projects = [ccm_core.Project("0:1", "1", "a project", "/tmp/w", "BUSY", window_id="@1")]
         msgs = ccm_canaries.hook_silence_warnings(
             projects, enabled=True, now=now)
         assert msgs == [], "canary must not misfire on a same-cwd sidekick"
@@ -941,14 +941,14 @@ class TestHookSilenceFiringLog:
         return the produced warnings."""
         monkeypatch.setattr(ccm_core, "hooks_configured", lambda: True)
         monkeypatch.setattr(ccm_canaries, "_read_all_session_ids",
-                            lambda: {"0:1": "sid-alpha"})
+                            lambda: {"@1": "sid-alpha"})
         monkeypatch.setattr("ccm_jsonl.read_jsonl_tail_info_for_session",
                             lambda project_dir, session_id: (20, "tool_use"))
         monkeypatch.setattr(
             "ccm_signals.read_events_tail",
             lambda project_dir, session_id=None:
                 ({"ts": now - 400, "type": "subagent"},))
-        projects = [ccm_core.Project("0:1", "1", project, pdir, "BUSY")]
+        projects = [ccm_core.Project("0:1", "1", project, pdir, "BUSY", window_id="@1")]
         return ccm_canaries.hook_silence_warnings(
             projects, enabled=True, now=now)
 
@@ -991,14 +991,14 @@ class TestHookSilenceFiringLog:
     def test_healthy_session_logs_nothing(self, monkeypatch):
         monkeypatch.setattr(ccm_core, "hooks_configured", lambda: True)
         monkeypatch.setattr(ccm_canaries, "_read_all_session_ids",
-                            lambda: {"0:1": "sid-alpha"})
+                            lambda: {"@1": "sid-alpha"})
         monkeypatch.setattr("ccm_jsonl.read_jsonl_tail_info_for_session",
                             lambda project_dir, session_id: (20, "tool_use"))
         monkeypatch.setattr(
             "ccm_signals.read_events_tail",
             lambda project_dir, session_id=None:
                 ({"ts": self.NOW - 30, "type": "pretool"},))
-        projects = [ccm_core.Project("0:1", "1", "alpha", "/tmp/a", "BUSY")]
+        projects = [ccm_core.Project("0:1", "1", "alpha", "/tmp/a", "BUSY", window_id="@1")]
         assert ccm_canaries.hook_silence_warnings(
             projects, enabled=True, now=self.NOW) == []
         assert ccm_canaries.hook_silence_log_count() == 0

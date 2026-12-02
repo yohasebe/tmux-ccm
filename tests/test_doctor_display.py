@@ -106,11 +106,14 @@ def test_codex_reception_is_per_window(monkeypatch, tmp_path):
     state = Path(ccm_spool.SPOOL_ROOT) / '.sidekick' / 'one.json'
     state.parent.mkdir(parents=True)
     state.write_text(json.dumps({'received': 1, 'binding': {'window': '@1'}}))
-    # Real projects are addressed as session:index; bindings hold window IDs.
-    ids = {'main:3': '@1', 'main:4': '@2'}
-    monkeypatch.setattr(ccm_core, 'tmux_query', lambda *args: ids.get(args[3]) if args[0] == 'display-message' else 'on' if notices.OPTION in args else '')
-    rows = notices.doctor_rows([SimpleNamespace(name='one', win_target='main:3', external_agents=('codex',)),
-                               SimpleNamespace(name='two', win_target='main:4', external_agents=('codex',))])
+    # Bindings hold window IDs, which the projects carry.
+    seen = []
+    monkeypatch.setattr(ccm_core, 'tmux_query', lambda *args: seen.append(args) or ('on' if notices.OPTION in args else ''))
+    rows = notices.doctor_rows([SimpleNamespace(name='one', win_target='main:4', window_id='@1',
+                                                window_ref='@1', external_agents=('codex',)),
+                               SimpleNamespace(name='two', win_target='main:3', window_id='@2',
+                                               window_ref='@2', external_agents=('codex',))])
+    assert {a[3] for a in seen if '-t' in a} == {'@1', '@2'}
     warnings = '\n'.join(text for warning, text in rows if warning)
     assert 'two: no Codex hook reception' in warnings
     assert 'one: no Codex hook reception' not in warnings
@@ -211,8 +214,10 @@ def test_reception_warning_only_for_windows_hosting_codex(monkeypatch):
     """A global on must not warn about every project without a sidekick."""
     monkeypatch.setattr(notices, 'effective_option', lambda win, name: ('on', 'global (-g)') if name == notices.OPTION else ('20', 'default'))
     monkeypatch.setattr(ccm_core, 'tmux_query', lambda *args: None)
-    rows = notices.doctor_rows([SimpleNamespace(name='plain', win_target='main:1', external_agents=()),
-                                SimpleNamespace(name='withcodex', win_target='main:2', external_agents=('codex',))])
+    rows = notices.doctor_rows([SimpleNamespace(name='plain', win_target='main:1', window_id='@1',
+                                                window_ref='@1', external_agents=()),
+                                SimpleNamespace(name='withcodex', win_target='main:2', window_id='@2',
+                                                window_ref='@2', external_agents=('codex',))])
     warnings = '\n'.join(text for warning, text in rows if warning)
     assert 'withcodex: no Codex hook reception' in warnings
     assert 'plain: no Codex hook reception' not in warnings

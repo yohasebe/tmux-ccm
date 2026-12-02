@@ -6,7 +6,7 @@ import time
 
 import ccm_agentview
 from ccm_constants import CCM_TMP_DIR
-from ccm_core import build_project_list, get_session, log_caught_exception, tmux_cmd
+from ccm_core import build_project_list, log_caught_exception, tmux_cmd
 
 REFRESH_INTERVAL = 2
 # Fast-tick cadence for the hybrid refresh loop. Between full
@@ -43,13 +43,11 @@ class RefreshMixin:
         """Select the opening window once, after the initial display order is set."""
         self.selected = 0
         try:
-            session = get_session()
-            index = tmux_cmd("display-message", "-p", "#{window_index}")
-            if not session or not index:
+            current = tmux_cmd("display-message", "-p", "#{window_id}")
+            if not current:
                 return
-            target = f"{session}:{index}"
             self.selected = next(
-                (i for i, p in enumerate(self.projects) if p.win_target == target),
+                (i for i, p in enumerate(self.projects) if p.window_id == current),
                 0,
             )
         except Exception:
@@ -79,24 +77,24 @@ class RefreshMixin:
         # selection is on a background-session row, past the projects).
         prev_target = None
         if 0 <= self.selected < len(self.projects):
-            prev_target = self.projects[self.selected].win_target
+            prev_target = self.projects[self.selected].window_ref
 
         if not self._display_order:
             # First build establishes the frozen order.
-            self._display_order = [p.win_target for p in projects]
+            self._display_order = [p.window_ref for p in projects]
             ordered = list(projects)
         else:
             rank = {t: i for i, t in enumerate(self._display_order)}
-            known = sorted((p for p in projects if p.win_target in rank),
-                           key=lambda p: rank[p.win_target])
+            known = sorted((p for p in projects if p.window_ref in rank),
+                           key=lambda p: rank[p.window_ref])
             # Projects opened since the freeze: keep their (state-sorted)
             # relative order and append to the frozen order so they stay
             # put on subsequent refreshes. Stale entries in
             # `_display_order` (a project that vanished) are harmless —
             # they simply match nothing, and a project that flickers out
             # and back returns to its original slot.
-            new = [p for p in projects if p.win_target not in rank]
-            self._display_order.extend(p.win_target for p in new)
+            new = [p for p in projects if p.window_ref not in rank]
+            self._display_order.extend(p.window_ref for p in new)
             ordered = known + new
 
         self.projects = ordered
@@ -105,7 +103,7 @@ class RefreshMixin:
         # project above it appeared or vanished.
         if prev_target is not None:
             for i, p in enumerate(ordered):
-                if p.win_target == prev_target:
+                if p.window_ref == prev_target:
                     self.selected = i
                     break
 
@@ -210,14 +208,14 @@ class RefreshMixin:
 
     def _scan_pushed_states(self):
         """One `list-windows` subprocess reading the pushed-state
-        channel: `{win_target: @ccm_prev_state}` for every ccm
+        channel: `{window_id: @ccm_prev_state}` for every ccm
         window. `@ccm_prev_state` is written instantly by the Claude
         Code hooks (`ccm_write_signal`) and by the slow path's own
         commits, so its TRANSITIONS are exactly the events worth
         reacting to between full detection passes."""
         raw = tmux_cmd(
             "list-windows", "-a", "-F",
-            "#{session_name}:#{window_index}\t#{@ccm_project}\t#{@ccm_prev_state}",
+            "#{window_id}\t#{@ccm_project}\t#{@ccm_prev_state}",
         )
         out = {}
         if not raw:
@@ -264,7 +262,7 @@ class RefreshMixin:
         with self.lock:
             dirty = False
             for p in self.projects:
-                s = changed.get(p.win_target)
+                s = changed.get(p.window_id)
                 if s and s != p.state:
                     p.state = s
                     dirty = True

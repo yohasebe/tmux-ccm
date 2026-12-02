@@ -24,7 +24,8 @@ def polling(pane, monkeypatch):
         if args[0] == 'show-option':
             return options.get(args[-1], '')
         if args[0] == 'set-option':
-            key = next(a for a in args if a.startswith('@'))
+            # The option, not a window id target (`@N`).
+            key = next(a for a in args if a.startswith('@ccm'))
             if '-u' in args or args[1] == '-wut':
                 options.pop(key, None)
             else:
@@ -201,7 +202,8 @@ def test_bulk_window_row_carries_history_without_another_query(monkeypatch):
     from unittest.mock import Mock
     history = '{"since":1700001000,"seen":1700001002}'
     row = ccm_core._parse_window_line(
-        '\t'.join(['test:1', 'synthetic', '/example', 'BUSY', '', '', '', '', '', '', '', history]))
+        '\t'.join(['test:1', 'synthetic', '/example', 'BUSY', '', '', '', '', '', '', '', history,
+                   '', '', '@1']))
     assert row.get('unresolved_idle') == history
     detect = Mock(return_value='BUSY')
     monkeypatch.setattr(ccm_detection, 'detect_window_state', detect)

@@ -227,7 +227,7 @@ class TestBuildDetailEntriesExternalAgent:
         monkeypatch.setattr(ccm_signals, "read_hook_signal",
                             lambda d, session_id=None: None)
         return inject_status.build_detail_entries(
-            projects, with_extras=with_extras, current_win_target="0:9")
+            projects, with_extras=with_extras, current_window="0:9")
 
     def test_mode2_badge_present(self, monkeypatch):
         p = _make_project("sidekick", "IDLE", external_agents=("kimi",))

@@ -837,7 +837,8 @@ def cmd_send(args):
 
     # Look up project state from the current ccm scan
     projects = ccm_core.build_project_list(fast=False)
-    matched = next((p for p in projects if p.win_target == win_target), None)
+    matched = next((p for p in projects
+                    if p.win_target == win_target or p.window_id == idx), None)
     # The window this send is about, by its id: every later step reads
     # and types into that window, even if windows are renumbered.
     target_id = matched.window_id if matched else ""

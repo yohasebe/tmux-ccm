@@ -194,6 +194,21 @@ class TestCmdDoctor:
             return MagicMock(returncode=0, stdout="")
         monkeypatch.setattr("subprocess.run", fake_run)
 
+    def test_session_ids_are_read_from_the_window_id(self, monkeypatch, capsys, tmp_path):
+        # The project's number may belong to another window by now.
+        self._stub_world(monkeypatch, tmp_path, projects=(ccm_core.Project(
+            win_target="0:1", win_idx="1", name="alpha", directory="/p/a",
+            state="IDLE", window_id="@4"),))
+        def tmux(*a, **kw):
+            if "@ccm_session_id" in a:
+                return {"@4": "sid-own", "0:1": "sid-other"}.get(a[3], "")
+            return "on" if "focus-events" in a else ""
+        monkeypatch.setattr(ccm_core, "tmux_cmd", tmux)
+        ccm_commands.cmd_doctor(verbose=True)
+        out = capsys.readouterr().out
+        assert "sid-own" in out
+        assert "sid-other" not in out
+
     def test_expired_spool_points_to_review(self, monkeypatch, capsys, tmp_path):
         import ccm_spool
         self._stub_world(monkeypatch, tmp_path)
@@ -441,14 +456,14 @@ class TestCmdDoctor:
     # current_command, pane_active, pane_height, ignore).
     _PS_TWO_CLAUDE = "900 100 900 claude\n901 200 901 claude"
     _PANES_TWO_CLAUDE = (
-        ("0:1", "100", "%10", "claude", "1", "40", ""),
-        ("0:1", "200", "%11", "claude", "0", "40", ""),
+        ("@1", "100", "%10", "claude", "1", "40", ""),
+        ("@1", "200", "%11", "claude", "0", "40", ""),
     )
 
     def _one_project(self):
         return ccm_core.Project(
             win_target="0:1", win_idx="1", name="alpha",
-            directory="/p/a", state="BUSY",
+            directory="/p/a", state="BUSY", window_id="@1",
         )
 
     def test_reports_windows_hosting_two_visible_claudes(
@@ -481,7 +496,7 @@ class TestCmdDoctor:
             monkeypatch, tmp_path,
             projects=(self._one_project(),),
             ps_text="900 100 900 claude",
-            panes_cache=(("0:1", "100", "%10", "claude", "1", "40", ""),),
+            panes_cache=(("@1", "100", "%10", "claude", "1", "40", ""),),
         )
         ccm_commands.cmd_doctor()
         assert "multi-claude" not in capsys.readouterr().out
@@ -497,8 +512,8 @@ class TestCmdDoctor:
             projects=(self._one_project(),),
             ps_text=self._PS_TWO_CLAUDE,
             panes_cache=(
-                ("0:1", "100", "%10", "claude", "1", "40", ""),
-                ("0:1", "200", "%11", "claude", "0", "40", "1"),
+                ("@1", "100", "%10", "claude", "1", "40", ""),
+                ("@1", "200", "%11", "claude", "0", "40", "1"),
             ),
         )
         ccm_commands.cmd_doctor()
@@ -613,7 +628,7 @@ class TestCmdAdd:
             if args[0] == "list-windows":
                 return ""  # no existing windows
             if args[0] == "new-window":
-                return "3"
+                return "@3" if "#{window_id}" in args else "3"
             if args[0] == "display-message":
                 return "my-project"
             return ""
@@ -627,6 +642,8 @@ class TestCmdAdd:
         tag_names = [a[3] for a in batch_args if len(a) > 3]
         assert "@ccm_project" in tag_names
         assert "@ccm_dir" in tag_names
+        # On the new window by id, which another window cannot take over.
+        assert {a[2] for a in batch_args} == {"main:@3"}
 
     @patch("ccm_commands._autosave_trigger")
     @patch("ccm_core.hooks_configured", return_value=True)
@@ -835,6 +852,47 @@ class TestCmdAdd:
 
 # ─── cmd_unregister ───
 
+    @patch("ccm_commands._autosave_trigger")
+    @patch("ccm_core.tmux_batch")
+    @patch("ccm_core.project_exists", return_value=False)
+    @patch("ccm_core.require_session", return_value="main")
+    def test_register_by_index_tags_the_window_by_id(self, _s, _e, mock_batch, _a):
+        def tmux(*args, **kw):
+            if args[:3] == ("display-message", "-t", "main:2"):
+                return {"#{window_id}\t#{window_name}": "@6\tshell",
+                        "#{window_index}\t#{window_name}": "2\tshell"}.get(args[-1], "")
+            return ""
+        with patch("ccm_core.tmux_cmd", side_effect=tmux):
+            ccm_commands.cmd_register("2", "proj")
+        assert {a[2] for a in mock_batch.call_args.args} == {"main:@6"}
+
+    @pytest.mark.parametrize("target, replies", [
+        ("second", {"list-windows": "@5\tfirst\n\tsecond"}),
+        ("2", {"display-message": "\tsecond"}),
+    ])
+    @patch("ccm_core.tmux_batch")
+    @patch("ccm_core.require_session", return_value="main")
+    def test_register_of_a_window_without_an_id_writes_nothing(
+            self, _s, mock_batch, target, replies):
+        # `main:` would name the session's current window.
+        with patch("ccm_core.tmux_cmd", side_effect=lambda *a, **k: replies.get(a[0], "")):
+            with pytest.raises(SystemExit):
+                ccm_commands.cmd_register(target, "proj")
+        mock_batch.assert_not_called()
+
+    @patch("ccm_commands._autosave_trigger")
+    @patch("ccm_core.tmux_batch")
+    @patch("ccm_core.project_exists", return_value=False)
+    @patch("ccm_core.require_session", return_value="main")
+    def test_register_by_name_tags_the_window_by_id(self, _s, _e, mock_batch, _a):
+        def tmux(*args, **kw):
+            if args[0] == "list-windows":
+                return "@5\tother\n@6\tshell" if "#{window_id}\t#{window_name}" in args else ""
+            return ""
+        with patch("ccm_core.tmux_cmd", side_effect=tmux):
+            ccm_commands.cmd_register("shell", "proj")
+        assert {a[2] for a in mock_batch.call_args.args} == {"main:@6"}
+
 class TestCmdUnregister:
     @patch("ccm_commands._autosave_trigger")
     @patch("ccm_core.tmux_batch")
@@ -904,6 +962,13 @@ class TestCmdUnregister:
 # ─── cmd_remove ───
 
 class TestCmdRemove:
+    @pytest.fixture(autouse=True)
+    def _query_through_tmux_cmd(self, monkeypatch):
+        """Closing a window goes through `tmux_query`, which reports a
+        failure; here it answers as the patched `tmux_cmd` does."""
+        monkeypatch.setattr(ccm_core, "tmux_query",
+                            lambda *a, **k: ccm_core.tmux_cmd(*a, **k))
+
     @patch("ccm_commands._autosave_trigger")
     @patch("ccm_signals.cleanup_project_runtime_files")
     @patch("ccm_core.tmux_cmd", return_value="/x/proj-dir")
@@ -922,6 +987,20 @@ class TestCmdRemove:
         mock_cleanup.assert_called_once_with("/x/proj-dir")
         mock_auto.assert_called_once()
 
+    @patch("ccm_commands._autosave_trigger")
+    @patch("ccm_signals.cleanup_project_runtime_files")
+    @patch("ccm_core.find_window", return_value="@3")
+    @patch("ccm_core.get_session", return_value="main")
+    def test_a_window_that_could_not_be_closed_is_reported(
+        self, mock_session, mock_find, mock_cleanup, mock_auto, monkeypatch,
+    ):
+        monkeypatch.setattr(ccm_core, "tmux_cmd", lambda *a, **k: "/x/d")
+        monkeypatch.setattr(ccm_core, "tmux_query", lambda *a, **k: None)
+        with pytest.raises(SystemExit):
+            ccm_commands.cmd_remove("proj")
+        mock_cleanup.assert_not_called()
+        mock_auto.assert_not_called()
+
     def test_remove_empty_name_exits(self):
         with pytest.raises(SystemExit):
             ccm_commands.cmd_remove("")
@@ -931,6 +1010,51 @@ class TestCmdRemove:
     def test_remove_not_found_exits(self, mock_session, mock_find):
         with pytest.raises(SystemExit):
             ccm_commands.cmd_remove("nonexistent")
+
+
+    @patch("ccm_commands._autosave_trigger")
+    @patch("ccm_signals.cleanup_project_runtime_files")
+    @patch("ccm_core.find_window")
+    @patch("ccm_core.get_session", return_value="main")
+    def test_a_given_window_is_removed_without_a_name_lookup(
+        self, mock_session, mock_find, mock_cleanup, mock_auto,
+    ):
+        with patch("ccm_core.tmux_cmd", return_value="/x/d") as tmux:
+            ccm_commands.cmd_remove("proj", window="other:@6")
+        mock_find.assert_not_called()
+        assert ("kill-window", "-t", "other:@6") in [c.args for c in tmux.call_args_list]
+
+    @patch("ccm_commands._autosave_trigger")
+    @patch("ccm_signals.cleanup_project_runtime_files")
+    @patch("ccm_core.find_window")
+    def test_a_given_window_is_unregistered_without_a_name_lookup(
+        self, mock_find, mock_cleanup, mock_auto,
+    ):
+        with patch("ccm_core.tmux_cmd", return_value="") as tmux, \
+             patch("ccm_core.tmux_batch") as batch:
+            ccm_commands.cmd_unregister("proj", window="other:@6")
+        mock_find.assert_not_called()
+        assert {a[2] for a in batch.call_args.args} == {"other:@6"}
+
+    def test_a_given_window_is_ignored_without_a_name_lookup(self, monkeypatch):
+        seen = []
+        monkeypatch.setattr(ccm_core, "find_window",
+                            lambda *a, **k: pytest.fail("looked the name up"))
+        monkeypatch.setattr(ccm_core, "tmux_cmd",
+                            lambda *a, **k: seen.append(a) or ("%3" if a[0] == "list-panes" else ""))
+        assert ccm_commands._resolve_ignore_targets("proj", "other:@6") == ["%3"]
+        assert seen[0] == ("list-panes", "-t", "other:@6", "-F", "#{pane_id}")
+
+
+class TestFindWindowNeedsAnId:
+    def test_a_window_without_an_id_is_not_found(self, monkeypatch):
+        # tmux's reply arrives stripped, so a lone row with an empty id
+        # loses its trailing tab.
+        for reply in ("proj", "proj\t", "other\t@1\nproj\t"):
+            monkeypatch.setattr(ccm_core, "tmux_cmd", lambda *a, r=reply, **k: r)
+            assert ccm_core.find_window("main", "proj") is None
+            # ...but its name is still taken.
+            assert ccm_core.project_exists("main", "proj")
 
 
 # ─── cmd_reset ───
@@ -1017,7 +1141,7 @@ class TestCmdRename:
     @patch("ccm_core.get_session", return_value="main")
     def test_rename_updates_tag_and_window(self, mock_session, mock_find, mock_batch, mock_auto):
         # find_window returns index for old name, None for new name (not duplicate)
-        mock_find.side_effect = lambda sess, name: "1" if name == "old" else None
+        mock_find.side_effect = lambda sess, name, require_id=True: "1" if name == "old" else None
 
         ccm_commands.cmd_rename("old", "new")
 
@@ -1056,7 +1180,7 @@ class TestCmdRename:
     @patch("ccm_core.find_window")
     @patch("ccm_core.get_session", return_value="main")
     def test_rename_triggers_autosave(self, mock_session, mock_find, mock_batch, mock_auto):
-        mock_find.side_effect = lambda sess, name: "1" if name == "old" else None
+        mock_find.side_effect = lambda sess, name, require_id=True: "1" if name == "old" else None
         ccm_commands.cmd_rename("old", "new")
         mock_auto.assert_called_once()
 
@@ -1066,6 +1190,13 @@ class TestCmdStopAll:
     windows. The snapshot save is the only on-shutdown guarantee
     that a `ccm start _autosave` later restores the workspace."""
 
+    @pytest.fixture(autouse=True)
+    def _query_through_tmux_cmd(self, monkeypatch):
+        """Closing a window goes through `tmux_query`, which reports a
+        failure; here it answers as the patched `tmux_cmd` does."""
+        monkeypatch.setattr(ccm_core, "tmux_query",
+                            lambda *a, **k: ccm_core.tmux_cmd(*a, **k))
+
     @patch("ccm_core.tmux_cmd")
     @patch("ccm_snapshot.cmd_snapshot_save")
     @patch("ccm_core.list_windows_raw", return_value=[])
@@ -1074,12 +1205,44 @@ class TestCmdStopAll:
         ccm_commands.cmd_stop("--all")
         mock_save.assert_not_called()
 
+    @patch("ccm_core.init_dirs")
+    @patch("ccm_snapshot.cmd_snapshot_save")
+    @patch("ccm_core.list_windows_raw",
+           return_value=[("1", "w", "proj1", "/dir1", "@7"), ("2", "w", "proj2", "/dir2", "@8")])
+    @patch("ccm_core.get_session", return_value="main")
+    def test_a_window_that_could_not_be_closed_is_not_reported_stopped(
+        self, mock_sess, mock_list, mock_save, mock_init, monkeypatch, capsys
+    ):
+        monkeypatch.setattr(ccm_core, "tmux_cmd", lambda *a, **k: "")
+        monkeypatch.setattr(ccm_core, "tmux_query",
+                            lambda *a, **k: None if a[-1] == "main:@7" else "")
+        ccm_commands.cmd_stop("--all")
+        out = capsys.readouterr()
+        assert "Stopped: proj1" not in out.out + out.err
+        assert "Not stopped: proj1" in out.out + out.err
+        assert "Stopped: proj2" in out.out + out.err
+
+    @patch("ccm_core.tmux_cmd")
+    @patch("ccm_core.init_dirs")
+    @patch("ccm_snapshot.cmd_snapshot_save")
+    @patch("ccm_core.list_windows_raw",
+           return_value=[("1", "w", "proj1", "/dir1", ""), ("2", "w", "proj2", "/dir2", "@8")])
+    @patch("ccm_core.get_session", return_value="main")
+    def test_a_window_without_an_id_is_not_closed(
+        self, mock_sess, mock_list, mock_save, mock_init, mock_tmux
+    ):
+        # `main:` would name the session's current window.
+        ccm_commands.cmd_stop("--all")
+        kills = [c.args for c in mock_tmux.call_args_list if c.args[:1] == ("kill-window",)]
+        assert kills == [("kill-window", "-t", "main:@8")]
+
     @patch("ccm_core.tmux_cmd")
     @patch("ccm_core.init_dirs")
     @patch("ccm_snapshot.cmd_snapshot_save")
     @patch(
         "ccm_core.list_windows_raw",
-        return_value=[("1", "session-id", "proj1", "/dir1")],
+        return_value=[("1", "session-id", "proj1", "/dir1", "@7"),
+                      ("2", "other", "proj2", "/dir2", "@8")],
     )
     @patch("ccm_core.get_session", return_value="main")
     def test_with_windows_saves_then_kills(
@@ -1087,9 +1250,10 @@ class TestCmdStopAll:
     ):
         ccm_commands.cmd_stop("--all")
         mock_save.assert_called_once_with("_autosave", quiet=True)
-        # Kill-window invoked for the project window.
-        kill_calls = [c for c in mock_tmux.call_args_list if c.args[:1] == ("kill-window",)]
-        assert len(kill_calls) == 1
+        # By id: closing the first window may renumber the second.
+        kill_calls = [c.args for c in mock_tmux.call_args_list if c.args[:1] == ("kill-window",)]
+        assert kill_calls == [("kill-window", "-t", "main:@7"),
+                              ("kill-window", "-t", "main:@8")]
 
 
 class TestDispatcherPassthrough:
@@ -1231,7 +1395,7 @@ class TestCmdAttach:
         (auto_start, reset, tmux_cmd) mocks for assertion."""
         monkeypatch.setattr(ccm_core, "require_session", lambda: "main")
         monkeypatch.setattr(ccm_core, "find_window",
-                            lambda s, n: find_window)
+                            lambda s, n, require_id=True: find_window)
         monkeypatch.setattr(ccm_core, "list_windows_raw",
                             lambda s: list(windows or []))
         tmux_mock = MagicMock()
@@ -1246,6 +1410,9 @@ class TestCmdAttach:
             return ""
         tmux_mock.side_effect = tmux_side_effect
         monkeypatch.setattr(ccm_core, "tmux_cmd", tmux_mock)
+        # The final select goes through `tmux_query`, which reports a
+        # failure; recorded on the same mock.
+        monkeypatch.setattr(ccm_core, "tmux_query", tmux_mock)
 
         if ps_exc is not None:
             def raising_run(*a, **kw):
@@ -1295,15 +1462,15 @@ class TestCmdAttach:
     def test_attach_by_window_index(self, monkeypatch):
         auto_start, _, tmux_mock = self._stub_attach(
             monkeypatch,
-            windows=[("2", "sess", "proj", "/dir")],
+            windows=[("2", "sess", "proj", "/dir", "@5")],
             ps_stdout=b"  PPID COMM\n  1001 claude\n",
         )
         ccm_commands.cmd_attach("2")
-        auto_start.assert_called_once()
+        auto_start.assert_called_once_with("main:@5")
         select_calls = [c for c in tmux_mock.call_args_list
                         if c.args[:1] == ("select-window",)]
         assert len(select_calls) == 1
-        assert "main:2" in select_calls[0].args
+        assert "main:@5" in select_calls[0].args
 
     def test_attach_by_window_index_not_found_exits(self, monkeypatch):
         self._stub_attach(monkeypatch, windows=[])
@@ -1316,14 +1483,27 @@ class TestCmdAttach:
         auto_start, _, tmux_mock = self._stub_attach(
             monkeypatch,
             find_window=None,
-            window_names="1\twin-a\n3\tmyproj",
+            window_names="@1\twin-a\n@3\tmyproj",
             ps_stdout=b"  PPID COMM\n  1001 claude\n",
         )
         ccm_commands.cmd_attach("myproj")
         select_calls = [c for c in tmux_mock.call_args_list
                         if c.args[:1] == ("select-window",)]
         assert len(select_calls) == 1
-        assert "main:3" in select_calls[0].args
+        assert "main:@3" in select_calls[0].args
+
+    def test_attach_to_a_window_that_left_the_session_fails(self, monkeypatch):
+        auto_start, reset, tmux_mock = self._stub_attach(monkeypatch)
+        monkeypatch.setattr(ccm_core, "tmux_query", lambda *a, **k: None)
+        with pytest.raises(SystemExit):
+            ccm_commands.cmd_attach("proj")
+
+    def test_attach_by_window_name_needs_its_id(self, monkeypatch):
+        # Without an id, `main:` would name the session's current window.
+        self._stub_attach(monkeypatch, find_window=None,
+                          window_names="\tmyproj")
+        with pytest.raises(SystemExit):
+            ccm_commands.cmd_attach("myproj")
 
     def test_project_not_found_exits(self, monkeypatch):
         self._stub_attach(monkeypatch, find_window=None, window_names="")
@@ -1348,7 +1528,7 @@ class TestCmdCapture:
                       clipboard_ok=True):
         monkeypatch.setattr(ccm_core, "get_session", lambda: "main")
         monkeypatch.setattr(ccm_core, "find_window",
-                            lambda s, n: find_window)
+                            lambda s, n, require_id=True: find_window)
         monkeypatch.setattr(ccm_core, "list_windows_raw",
                             lambda s: list(windows or []))
         tmux_mock = MagicMock()
@@ -1396,17 +1576,34 @@ class TestCmdCapture:
     def test_capture_by_window_index(self, monkeypatch, capsys):
         self._stub_capture(
             monkeypatch,
-            windows=[("1", "sess", "indexed-proj", "/dir")],
+            windows=[("1", "sess", "indexed-proj", "/dir", "@3")],
         )
         ccm_commands.cmd_capture(["1"])
         out = capsys.readouterr().out
         assert "indexed-proj" in out
         assert "line1" in out
 
+    def test_capture_by_window_index_needs_its_id(self, monkeypatch):
+        self._stub_capture(
+            monkeypatch,
+            windows=[("1", "sess", "indexed-proj", "/dir", "")],
+        )
+        with pytest.raises(SystemExit):
+            ccm_commands.cmd_capture(["1"])
+
+    def test_attach_by_window_index_needs_its_id(self, monkeypatch):
+        monkeypatch.setattr(ccm_core, "require_session", lambda: "main")
+        monkeypatch.setattr(ccm_core, "list_windows_raw",
+                            lambda s: [("2", "w", "proj", "/dir", "")])
+        monkeypatch.setattr(ccm_core, "tmux_cmd",
+                            lambda *a, **k: pytest.fail(f"acted: {a}"))
+        with pytest.raises(SystemExit):
+            ccm_commands.cmd_attach("2")
+
     def test_capture_by_hash_id(self, monkeypatch, capsys):
         self._stub_capture(
             monkeypatch,
-            windows=[("1", "sess", "hash-proj", "/dir")],
+            windows=[("1", "sess", "hash-proj", "/dir", "@3")],
         )
         ccm_commands.cmd_capture(["#1"])
         assert "hash-proj" in capsys.readouterr().out
@@ -1449,7 +1646,7 @@ class TestCmdCaptureSplitWindow:
         (pane_id, pane_pid, active, current_command) and whose
         per-pane capture returns `bodies[pane_id]`."""
         monkeypatch.setattr(ccm_core, "get_session", lambda: "main")
-        monkeypatch.setattr(ccm_core, "find_window", lambda s, n: "2")
+        monkeypatch.setattr(ccm_core, "find_window", lambda s, n, require_id=True: "2")
         monkeypatch.setattr(ccm_core, "list_windows_raw", lambda s: [])
         monkeypatch.setattr(ccm_core, "ps_snapshot", lambda: "")
         ignore_map = ignore_map or {}
@@ -1540,7 +1737,7 @@ class TestCmdCaptureSplitWindow:
         """tmux hiccup → empty enumeration → window-target capture
         rather than an empty result."""
         monkeypatch.setattr(ccm_core, "get_session", lambda: "main")
-        monkeypatch.setattr(ccm_core, "find_window", lambda s, n: "2")
+        monkeypatch.setattr(ccm_core, "find_window", lambda s, n, require_id=True: "2")
         monkeypatch.setattr(ccm_core, "list_windows_raw", lambda s: [])
         monkeypatch.setattr(ccm_core, "ps_snapshot", lambda: "")
 
@@ -1583,7 +1780,9 @@ class TestCmdDebugTrace:
             if args[0] == "list-panes":
                 return ""
             if args[0] == "display-message":
-                return (f"{args[3]}\t@1\t100" if ":" in args[3]
+                # The window named by id, answered with its number.
+                sess, _, wid = args[3].partition(":")
+                return (f"{sess}:{wid[1:]}\t{wid}\t100" if wid.startswith("@")
                         else "main:1\t@1\t100")
             return ""  # show-option etc.
         monkeypatch.setattr(ccm_core, "tmux_cmd", tmux_side_effect)
@@ -1611,28 +1810,28 @@ class TestCmdDebugTrace:
                                                   capsys):
         # "alpha" is a substring of the first row's name but an exact
         # match of the second — the exact row must win.
-        rows = ("main:1\talpha-two\t/dir/alpha-two\n"
-                "main:2\talpha\t/dir/alpha")
+        rows = ("main:@1\talpha-two\t/dir/alpha-two\n"
+                "main:@2\talpha\t/dir/alpha")
         _, err = self._run_one_tick(monkeypatch, capsys,
                                     rows=rows, needle="alpha")
         assert "alpha (main:2)" in err
 
     def test_substring_match_on_name(self, monkeypatch, capsys):
-        rows = ("main:1\talpha\t/dir/alpha\n"
-                "main:2\talpha-two\t/dir/alpha-two")
+        rows = ("main:@1\talpha\t/dir/alpha\n"
+                "main:@2\talpha-two\t/dir/alpha-two")
         _, err = self._run_one_tick(monkeypatch, capsys,
                                     rows=rows, needle="two")
         assert "alpha-two (main:2)" in err
 
     def test_substring_match_on_dir_basename(self, monkeypatch, capsys):
-        rows = "main:1\tproj-x\t/code/demo-engine"
+        rows = "main:@1\tproj-x\t/code/demo-engine"
         _, err = self._run_one_tick(monkeypatch, capsys,
                                     rows=rows, needle="demo")
         assert "proj-x (main:1)" in err
 
     def test_tick_line_contains_context_columns(self, monkeypatch,
                                                 capsys):
-        rows = "main:1\talpha\t/dir/alpha"
+        rows = "main:@1\talpha\t/dir/alpha"
         out, err = self._run_one_tick(monkeypatch, capsys,
                                       rows=rows, needle="alpha")
         assert "raw=IDLE" in out
@@ -1763,9 +1962,10 @@ class TestDebugTraceStopsByItself:
                       windows=[self.LIVE])
 
     def test_follows_a_moved_window(self, monkeypatch, capsys):
+        # Read by id throughout, so the move changes nothing it reads.
         _, scanned, _, _ = self._run(monkeypatch, capsys, max_time=3, windows=[
             self.LIVE, self.LIVE, "main:7\t@1\t100"])
-        assert scanned == ["main:1", "main:7", "main:7"]
+        assert scanned == ["@1", "@1", "@1"]
 
     def test_header_states_how_it_stops(self, monkeypatch, capsys):
         with pytest.raises(_StopTrace):
@@ -1806,7 +2006,7 @@ class TestResolveTraceTarget:
     as a ccm project — can be observed directly instead of by grepping
     across every session's event log."""
 
-    WINDOWS = "main:1\talpha\t/dir/alpha"
+    WINDOWS = "main:@1\talpha\t/dir/alpha"
 
     def _tmux(self, *, windows=WINDOWS, display=""):
         def side_effect(*args, **kw):
@@ -1822,26 +2022,40 @@ class TestResolveTraceTarget:
         # would also resolve the same string, so pass 1 runs first.
         monkeypatch.setattr(
             ccm_core, "tmux_cmd",
-            self._tmux(display="other:9\t/somewhere/else"))
+            self._tmux(display="other:@9\t/somewhere/else"))
         assert ccm_commands._resolve_trace_target("alpha") == (
-            "main:1", "alpha", "/dir/alpha")
+            "main:@1", "alpha", "/dir/alpha")
 
     def test_pane_id_resolves_with_pane_cwd(self, monkeypatch):
         monkeypatch.setattr(
             ccm_core, "tmux_cmd",
-            self._tmux(display="probe:0\t/tmp/probe-dir"))
+            self._tmux(display="probe:@0\t/w/probe-dir"))
         win, label, d = ccm_commands._resolve_trace_target("%42")
-        assert win == "probe:0"
-        assert d == "/tmp/probe-dir"
+        assert win == "probe:@0"
+        assert d == "/w/probe-dir"
         # The label must say the target is not a ccm project, so trace
         # output is never mistaken for a managed window.
         assert "unregistered" in label
 
     def test_window_id_resolves(self, monkeypatch):
         monkeypatch.setattr(
-            ccm_core, "tmux_cmd", self._tmux(display="probe:3\t/tmp/w"))
+            ccm_core, "tmux_cmd", self._tmux(display="probe:@7\t/w/w"))
         win, _, d = ccm_commands._resolve_trace_target("@7")
-        assert (win, d) == ("probe:3", "/tmp/w")
+        assert (win, d) == ("probe:@7", "/w/w")
+
+    def test_a_project_window_is_found_by_id(self, monkeypatch):
+        seen = []
+        def tmux(*a, **k):
+            seen.append(a)
+            return self.WINDOWS if a[0] == "list-windows" else ""
+        monkeypatch.setattr(ccm_core, "tmux_cmd", tmux)
+        ccm_commands._resolve_trace_target("alpha")
+        assert seen[0][-1].startswith("#{session_name}:#{window_id}")
+
+    def test_a_project_window_without_an_id_is_not_followed(self, monkeypatch):
+        monkeypatch.setattr(ccm_core, "tmux_cmd",
+                            self._tmux(windows="main:\talpha\t/dir/alpha", display=":"))
+        assert ccm_commands._resolve_trace_target("alpha") is None
 
     def test_unknown_target_returns_none(self, monkeypatch):
         # tmux behaviour: `display-message -t %9999` exits 0 and
@@ -1873,15 +2087,15 @@ class TestResolveTraceTarget:
         # dir rather than refusing: the event-log path is keyed on
         # session_id, so a missing cwd degrades JSONL lookup only.
         monkeypatch.setattr(
-            ccm_core, "tmux_cmd", self._tmux(display="probe:0"))
+            ccm_core, "tmux_cmd", self._tmux(display="probe:@0"))
         win, _, d = ccm_commands._resolve_trace_target("%1")
-        assert (win, d) == ("probe:0", "")
+        assert (win, d) == ("probe:@0", "")
 
     def test_no_registered_windows_falls_through_to_tmux(self, monkeypatch):
         monkeypatch.setattr(
             ccm_core, "tmux_cmd",
-            self._tmux(windows="", display="probe:0\t/tmp/p"))
-        assert ccm_commands._resolve_trace_target("%1")[0] == "probe:0"
+            self._tmux(windows="", display="probe:@0\t/w/p"))
+        assert ccm_commands._resolve_trace_target("%1")[0] == "probe:@0"
 
 
 
@@ -1911,3 +2125,19 @@ class TestCmdOpen:
         assert len(typed) == 1 and typed[0][0] == "send-keys"
         assert typed[0][1].endswith(f" && {ccm_constants.CLAUDE_CMD}")
         assert "||" not in typed[0][1] and "2>" not in typed[0][1]
+
+
+class TestCmdResetWindow:
+    def test_resets_the_current_window_by_id(self, monkeypatch):
+        seen = []
+        monkeypatch.setattr(ccm_core, "tmux_cmd", lambda *a, **k: "main\t@4")
+        monkeypatch.setattr(ccm_commands.ccm_window, "reset_window_after_attach", seen.append)
+        ccm_commands.cmd_reset_window()
+        assert seen == ["main:@4"]
+
+    def test_without_an_id_nothing_is_reset(self, monkeypatch):
+        seen = []
+        monkeypatch.setattr(ccm_core, "tmux_cmd", lambda *a, **k: "main\t")
+        monkeypatch.setattr(ccm_commands.ccm_window, "reset_window_after_attach", seen.append)
+        ccm_commands.cmd_reset_window()
+        assert seen == []

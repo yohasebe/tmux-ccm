@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - **Messages queued for the second window of a directory are delivered** once that window is idle. Messages for a name that two windows carry wait instead of going to either.
+- **A window that is moved or renumbered keeps its own state**, name, dashboard row, preview and notifications, and idle auto-exit checks each window once.
 
 ## [0.14.0] - 2026-11-26
 

@@ -198,8 +198,8 @@ WIN = "main:1"
 def window(monkeypatch):
     """One window holding a Claude pane (%1) and an agy pane (%2)."""
     world = {"screen": IDLE, "toggle": ""}
-    panes = [(WIN, "100", "%1", "claude", "1", "40", "", ""),
-             (WIN, "200", "%2", "agy", "0", "40", "", "")]
+    panes = [("@1", "100", "%1", "claude", "1", "40", "", ""),
+             ("@1", "200", "%2", "agy", "0", "40", "", "")]
     row = {"win_target": WIN, "project": "demo", "proj_dir": "/example/demo",
            "completed_at_str": "", "win_activity_str": "", "bg_active_str": "",
            "cached_session_id": "", "attention_toggle": "", "window_id": "@1"}

@@ -42,16 +42,17 @@ import ccm_snapshot
 
 def update_window_names(projects):
     """Rewrite tmux window names so each carries the current state
-    icon. No-op for any window whose name already matches."""
+    icon. No-op for any window whose name already matches. Windows
+    are matched to `projects` and renamed by id, so a window renumbered
+    since the projects were built gets its own state."""
     all_windows = ccm_core.tmux_cmd(
         "list-windows", "-a", "-F",
-        "#{session_name}:#{window_index}\t#{@ccm_project}\t#{window_name}"
-        "\t#{@ccm_dir}"
+        "#{window_id}\t#{@ccm_project}\t#{window_name}\t#{@ccm_dir}"
     )
     if not all_windows:
         return
 
-    project_states = {p.win_target: p.state for p in projects}
+    project_states = {p.window_id: p.state for p in projects if p.window_id}
     # build_project_list drops every window after the first that
     # shares a canonical directory (seen_dirs dedup), so a second
     # same-dir window never appears in `projects`. Without the dir
@@ -71,11 +72,11 @@ def update_window_names(projects):
 
     for line in all_windows.split("\n"):
         parts = line.split("\t")
-        if len(parts) < 3 or not parts[1]:
+        if len(parts) < 3 or not parts[0] or not parts[1]:
             continue
-        win_target, project, current_name = parts[0], parts[1], parts[2]
+        window_id, project, current_name = parts[0], parts[1], parts[2]
         win_dir = parts[3] if len(parts) >= 4 else ""
-        state = project_states.get(win_target)
+        state = project_states.get(window_id)
         if state is None and win_dir:
             state = dir_states.get(ccm_core.canonical_dir(win_dir))
         if state is None:
@@ -88,7 +89,7 @@ def update_window_names(projects):
         icon = ccm_core.STATE_ICONS.get(state, "●")
         new_name = f"{icon} {project}"
         if current_name != new_name:
-            ccm_core.tmux_cmd("rename-window", "-t", win_target, new_name)
+            ccm_core.tmux_cmd("rename-window", "-t", window_id, new_name)
 
 
 # ─── Auto-exit idle sessions ───
@@ -331,23 +332,25 @@ def auto_exit_idle(projects):
 
     now = int(time.time())
 
-    current_session = ccm_core.tmux_cmd("display-message", "-p", "#{session_name}")
-    current_win = ccm_core.tmux_cmd("display-message", "-p", "#{window_index}")
     # The focused window is never auto-exited (logging the user out
     # from under their cursor would be hostile). That protection hinges
-    # on identifying the focused window — if either query came back
-    # empty (display-message failed / ran without a client context),
-    # `current_target` would be ":" and match no real window, silently
-    # removing the protection and letting the focused Claude be exited.
-    # Bail this cycle instead; the next poll retries with a real target.
-    if not current_session or not current_win:
+    # on identifying the focused window — if the query came back empty
+    # (display-message failed / ran without a client context), it would
+    # match no real window, silently removing the protection and letting
+    # the focused Claude be exited. Bail this cycle instead; the next
+    # poll retries. Compared by id, so the window stays protected under
+    # every session it is linked into.
+    current_window = ccm_core.tmux_cmd("display-message", "-p", "#{window_id}")
+    if not current_window:
         return
-    current_target = f"{current_session}:{current_win}"
 
+    # Windows and panes are matched, and acted on, by id: a window
+    # renumbered between the two listings keeps its own panes, and no
+    # write lands on a window that took over its number.
     activity_raw = ccm_core.tmux_cmd(
         "list-windows", "-a", "-F",
         "#{session_name}:#{window_index}\t#{@ccm_project}\t#{@ccm_prev_state}\t#{@ccm_completed_at}\t#{window_activity}\t#{@ccm_session_id}"
-        f"\t#{{{ccm_roles.PENDING_OPTION}}}\t#{{@ccm_bg_active}}"
+        f"\t#{{{ccm_roles.PENDING_OPTION}}}\t#{{@ccm_bg_active}}\t#{{window_id}}"
     )
     if not activity_raw:
         return
@@ -359,20 +362,22 @@ def auto_exit_idle(projects):
     # (the exit waits, and other Claudes may end meanwhile) discards
     # them, so no later decision rests on a list taken before it.
     shared = {}
-    # Panes acted on in this pass, by pane pid: a linked window lists
-    # the same pane under each of its names.
+    # Panes acted on in this pass, by pane pid, and windows looked at,
+    # by id: a linked window is listed under each of its names, and is
+    # one window, from which at most one Claude is exited.
     acted = set()
+    looked_at = set()
 
     def ps_lines_once():
         if "ps" not in shared:
             shared["ps"] = ccm_core.ps_snapshot().strip().split("\n")
         return shared["ps"]
 
-    def panes_of(target):
+    def panes_of(window_id):
         if "panes" not in shared:
             listing = ccm_core.tmux_cmd(
                 "list-panes", "-a",
-                "-F", "#{session_name}:#{window_index}\t#{pane_index}\t#{pane_pid}"
+                "-F", "#{window_id}\t#{pane_id}\t#{pane_pid}"
                 "\t#{pane_current_command}\t#{@ccm_ignore}\t#{@ccm_dock}"
             ) or ""
             grouped = {}
@@ -381,23 +386,25 @@ def auto_exit_idle(projects):
                     owner, _, rest = row.partition("\t")
                     grouped.setdefault(owner, []).append(rest)
             shared["panes"] = grouped
-        return "\n".join(shared["panes"].get(target, []))
+        return "\n".join(shared["panes"].get(window_id, []))
 
     for line in activity_raw.split("\n"):
         parts = line.split("\t")
-        while len(parts) < 8:
+        while len(parts) < 9:
             parts.append("")
-        (win_target, project, prev_state, completed_at_str,
-         win_activity_str, session_id, restore_pending, bg_active) = parts[:8]
+        (_, project, prev_state, completed_at_str, win_activity_str,
+         session_id, restore_pending, bg_active, window_id) = parts[:9]
 
-        if not project or prev_state != "IDLE":
+        if (not project or prev_state != "IDLE" or not window_id
+                or window_id in looked_at):
             continue
+        looked_at.add(window_id)
         # IDLE (bg): the conversation waits for the user, but work it
         # started goes on (a background agent, a process it spawned).
         # Exiting would end that work.
         if bg_active and bg_active != "0":
             continue
-        if win_target == current_target:
+        if window_id == current_window:
             continue
 
         completed_at = 0
@@ -418,7 +425,7 @@ def auto_exit_idle(projects):
 
         if idle_since == 0:
             ccm_core.tmux_cmd(
-                "set-option", "-wt", win_target, "@ccm_completed_at", str(now)
+                "set-option", "-wt", window_id, "@ccm_completed_at", str(now)
             )
             continue
 
@@ -426,7 +433,7 @@ def auto_exit_idle(projects):
         if idle_duration >= idle_timeout:
             if restore_pending == "1":
                 continue
-            # Target the Claude pane specifically, NOT `win_target`
+            # Target the Claude pane specifically, NOT the window
             # (which routes send-keys to the window's currently
             # active pane). If the user split off a shell pane and
             # left focus on it, send-keys to the window would land
@@ -450,7 +457,7 @@ def auto_exit_idle(projects):
             # `p_comm` explicitly), so the process-tree path stays
             # correct across installs while string-matching the
             # foreground command would silently mis-fire.
-            panes_raw = panes_of(win_target)
+            panes_raw = panes_of(window_id)
             # The docked dashboard's python is not the project's work.
             panes_raw = "\n".join(
                 line for line in (panes_raw or "").split("\n")
@@ -485,10 +492,10 @@ def auto_exit_idle(projects):
                 if len(fields) < 2:
                     continue
                 role_panes.append(ccm_pane_state.PaneInfo(
-                    f"{win_target}.{fields[0]}", fields[1], False,
+                    fields[0], fields[1], False,
                     fields[2] if len(fields) > 2 else "",
                     bool(len(fields) > 3 and fields[3] and fields[3] != "0"), None))
-            choice = ccm_roles.selection(win_target, role_panes)
+            choice = ccm_roles.selection(window_id, role_panes)
             if choice.state == ccm_roles.SelectionState.BLOCKED:
                 continue
             allowed = choice.eligible
@@ -503,7 +510,7 @@ def auto_exit_idle(projects):
                 # point of ignore is that ccm keeps its hands off it.
                 if len(parts) >= 4 and parts[3] and parts[3] != "0":
                     continue
-                if f"{win_target}.{parts[0]}" not in allowed:
+                if parts[0] not in allowed:
                     continue
                 claude_pid = ccm_pane_state.find_claude_pid(
                     parts[1], ps_lines)
@@ -520,7 +527,7 @@ def auto_exit_idle(projects):
                 # so the shape has to be excluded here.
                 if str(claude_pid) == str(parts[1]):
                     continue
-                claude_pane = f"{win_target}.{parts[0]}"
+                claude_pane = parts[0]
                 claude_pane_pid = parts[1]
                 break
             if not claude_pane:
@@ -543,7 +550,7 @@ def auto_exit_idle(projects):
                 continue
             if outcome == 'exited':
                 ccm_core.tmux_cmd("send-keys", "-t", claude_pane, "clear", "Enter")
-                ccm_detection._set_win_state(win_target, "SHELL")
+                ccm_detection._set_win_state(window_id, "SHELL")
                 # Force autosave after auto-exit to preserve project in snapshot.
                 _force_autosave()
                 # Tell the user WHAT happened and THAT nothing is

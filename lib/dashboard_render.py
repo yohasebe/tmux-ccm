@@ -77,7 +77,7 @@ class RenderMixin:
         self._addstr(stdscr, row, col, " Dashboard", curses.A_BOLD)
         return col + len(" Dashboard") + 2
 
-    def _resolve_preview_pane(self, win_target):
+    def _resolve_preview_pane(self, window):
         """Return the pane to preview for a window: the TRACKED claude
         pane, not just whichever pane happens to be focused.
 
@@ -97,24 +97,24 @@ class RenderMixin:
         cache = getattr(self, "_preview_pane_cache", None)
         if cache is None:
             cache = self._preview_pane_cache = {}
-        if win_target in cache:
-            return cache[win_target]
-        pane = self._find_preview_pane(win_target)
-        cache[win_target] = pane
+        if window in cache:
+            return cache[window]
+        pane = self._find_preview_pane(window)
+        cache[window] = pane
         return pane
 
-    def _find_preview_pane(self, win_target):
+    def _find_preview_pane(self, window):
         """`_resolve_preview_pane` for a window the refresh thread's
         last `_collect_preview_panes` did not cover."""
         try:
             ps_lines = ps_snapshot().strip().split("\n")
         except Exception:
-            return win_target
+            return window
         return self._pick_preview_pane(
-            win_target, enumerate_window_panes(win_target, ps_lines))
+            window, enumerate_window_panes(window, ps_lines))
 
     def _collect_preview_panes(self):
-        """`{win_target: pane}` for every window, from one `ps` and one
+        """`{window_id: pane}` for every window, from one `ps` and one
         `list-panes -a`: the refresh thread resolves them once a
         detection pass, so moving the selection does not. Never raises."""
         try:
@@ -126,7 +126,7 @@ class RenderMixin:
         return {w: self._pick_preview_pane(w, ps) for w, ps in panes.items()}
 
     @staticmethod
-    def _pick_preview_pane(win_target, panes):
+    def _pick_preview_pane(window, panes):
         # Non-ignored panes that host claude.
         live = [p for p in panes if not p.ignored and p.claude_pid]
         active = next((p.pane_id for p in live if p.active), None)
@@ -134,7 +134,7 @@ class RenderMixin:
             return active
         if live:
             return live[0].pane_id
-        return win_target
+        return window
 
     def _update_preview(self):
         """Fetch preview content for the selected project."""
@@ -145,12 +145,12 @@ class RenderMixin:
             self._preview_lines = []
             return
         p = projects[self.selected]
-        if p.win_target == self._last_preview_target and self._preview_lines:
+        if p.window_ref == self._last_preview_target and self._preview_lines:
             return  # Already cached for this target
-        self._last_preview_target = p.win_target
+        self._last_preview_target = p.window_ref
         # Preview the tracked claude pane, not just the focused pane
         # (see _resolve_preview_pane).
-        pane = self._resolve_preview_pane(p.win_target)
+        pane = self._resolve_preview_pane(p.window_ref)
         # Capture with -e for ANSI escape sequences (color support)
         # Try normal screen first, then alternate screen (CLAUDE_CODE_NO_FLICKER=1)
         raw = tmux_cmd("capture-pane", "-e", "-t", pane, "-p", "-S", "-50")
@@ -263,7 +263,7 @@ class RenderMixin:
         for the preview."""
         tasks = ccm_signals.read_stop_background_tasks(
             proj.dir, session_id=proj.cached_session_id or "")
-        self._bg_tasks[proj.win_target] = tasks
+        self._bg_tasks[proj.window_ref] = tasks
         return bg_note(tasks, now_ts)
 
     def _preview_bg_lines(self, room):
@@ -277,7 +277,7 @@ class RenderMixin:
             projects = list(self.projects)
         if self.selected >= len(projects):
             return []
-        tasks = by_window.get(projects[self.selected].win_target)
+        tasks = by_window.get(projects[self.selected].window_ref)
         if not tasks:
             return []
         now_ts = int(time.time())

@@ -35,10 +35,30 @@ def spool_root(tmp_path, monkeypatch):
 
 
 def _project(name="demo", state="IDLE", win_target="0:5", directory="",
-             session_id="", window_id="", detect_failed=False):
+             session_id="", window_id="@5", detect_failed=False):
     return SimpleNamespace(name=name, state=state, win_target=win_target,
                            dir=directory, cached_session_id=session_id,
-                           window_id=window_id, detect_failed=detect_failed)
+                           window_id=window_id, detect_failed=detect_failed,
+                           window_ref=window_id or win_target)
+
+
+@pytest.fixture(autouse=True)
+def _pane_stays_in_its_window(monkeypatch):
+    """The pane chosen for delivery is still in its window unless a test
+    says otherwise (tmux answers that, and tests do not reach tmux)."""
+    monkeypatch.setattr(ccm_send, "pane_in_window", lambda pane, window: True)
+
+
+def test_a_project_without_a_window_id_is_not_typed_into(tmp_path, monkeypatch):
+    # Its number may be another window's by now.
+    monkeypatch.setattr(ccm_spool, "SPOOL_ROOT", str(tmp_path))
+    msg_id, _ = ccm_spool.enqueue("demo", "sender", "hello")
+    monkeypatch.setattr(ccm_spool, "_deliverable_pane",
+                        lambda w: pytest.fail(f"looked for a pane in {w}"))
+    monkeypatch.setattr(ccm_send, "_type_body", lambda *a, **k: pytest.fail("typed"))
+    pdir = os.path.join(str(tmp_path), "demo")
+    assert ccm_spool._deliver_one(_project(window_id=""), pdir, msg_id + ".msg") is False
+    assert len(ccm_spool._pending(pdir)) == 1
 
 
 def _pending(root, project="demo"):

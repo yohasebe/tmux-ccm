@@ -13,8 +13,11 @@ import ccm_roles
 
 @pytest.fixture
 def env(monkeypatch):
-    project = SimpleNamespace(name='alpha', state='IDLE', win_target='0:1')
+    project = SimpleNamespace(name='alpha', state='IDLE', win_target='0:1',
+                              window_id='@1', window_ref='@1')
     monkeypatch.setattr(ccm_core, 'build_project_list', lambda **kw: [project])
+    monkeypatch.setattr(ccm_core, 'window_named',
+                        lambda name: ('@1', None) if name == 'alpha' else (None, 'Project not found: ' + name))
     monkeypatch.setattr(ccm_core, 'ps_snapshot', lambda: '')
     panes = [ccm_pane_state.PaneInfo('%1', '100', False, 'claude', False, '101'),
              ccm_pane_state.PaneInfo('%2', '200', True, 'zsh', False, None)]
@@ -65,7 +68,7 @@ def test_refuse_unsafe_exit_target(env, monkeypatch, case):
     elif case == 'pending':
         monkeypatch.setattr(ccm_roles, 'pending', lambda *a: True)
     else:
-        project.name = 'beta'
+        monkeypatch.setattr(ccm_core, 'window_named', lambda name: (None, 'Project not found: ' + name))
     with ccm_core.raise_on_die(), pytest.raises(ccm_core.CCMError):
         ccm_commands.cmd_exit(['alpha', '-y'])
     assert not [a for a in calls if a[0] == 'send-keys']
@@ -128,3 +131,71 @@ def test_exit_leaves_copy_mode_before_typing(monkeypatch):
     keys = [a[3:] for a in sent if a[0] == 'send-keys']
     assert keys[0] == ('-X', 'cancel')
     assert keys.index(('-X', 'cancel')) < keys.index(('Escape',)) < keys.index(('/exit', 'Enter'))
+
+
+def test_the_window_is_read_by_id(env, monkeypatch):
+    # The project's number may belong to another window by now.
+    project, panes, calls = env
+    seen = []
+    monkeypatch.setattr(ccm_pane_state, 'enumerate_window_panes',
+                        lambda target, ps: seen.append(('panes', target)) or panes)
+    monkeypatch.setattr(ccm_roles, 'pending', lambda target: seen.append(('pending', target)))
+    monkeypatch.setattr(ccm_core, 'tmux_query',
+                        lambda *a: seen.append(('roles', a[3])) or '')
+    with ccm_core.raise_on_die():
+        ccm_commands.cmd_exit(['alpha'])
+    assert {t for _, t in seen} == {'@1', '%1', '%2'}
+    assert {k for k, t in seen if t == '@1'} == {'panes', 'pending', 'roles'}
+
+
+def test_the_window_is_chosen_before_its_state_is_read(env, monkeypatch):
+    # The registrations decide the window; then only that window is read.
+    project, panes, calls = env
+    asked = []
+    monkeypatch.setattr(ccm_core, 'build_project_list', lambda **kw: asked.append(kw) or [project])
+    with ccm_core.raise_on_die():
+        ccm_commands.cmd_exit(['alpha'])
+    assert asked == [{'fast': False, 'window_id': '@1', 'strict': True}]
+
+
+def test_a_window_whose_detection_failed_is_not_exited(env, monkeypatch):
+    # Its last known state may be a stale IDLE.
+    project, panes, calls = env
+    def fail(**kw):
+        raise ccm_core.DetectionFailed('unreadable')
+    monkeypatch.setattr(ccm_core, 'build_project_list', fail)
+    with pytest.raises(ccm_core.CCMError, match='could not be read'), ccm_core.raise_on_die():
+        ccm_commands.cmd_exit(['alpha', '-y'])
+    assert not [a for a in calls if a[0] == 'send-keys']
+
+
+def test_a_window_renamed_meanwhile_is_not_exited(env, monkeypatch):
+    project, panes, calls = env
+    project.name = 'beta'
+    with pytest.raises(ccm_core.CCMError, match='could not be read'), ccm_core.raise_on_die():
+        ccm_commands.cmd_exit(['alpha'])
+    assert not [a for a in calls if a[0] == 'send-keys']
+
+
+def test_a_name_that_names_no_one_window_is_refused(env, monkeypatch):
+    project, panes, calls = env
+    monkeypatch.setattr(ccm_core, 'window_named', lambda name: (None, 'More than one project is named alpha'))
+    monkeypatch.setattr(ccm_pane_state, 'enumerate_window_panes',
+                        lambda *a: pytest.fail('looked at the panes'))
+    with pytest.raises(ccm_core.CCMError, match='More than one'), ccm_core.raise_on_die():
+        ccm_commands.cmd_exit(['alpha'])
+
+
+def test_a_window_whose_restore_is_unfinished_is_not_exited(env, monkeypatch):
+    project, panes, calls = env
+    monkeypatch.setattr(ccm_roles, 'pending', lambda window: window == '@1')
+    monkeypatch.setattr(ccm_core, 'build_project_list', lambda **kw: pytest.fail('read the state'))
+    with pytest.raises(ccm_core.CCMError, match='Restore incomplete'), ccm_core.raise_on_die():
+        ccm_commands.cmd_exit(['alpha'])
+
+
+def test_a_window_that_cannot_be_read_is_not_exited(env, monkeypatch):
+    project, panes, calls = env
+    monkeypatch.setattr(ccm_core, 'build_project_list', lambda **kw: [])
+    with pytest.raises(ccm_core.CCMError, match='could not be read'), ccm_core.raise_on_die():
+        ccm_commands.cmd_exit(['alpha'])

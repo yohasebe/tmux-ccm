@@ -380,14 +380,14 @@ def _read_shell_history(win_target: str) -> list:
 
 
 def _read_all_shell_histories() -> dict:
-    """Return `{win_target: history_list}` for every window in one
+    """Return `{window_id: history_list}` for every window in one
     `tmux list-windows -a` subprocess instead of one show-option
     per window. Keeps `shell_cluster_warnings` O(1) subprocess
     regardless of project count.
     """
     raw = ccm_core.tmux_cmd(
         "list-windows", "-a",
-        "-F", "#{session_name}:#{window_index}\t#{" + _SHELL_HISTORY_OPT + "}",
+        "-F", "#{window_id}\t#{" + _SHELL_HISTORY_OPT + "}",
     )
     histories = {}
     if not raw:
@@ -395,8 +395,8 @@ def _read_all_shell_histories() -> dict:
     for line in raw.splitlines():
         if "\t" not in line:
             continue
-        win_target, _, history_raw = line.partition("\t")
-        histories[win_target] = _parse_shell_history_raw(history_raw)
+        window_id, _, history_raw = line.partition("\t")
+        histories[window_id] = _parse_shell_history_raw(history_raw)
     return histories
 
 
@@ -465,7 +465,7 @@ def shell_cluster_warnings(projects) -> list:
     histories = _read_all_shell_histories()
     out = []
     for p in projects:
-        history = histories.get(p.win_target, [])
+        history = histories.get(p.window_id, []) if p.window_id else []
         if len(history) < SHELL_CLUSTER_COUNT:
             continue
         out.append(_format_cluster_warning(len(history), p.name))
@@ -633,12 +633,12 @@ def hook_silence_suspect(state, jsonl_age, jsonl_ts, event_ts, now,
 
 
 def _read_all_session_ids() -> dict:
-    """Return `{win_target: session_id}` for every window in one
+    """Return `{window_id: session_id}` for every window in one
     `tmux list-windows -a` subprocess. Empty session_id values are
     dropped so callers can treat "present in map" as "resolved"."""
     raw = ccm_core.tmux_cmd(
         "list-windows", "-a",
-        "-F", "#{session_name}:#{window_index}\t#{@ccm_session_id}",
+        "-F", "#{window_id}\t#{@ccm_session_id}",
     )
     out = {}
     if not raw:
@@ -646,10 +646,10 @@ def _read_all_session_ids() -> dict:
     for line in raw.splitlines():
         if "\t" not in line:
             continue
-        win_target, _, sid = line.partition("\t")
+        window_id, _, sid = line.partition("\t")
         sid = sid.strip()
         if sid:
-            out[win_target] = sid
+            out[window_id] = sid
     return out
 
 
@@ -693,7 +693,7 @@ def hook_silence_warnings(projects, enabled=None, now=None) -> list:
     sid_map = _read_all_session_ids()
     out = []
     for p in projects:
-        sid = sid_map.get(p.win_target)
+        sid = sid_map.get(p.window_id) if p.window_id else None
         if not sid:
             continue
         # Scope the JSONL read to the TRACKED session, not newest-by-

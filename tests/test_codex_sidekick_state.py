@@ -192,8 +192,8 @@ def window(monkeypatch):
     world = {"screen": IDLE, "hooks": {}, "marker": None, "toggle": "",
              "server_reads": 0, "hook_reads": 0,
              "identity": [["200", "birth-A"]]}
-    panes = [(WIN, "100", "%1", "claude", "1", "40", "", ""),
-             (WIN, "200", "%2", "codex", "0", "40", "", "")]
+    panes = [("@1", "100", "%1", "claude", "1", "40", "", ""),
+             ("@1", "200", "%2", "codex", "0", "40", "", "")]
     row = {"win_target": WIN, "project": "demo", "proj_dir": "/example/demo",
            "completed_at_str": "", "win_activity_str": "", "bg_active_str": "",
            "cached_session_id": "", "attention_toggle": "", "window_id": "@1"}
@@ -311,7 +311,7 @@ class TestObservation:
     def observe(self, window):
         cache = ccm_core._build_panes_cache()
         return {o.pane: o for o in ccm_core.observe_sidekicks(
-            cache, WIN, ccm_core._read_attention_markers(cache, []), [], [])}
+            cache, "@1", ccm_core._read_attention_markers(cache, []), [], [])}
 
     @pytest.mark.parametrize("screen, state, keys", [
         ("IDLE", "IDLE", "free"),

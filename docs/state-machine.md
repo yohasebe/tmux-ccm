@@ -46,6 +46,8 @@ This rule satisfies two competing requirements simultaneously:
 - **Multi-pane Agent Teams** (and any deliberate `prefix " ` / `prefix %` split): the user can see all panes at once and wants the window's reported state to surface attention-needing panes even when focus is on a different teammate. A single PERMIT teammate shows `⚠ PERMIT` for the whole window.
 - **Sliver / orphan panes**: a 1-row pane holding a long-idle `claude --continue` falsely reads BUSY because the prompt cannot render in 1 row. Excluding it from aggregation prevents the invisible pane from infecting the visible window state.
 
+Panes belong to a window by its tmux window id (`#{window_id}`), not its `session:index`. The detection pass, the hooks, auto-exit, window names, the dashboard and the status bar match windows and panes by id and write window options to the id, so a window renumbered between two listings keeps its own panes and state. A window linked into several sessions has its panes listed once per session; each pane counts once. A window whose id cannot be read is not detected, on the full or the fast pass: it keeps its previous state and nothing is written to it, and hooks do not write to it either. Auto-exit looks at each window once, however many sessions list it.
+
 Work-clock history is stored in the window's `@ccm_work_clock` and
 `@ccm_work_clock_ts` options. Periodic detection, send rechecks, spool readiness,
 and auto-focus use the same reader and staleness rule. Unchanged clocks expire

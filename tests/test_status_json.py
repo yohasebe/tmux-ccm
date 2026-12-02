@@ -1,6 +1,7 @@
 """`ccm status --json`: one JSON object per run, one record per tmux
 window, and the window chosen by its id rather than by its directory."""
 import json
+from unittest.mock import patch
 
 import pytest
 
@@ -61,8 +62,8 @@ class TestWindowRecords:
 
     def test_one_window_is_built_alone(self, tmux):
         tmux["rows"] = [row("s:1", "one", "/d", "@1"), row("s:2", "two", "/e", "@2")]
-        tmux["panes"] = [("s:1", "10", "%1", "codex", "1", "40", "", ""),
-                         ("s:2", "20", "%2", "codex", "1", "40", "", "")]
+        tmux["panes"] = [("@1", "10", "%1", "codex", "1", "40", "", ""),
+                         ("@2", "20", "%2", "codex", "1", "40", "", "")]
         [p] = ccm_core.build_project_list(window_id="@2")
         assert p.name == "two"
         assert tmux["detected"] == ["s:2"]
@@ -72,14 +73,13 @@ class TestWindowRecords:
     def test_one_window_reconciles_only_its_own_restore_roles(self, tmux):
         tmux["rows"] = [row("s:1", "one", "/d", "@1"), row("s:2", "two", "/e", "@2"),
                         row("t:5", "two", "/e", "@2")]
-        tmux["panes"] = [("s:1", "10", "%1", "codex", "1", "40", "", "role-a"),
-                         ("s:2", "20", "%2", "codex", "1", "40", "", "role-b"),
-                         ("t:5", "20", "%2", "codex", "1", "40", "", "role-b")]
+        tmux["panes"] = [("@1", "10", "%1", "codex", "1", "40", "", "role-a"),
+                         ("@2", "20", "%2", "codex", "1", "40", "", "role-b")]
         ccm_core.build_project_list(window_id="@2")
-        assert tmux["reconciled"] == ["%2", "%2"]
+        assert tmux["reconciled"] == ["%2"]
         tmux["reconciled"] = []
         ccm_core.build_project_list()
-        assert tmux["reconciled"] == ["%1", "%2", "%2"]
+        assert tmux["reconciled"] == ["%1", "%2"]
 
     def test_completed_at_as_stored(self, tmux):
         # Window activity moves the sort time, not the completion time.
@@ -117,7 +117,7 @@ class TestStatusJson:
     def test_every_window(self, tmux, quiet, monkeypatch, capsys, tmp_path):
         tmux["rows"] = [row("s:1", "one", str(tmp_path), "@1"),
                         row("s:2", "two", str(tmp_path / "gone"), "@2")]
-        tmux["panes"] = [("s:1", "10", "%5", "codex", "0", "40", "", "")]
+        tmux["panes"] = [("@1", "10", "%5", "codex", "0", "40", "", "")]
         tmux["screens"] = {"%5": ["› Ask Codex to do anything",
                                   "  ← for agents · ? for shortcuts"]}
         out, code = run(monkeypatch, capsys, ["--json"])
@@ -263,3 +263,69 @@ class TestBgSince:
         tasks = [{"kind": "shell", "label": "", "since": 1000}]
         record = self._project(monkeypatch, False, tasks)
         assert (record["bg"], record["bg_since"]) == (False, None)
+
+
+# The real detection dispatch, kept before the fixtures stub it.
+_real_resolve = ccm_core._resolve_window_state
+_real_ignored = ccm_core._resolve_ignored_panes
+
+
+class TestPanesByWindowId:
+    """Panes belong to windows by id, so a window renumbered between the
+    window listing and the pane listing keeps its own panes."""
+
+    def test_renumbered_window_keeps_its_panes(self, tmux, monkeypatch):
+        # The window list saw `one` at s:1 and `two` at s:2; by the pane
+        # listing they had swapped numbers, which ids do not show.
+        tmux["rows"] = [row("s:1", "one", "/d", "@1"), row("s:2", "two", "/e", "@2")]
+        tmux["panes"] = [("@2", "20", "%2", "codex", "1", "40", "", ""),
+                         ("@1", "10", "%1", "kimi", "1", "40", "", ""),
+                         ("@1", "11", "%3", "claude", "0", "40", "1", "")]
+        monkeypatch.setattr(ccm_core, "_resolve_ignored_panes",
+                            _real_ignored)
+        monkeypatch.setattr(ccm_core.ccm_detection, "find_claude_pid",
+                            lambda pid, ps: "12" if pid == "11" else None)
+        built = {p.name: p for p in ccm_core.build_project_list(by_window=True)}
+        assert built["one"].external_agents == ("kimi",)
+        assert built["two"].external_agents == ("codex",)
+        assert built["one"].pane_count == 2
+        assert built["two"].pane_count == 1
+        assert built["one"].ignored_panes == 1
+        assert built["two"].ignored_panes == 0
+
+    def test_detection_targets_the_window_id(self, tmux, monkeypatch):
+        seen = []
+        monkeypatch.setattr(
+            ccm_core.ccm_detection, "detect_window_state",
+            lambda target, *a, **k: seen.append(target) or "IDLE")
+        monkeypatch.setattr(ccm_core, "_resolve_window_state", _real_resolve)
+        # `two` has no id: its panes cannot be told apart, so it is not
+        # detected (nor written to) and keeps its previous state.
+        two = row("s:2", "two", "/e", "").split("\t")
+        two[3] = "BUSY"
+        tmux["rows"] = [row("s:1", "one", "/d", "@1"), "\t".join(two)]
+        built = {p.name: p for p in ccm_core.build_project_list(by_window=True)}
+        assert seen == ["@1"]
+        assert built["two"].state == "BUSY"
+        assert built["two"].detect_failed
+        # The fast path too.
+        monkeypatch.setattr(ccm_core.ccm_rules, "evaluate_fast",
+                            lambda prev, *a, **k: seen.append("fast") or "IDLE")
+        built = {p.name: p for p in ccm_core.build_project_list(fast=True)}
+        assert seen == ["@1", "fast"]
+        assert built["two"].state == "BUSY"
+        assert built["two"].detect_failed
+
+
+class TestPanesCacheRows:
+    def test_keyed_by_window_id_and_each_pane_once(self):
+        listing = "\n".join([
+            "@1\t10\t%1\tclaude\t1\t40\t\t\t",
+            "@2\t20\t%2\tcodex\t1\t40\t\t\t",
+            "@2\t20\t%2\tcodex\t1\t40\t\t\t",   # @2 linked into a second session
+            "@3\t30\t%3\tpython3\t1\t40\t\t\t1",  # the docked dashboard
+        ])
+        with patch.object(ccm_core, "tmux_cmd", return_value=listing) as tmux:
+            cache = ccm_core._build_panes_cache()
+        assert "#{window_id}" in tmux.call_args.args[3]
+        assert [(pc[0], pc[2]) for pc in cache] == [("@1", "%1"), ("@2", "%2")]

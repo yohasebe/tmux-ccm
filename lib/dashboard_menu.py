@@ -33,9 +33,12 @@ class MenuMixin:
         # Enter targets it — typing a name the dashboard is already
         # pointing at would be busywork. Esc still cancels; with no
         # usable selection an empty answer cancels.
-        default = ""
-        if 0 <= self.selected < len(self.projects):
-            default = self.projects[self.selected].name
+        # The selected row is pinned by its window now: the list is
+        # refreshed while the prompt is open, and another session's
+        # project of the same name may take the row's place.
+        selected = (self.projects[self.selected]
+                    if 0 <= self.selected < len(self.projects) else None)
+        default = selected.name if selected else ""
         suffix = f" [{default}]" if default else ""
         name = self._prompt(stdscr, f"{verb} which project{suffix}? ")
         if name is None:
@@ -43,24 +46,39 @@ class MenuMixin:
         name = name.strip() or default
         if not name:
             return
-        known = {p.name for p in self.projects}
-        if name not in known:
+        matches = [p for p in self.projects if p.name == name]
+        if selected is not None and name == selected.name:
+            # That window, or nothing: never another of the same name.
+            # (One without an id is refused when it is acted on.)
+            target = next((p for p in matches if p.window_id == selected.window_id), None)
+            if target is None:
+                self._show_message(stdscr, "The selected project has changed; select it again", 2)
+                return
+        elif len(matches) == 1:
+            target = matches[0]
+        else:
+            # Two sessions can each have a project of that name, and the
+            # name alone does not say which.
             self._show_message(
                 stdscr,
-                f"No such project: {name}"
-                f"  (tip: select it in the list and press r or i)", 2)
+                (f"No such project: {name}" if not matches
+                 else f"More than one project is named {name}")
+                + "  (tip: select it in the list and press r or i)", 2)
             return
         if action == "ignore":
-            target = next(p for p in self.projects if p.name == name)
             ok = self._toggle_project_ignore(stdscr, target)
-        elif action == "unregister":
-            ok = self._run_cmd(stdscr, cmd_unregister, name)
         else:
-            confirm = self._prompt(
-                stdscr, f"Close {name}'s window and its session? [y/N]: ")
-            if not confirm or confirm.lower() != "y":
+            window = self._picked_window(stdscr, target)
+            if not window:
                 return
-            ok = self._run_cmd(stdscr, cmd_remove, name)
+            if action == "unregister":
+                ok = self._run_cmd(stdscr, cmd_unregister, name, window=window)
+            else:
+                confirm = self._prompt(
+                    stdscr, f"Close {name}'s window and its session? [y/N]: ")
+                if not confirm or confirm.lower() != "y":
+                    return
+                ok = self._run_cmd(stdscr, cmd_remove, name, window=window)
         if ok:
             self.mode = "dashboard"
             self._trigger_rebuild()

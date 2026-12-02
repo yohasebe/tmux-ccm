@@ -73,7 +73,7 @@ def test_limit_and_excerpt_apply_to_hook_delivery_and_dashboard(world, monkeypat
     assert 'Example excerpt' not in ccm_spool.read_record(rows[0]['kind'], rows[0]['id'], 'demo')
     world['emit'](turn='next-turn', last_assistant_message='Second excerpt')
     assert next(r for r in records() if r['status'] == 'pending')['excerpt'] == ''
-    text = '\n'.join(notices.doctor_lines([SimpleNamespace(name='demo', win_target='@1')]))
+    text = '\n'.join(notices.doctor_lines([SimpleNamespace(name='demo', win_target='0:1', window_id='@1', window_ref='@1')]))
     assert 'limit=0/hour [' in text and 'excerpt=off [' in text
 
 

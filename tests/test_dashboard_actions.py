@@ -111,7 +111,7 @@ class _Screen:
 
 @pytest.fixture
 def previewing(board, monkeypatch):
-    board.projects = [SimpleNamespace(win_target="0:1", name="alpha")]
+    board.projects = [SimpleNamespace(win_target="0:1", window_ref="@1", name="alpha")]
     board.selected = 0
     monkeypatch.setattr(Dashboard, "_resolve_preview_pane",
                         lambda self, target: "%7")

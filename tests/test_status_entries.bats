@@ -47,11 +47,12 @@ import sys
 sys.path.insert(0, sys.argv[1])
 import ccm_core, inject_status
 p = ccm_core.Project(win_target="w:1", win_idx="1", name=sys.argv[2],
-                     directory="/", state="IDLE", branch=sys.argv[3])
+                     directory="/", state="IDLE", branch=sys.argv[3],
+                     window_id="@1")
 for extras in (False, True):
-    for current in ("w:1", "w:9"):
+    for current in ("@1", "@9"):
         print(inject_status.build_detail_entries(
-            [p], with_extras=extras, current_win_target=current)[0])
+            [p], with_extras=extras, current_window=current)[0])
 PY
 }
 

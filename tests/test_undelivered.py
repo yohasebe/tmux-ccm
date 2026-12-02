@@ -11,6 +11,7 @@ import ccm_send
 import ccm_spool
 import dashboard
 import dashboard_actions
+import dashboard_shared
 from test_send import TestCmdSend as SendHelpers, composer_screen
 from test_dashboard import _stub_dashboard_environment, _make_mock_stdscr
 
@@ -98,12 +99,13 @@ def record(kind="expired", ident="1000-sender", body="Please reply only OK."):
 def test_spool_unchanged_submission_is_held(monkeypatch, clock):
     msg_id, _ = ccm_spool.enqueue("demo", "sender", "Please reply only OK.")
     monkeypatch.setattr(ccm_spool, "_deliverable_pane", lambda w: ("%1", None))
+    monkeypatch.setattr(ccm_send, "pane_in_window", lambda pane, window: True)
     body = []
     monkeypatch.setattr(ccm_send, "_type_body", lambda p, lines, **k: body.extend(lines))
     monkeypatch.setattr(ccm_send, "_send_keys", lambda *a, **k: None)
     monkeypatch.setattr(ccm_send, "capture_composer_snapshot", lambda p: (composer_screen("❯ " + "\n".join(body)), None))
     pdir = Path(ccm_spool.SPOOL_ROOT) / "demo"
-    assert ccm_spool._deliver_one(SendHelpers()._make_project(), str(pdir), msg_id + ".msg") is False
+    assert ccm_spool._deliver_one(_with_id(SendHelpers()._make_project()), str(pdir), msg_id + ".msg") is False
     assert (pdir / "held" / (msg_id + ".msg")).exists()
     assert not (pdir / "delivered").exists()
 
@@ -211,15 +213,63 @@ def test_dashboard_resend_start_and_failure_keeps_record(monkeypatch):
     assert "unsent" in d._msg_text
 
 
+@pytest.fixture(autouse=True)
+def _demo_is_registered_once(monkeypatch):
+    """One window is registered as "demo" unless a test says otherwise
+    (tmux answers that, and tests do not reach tmux)."""
+    monkeypatch.setattr(dashboard_actions, "registered_windows", lambda: {"demo": {"@5"}})
+    # The real `resolve_window` reads the window through the list a
+    # test stubs on `dashboard_actions`.
+    monkeypatch.setattr(ccm_core, "build_project_list",
+                        lambda **k: dashboard_actions.build_project_list(**k))
+
+
+def _with_id(project, window_id="@5"):
+    project.window_id = window_id
+    return project
+
+
 def test_dashboard_open_sends_no_keys(monkeypatch):
     record("held")
     d, screen = make_dashboard(monkeypatch, [ord("o")])
-    monkeypatch.setattr(dashboard_actions, "build_project_list", lambda **k: [SendHelpers()._make_project()])
+    asked = []
+    monkeypatch.setattr(dashboard_actions, "build_project_list",
+                        lambda **k: asked.append(k) or [_with_id(SendHelpers()._make_project())])
     calls = Mock(return_value="")
     monkeypatch.setattr(dashboard_actions, "tmux_cmd", calls)
+    monkeypatch.setattr(dashboard_shared, "tmux_cmd", calls)
+    monkeypatch.setattr(dashboard_shared, "tmux_query", calls)
+    monkeypatch.setattr(dashboard_shared, "get_session", lambda: "0")
+    monkeypatch.setattr(dashboard_actions, "window_still_there", lambda t: True)
     assert d._do_spool(screen) == "attached"
-    assert calls.call_args_list[0].args == ("select-window", "-t", "0:5")
+    assert calls.call_args_list[0].args == ("select-window", "-t", "0:@5")
     assert calls.call_count == 1
+    # Only the registered window is read.
+    assert asked == [{"fast": False, "window_id": "@5", "strict": True}]
+
+
+def test_dashboard_open_whose_switch_fails_stays(monkeypatch):
+    record("held")
+    d, screen = make_dashboard(monkeypatch, [ord("o"), ord("q")])
+    monkeypatch.setattr(dashboard_actions, "build_project_list", lambda **k: [_with_id(SendHelpers()._make_project())])
+    monkeypatch.setattr(dashboard_actions, "window_still_there", lambda t: True)
+    monkeypatch.setattr(dashboard_actions, "switch_to", lambda t: False)
+    undone = []
+    monkeypatch.setattr(type(d), "_switch_not_made", lambda self: undone.append(1))
+    assert d._do_spool(screen) != "attached"
+    assert undone
+
+
+def test_dashboard_open_of_a_moved_window_stays(monkeypatch):
+    record("held")
+    d, screen = make_dashboard(monkeypatch, [ord("o"), ord("q")])
+    monkeypatch.setattr(dashboard_actions, "build_project_list", lambda **k: [_with_id(SendHelpers()._make_project())])
+    calls = Mock(return_value="")
+    monkeypatch.setattr(dashboard_actions, "tmux_cmd", calls)
+    monkeypatch.setattr(dashboard_shared, "tmux_cmd", calls)
+    monkeypatch.setattr(dashboard_actions, "window_still_there", lambda t: False)
+    assert d._do_spool(screen) != "attached"
+    assert calls.call_count == 0
 
 
 def test_dashboard_full_text_scrolls_long_lines(monkeypatch):
@@ -373,3 +423,58 @@ def test_start_returns_to_shell_without_typing_body_or_submit(monkeypatch, clock
     last = [l for l in re.sub(r"\x1b\[[0-9;]*m", "", output.err).split("\n") if l][-1]
     assert last.startswith("Error: demo did not reach IDLE")
     assert "nothing was typed" in last
+
+
+def test_dashboard_open_of_a_shared_name_stays(monkeypatch):
+    record("held")
+    d, screen = make_dashboard(monkeypatch, [ord("o"), ord("q")])
+    two = [_with_id(SendHelpers()._make_project(), "@5"),
+           _with_id(SendHelpers()._make_project(win_target="1:2"), "@6")]
+    # The project list shows one of them (the other is mid-restore, or
+    # of the same directory); the registrations show both.
+    monkeypatch.setattr(dashboard_actions, "build_project_list", lambda **k: two[:1])
+    monkeypatch.setattr(dashboard_actions, "registered_windows",
+                        lambda: {"demo": {"@5", "@6"}})
+    monkeypatch.setattr(dashboard_actions, "window_still_there", lambda t: True)
+    opened = []
+    monkeypatch.setattr(dashboard_actions, "switch_to", lambda t: opened.append(t) or True)
+    assert d._do_spool(screen) != "attached"
+    assert opened == []
+    said = " ".join(str(c.args) for c in screen.addstr.call_args_list)
+    assert "More than one project is named demo" in said
+
+
+def test_dashboard_open_without_an_id_stays(monkeypatch):
+    record("held")
+    d, screen = make_dashboard(monkeypatch, [ord("o"), ord("q")])
+    monkeypatch.setattr(dashboard_actions, "build_project_list",
+                        lambda **k: [SendHelpers()._make_project()])
+    opened = []
+    monkeypatch.setattr(dashboard_actions, "switch_to", lambda t: opened.append(t) or True)
+    monkeypatch.setattr(dashboard_actions, "window_still_there", lambda t: True)
+    assert d._do_spool(screen) != "attached"
+    assert opened == []
+
+
+def test_dashboard_open_when_tmux_cannot_be_asked_says_to_retry(monkeypatch):
+    record("held")
+    d, screen = make_dashboard(monkeypatch, [ord("o"), ord("q")])
+    monkeypatch.setattr(dashboard_actions, "registered_windows", lambda: None)
+    opened = []
+    monkeypatch.setattr(dashboard_actions, "switch_to", lambda t: opened.append(t) or True)
+    assert d._do_spool(screen) != "attached"
+    said = " ".join(str(c.args) for c in screen.addstr.call_args_list)
+    assert "try again" in said and "not open" not in said
+    assert opened == []
+
+
+def test_dashboard_open_of_a_window_renamed_meanwhile_stays(monkeypatch):
+    record("held")
+    d, screen = make_dashboard(monkeypatch, [ord("o"), ord("q")])
+    monkeypatch.setattr(dashboard_actions, "build_project_list",
+                        lambda **k: [_with_id(SendHelpers()._make_project(name="other"))])
+    monkeypatch.setattr(dashboard_actions, "window_still_there", lambda t: True)
+    opened = []
+    monkeypatch.setattr(dashboard_actions, "switch_to", lambda t: opened.append(t) or True)
+    assert d._do_spool(screen) != "attached"
+    assert opened == []
