@@ -1766,3 +1766,124 @@ class TestDeriveStateFromEvents:
             jsonl_age=10,
         ) == "IDLE"
 
+
+
+# ─── Claude Code's published activity: trace candidate ───
+
+class TestCliStatusCandidate:
+    """The trace's candidate state from Claude Code's published
+    activity. Release BUSY→IDLE needs an idle record published in a
+    later second than every sign of work, on an IDLE screen; hold
+    IDLE→BUSY needs a busy record and a work clock that changed since
+    a stored one."""
+
+    NOW = 10_000
+
+    def _ctx(self, **kw):
+        base = dict(now=self.NOW, raw="IDLE", cli_identity="ok",
+                    cli_status="idle", cli_status_ms=(self.NOW - 5) * 1000 + 300)
+        base.update(kw)
+        return make_ctx(**base)
+
+    def _run(self, state, ctx, events=()):
+        return ccm_activity.cli_status_candidate(
+            state, ctx, lambda: [{"ts": ts, "type": t} for t, ts in events])
+
+    def test_release_after_early_interrupt(self):
+        ctx = self._ctx(hook_state="BUSY", hook_ts=self.NOW - 7, jsonl_age=8,
+                        jsonl_activity_ts=self.NOW - 8)
+        got = self._run("BUSY", ctx, [("prompt", self.NOW - 7)])
+        assert got == ("IDLE", "release",
+                       {"work_ts": self.NOW - 7, "work_from": "prompt"})
+
+    @pytest.mark.parametrize("field", ["event", "hook", "jsonl"])
+    def test_newer_work_refuses_release(self, field):
+        later = self.NOW - 3
+        jsonl = later if field == "jsonl" else self.NOW - 9
+        ctx = self._ctx(hook_ts=later if field == "hook" else self.NOW - 9,
+                        jsonl_age=self.NOW - jsonl, jsonl_activity_ts=jsonl)
+        got = self._run("BUSY", ctx, [("prompt", later if field == "event"
+                                       else self.NOW - 9)])
+        assert got[:2] == ("BUSY", "release-refused:newer-work")
+
+    def test_same_second_is_unknown(self):
+        ctx = self._ctx(hook_ts=self.NOW - 5)
+        got = self._run("BUSY", ctx, [("prompt", self.NOW - 5)])
+        assert got == ("BUSY", "release-refused:same-second",
+                       {"work_ts": self.NOW - 5, "work_from": "prompt"})
+
+    @pytest.mark.parametrize("read_delay", [0, 2])
+    def test_transcript_time_is_its_own_not_rebuilt_from_age(self, read_delay):
+        # The age is read on another clock than `now`; the record's own
+        # time gives the same answer however late it was read.
+        ctx = self._ctx(hook_ts=self.NOW - 9, jsonl_activity_ts=self.NOW - 5,
+                        jsonl_age=5 + read_delay)
+        got = self._run("BUSY", ctx, [("prompt", self.NOW - 9)])
+        assert got == ("BUSY", "release-refused:same-second",
+                       {"work_ts": self.NOW - 5, "work_from": "jsonl"})
+
+    def test_transcript_without_its_time_refuses(self):
+        ctx = self._ctx(hook_ts=self.NOW - 9, jsonl_age=9)
+        assert self._run("BUSY", ctx)[:2] == (
+            "BUSY", "release-refused:jsonl-time")
+
+    @pytest.mark.parametrize("kind", ["agent", "agent_permit"])
+    def test_subagent_events_do_not_count_as_main_work(self, kind):
+        ctx = self._ctx(hook_ts=self.NOW - 7)
+        got = self._run("BUSY", ctx, [("prompt", self.NOW - 7),
+                                      (kind, self.NOW - 1)])
+        assert got[:2] == ("IDLE", "release")
+
+    def test_events_are_read_only_to_weigh_a_release(self):
+        def boom():
+            raise AssertionError("events read without a release to weigh")
+        ctx = self._ctx(cli_status="busy")
+        assert ccm_activity.cli_status_candidate("BUSY", ctx, boom)[:2] == (
+            "BUSY", "agree")
+
+    @pytest.mark.parametrize("raw", ["BUSY", "PERMIT"])
+    def test_release_needs_idle_screen(self, raw):
+        ctx = self._ctx(raw=raw, hook_ts=self.NOW - 7)
+        assert self._run("BUSY", ctx)[:2] == ("BUSY", "release-refused:raw")
+
+    def test_release_needs_a_time(self):
+        ctx = self._ctx(cli_status_ms=0)
+        assert self._run("BUSY", ctx)[:2] == ("BUSY", "release-refused:no-time")
+
+    def test_hold_while_clock_moves(self):
+        ctx = self._ctx(cli_status="busy", raw="BUSY",
+                        work_clock="(7s · ↓ 10 tokens)",
+                        prev_work_clock=("(6s · ↓ 10 tokens)", self.NOW - 1))
+        assert self._run("IDLE", ctx) == ("BUSY", "hold", {"clock": "changed"})
+
+    @pytest.mark.parametrize("raw,clock,prev,seen,reason", [
+        ("BUSY", None, None, "none", "no-progress"),
+        ("BUSY", "(7s)", None, "no-baseline", "no-progress"),
+        ("BUSY", "(7s)", ("(7s)", 1), "same", "no-progress"),
+        ("IDLE", "(7s)", ("(6s)", 1), "changed", "raw"),
+    ])
+    def test_busy_record_alone_does_not_hold(self, raw, clock, prev, seen,
+                                             reason):
+        ctx = self._ctx(cli_status="busy", raw=raw, work_clock=clock,
+                        prev_work_clock=prev)
+        assert self._run("IDLE", ctx) == (
+            "IDLE", f"hold-refused:{reason}", {"clock": seen})
+
+    @pytest.mark.parametrize("identity", ["none", "kind", "parked", "pane"])
+    def test_unverified_record_is_not_used(self, identity):
+        ctx = self._ctx(cli_identity=identity)
+        assert self._run("BUSY", ctx) == ("BUSY", f"identity:{identity}", {})
+
+    @pytest.mark.parametrize("status", ["shell", ""])
+    def test_unknown_status_is_not_used(self, status):
+        ctx = self._ctx(cli_status=status)
+        assert self._run("BUSY", ctx) == (
+            "BUSY", f"unknown:{status or '-'}", {})
+
+    def test_agreement(self):
+        ctx = self._ctx(cli_status="waiting")
+        assert self._run("PERMIT", ctx) == ("PERMIT", "agree", {})
+
+    def test_other_disagreement_keeps_state(self):
+        ctx = self._ctx(cli_status="waiting")
+        assert self._run("BUSY", ctx) == ("BUSY", "differs:waiting", {})

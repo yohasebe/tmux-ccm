@@ -594,3 +594,81 @@ def derive_state_from_events(events, jsonl_stop_reason,
     if _agent_request_waiting(events_seq, agent_permit_ts, raw, now):
         return "PERMIT"
     return state
+
+
+# ─── Claude Code's own published activity (observed only) ───
+# The interactive CLI publishes its activity in its session registry
+# record (`ccm_agentview.cli_session_status`). Nothing decides the
+# state from it yet: the trace shows, beside the resolved state, what
+# that state would become if the published activity were used, so
+# the two can be compared on real sessions first.
+
+CLI_STATUS_STATES = {"busy": "BUSY", "waiting": "PERMIT", "idle": "IDLE"}
+
+
+def cli_status_candidate(state, ctx, load_events):
+    """Return (candidate_state, reason, evidence) for the trace.
+
+    `state` is the resolved state and `ctx` the DetectionContext it
+    came from. `load_events` returns the session's event-log tail; it
+    is called only when a release is weighed. `evidence` holds what
+    the reason was decided on, for checking it afterwards. The
+    candidate differs from `state` in two cases only:
+
+    - "release": BUSY becomes IDLE when the record says idle, the
+      screen reads IDLE, and the idle was published in a later second
+      than every sign of work: the latest main-conversation event, the
+      hook signal, and the transcript's latest activity (its own
+      time, `jsonl_activity_ts`; a transcript with an age but no such
+      time is not weighed and refuses). A tie is unknown, so it does
+      not release.
+    - "hold": IDLE becomes BUSY when the record says busy and the
+      screen shows a work clock that changed since the previous pass
+      stored one. A busy record alone does not hold: the main
+      conversation also reads busy while it only waits for a
+      background agent.
+
+    Any other reason names why the candidate stayed `state`.
+    """
+    if ctx.cli_identity != "ok":
+        return state, f"identity:{ctx.cli_identity}", {}
+    published = CLI_STATUS_STATES.get(ctx.cli_status)
+    if published is None:
+        return state, f"unknown:{ctx.cli_status or '-'}", {}
+    if published == state:
+        return state, "agree", {}
+    if state == "BUSY" and published == "IDLE":
+        if ctx.raw != "IDLE":
+            return state, "release-refused:raw", {}
+        since = ctx.cli_status_ms // 1000
+        if since <= 0:
+            return state, "release-refused:no-time", {}
+        work = [(ctx.hook_ts, "hook")]
+        if ctx.jsonl_activity_ts > 0:
+            work.append((ctx.jsonl_activity_ts, "jsonl"))
+        elif ctx.jsonl_age >= 0:
+            return state, "release-refused:jsonl-time", {}
+        for event in _main_conversation_events(tuple(load_events() or ())):
+            kind = event.get("type") if isinstance(event, dict) else None
+            ts = event.get("ts") if kind else None
+            if kind != "agent_permit" and type(ts) is int:
+                work.append((ts, kind))
+        latest, source = max(work)
+        evidence = {"work_ts": latest, "work_from": source}
+        if since == latest:
+            return state, "release-refused:same-second", evidence
+        if since < latest:
+            return state, "release-refused:newer-work", evidence
+        return "IDLE", "release", evidence
+    if state == "IDLE" and published == "BUSY":
+        previous = ctx.prev_work_clock[0] if ctx.prev_work_clock else None
+        clock = ("none" if not ctx.work_clock
+                 else "no-baseline" if previous is None
+                 else "same" if ctx.work_clock == previous
+                 else "changed")
+        if clock != "changed":
+            return state, "hold-refused:no-progress", {"clock": clock}
+        if ctx.raw != "BUSY":
+            return state, "hold-refused:raw", {"clock": clock}
+        return "BUSY", "hold", {"clock": clock}
+    return state, f"differs:{ctx.cli_status}", {}

@@ -10,6 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Added
 
 - **`@ccm-approval-dir`** names the directory where a tool that answers permission requests outside the terminal reports subagent requests waiting for you. While it reports one, the window stays PERMIT, and the dashboard and `ccm status` show the tool's name after PERMIT when ccm finds no dialog on screen and no PERMIT of the main conversation.
+- **`ccm debug trace` shows the status Claude Code itself publishes for the session**, beside a candidate state for comparison. Detection does not change.
 
 ### Changed
 

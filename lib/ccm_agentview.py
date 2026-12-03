@@ -497,6 +497,47 @@ def resolve_pane_session(info) -> PaneSession:
     return PaneSession(sid, next(iter(cwds), cwd), parked=True)
 
 
+@dataclass(frozen=True)
+class CliStatus:
+    """The activity Claude Code publishes for one interactive session.
+
+    `status` is the record's value as written (sanitized), known or
+    not; `since_ms` is `statusUpdatedAt`, or 0 when absent or not a
+    plain number. `identity` is "ok" when the record is an interactive
+    session registered from the pane it was found in, otherwise the
+    reason it is not: "none", "kind", "parked", "pane".
+    """
+    status: str = ""
+    since_ms: int = 0
+    identity: str = "none"
+
+
+_CLI_STATUS_TEXT = re.compile(r"[a-z_-]{1,32}")
+
+
+def cli_session_status(info, pane_id) -> CliStatus:
+    """Read the published activity from an already validated registry
+    record (`ccm_jsonl.read_session_info`) of the claude found in
+    `pane_id`. No file is read here."""
+    if not isinstance(info, dict):
+        return CliStatus()
+    status = info.get("status")
+    status = status if (isinstance(status, str)
+                        and _CLI_STATUS_TEXT.fullmatch(status)) else ""
+    since = info.get("statusUpdatedAt")
+    since = since if (type(since) is int and since > 0) else 0
+    if info.get("kind") != "interactive":
+        identity = "kind"
+    elif info.get("parkedJobId") not in (None, ""):
+        identity = "parked"
+    elif not (pane_id and isinstance(info.get("tmux"), str)
+              and info["tmux"].endswith("." + pane_id)):
+        identity = "pane"
+    else:
+        identity = "ok"
+    return CliStatus(status, since, identity)
+
+
 def own_pid_domain() -> Optional[str]:
     """The pid domain the CLI records for processes on this host, or
     None when ccm cannot derive it. macOS records the platform name;

@@ -135,6 +135,21 @@ class DetectionContext:
     # scheduled cron). Never decides the state: it adds the `(bg)`
     # suffix beside IDLE and keeps auto-exit away from the window.
     background_work: bool = False
+    # The activity Claude Code itself publishes for the claude this
+    # context describes — the window's first non-ignored pane with a
+    # claude, `cli_pane` (`ccm_agentview.cli_session_status`): the
+    # status as written, its update time in ms, and whether the
+    # record is that pane's interactive session. Observed only — no
+    # rule reads these; the trace compares them with the resolved
+    # state (`ccm_activity.cli_status_candidate`).
+    cli_status: str = ""
+    cli_status_ms: int = 0
+    cli_identity: str = "none"
+    cli_pane: str = ""
+    # The newest real transcript activity's own time, whole unix
+    # seconds, behind `jsonl_age`; 0 when unknown. Observed only, like
+    # the `cli_*` fields.
+    jsonl_activity_ts: int = 0
 
 
 class Action(Enum):

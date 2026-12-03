@@ -1818,7 +1818,7 @@ class TestCmdDebugTrace:
         rule = ccm_rules.Rule(name="default", phase="idle")
         monkeypatch.setattr(
             ccm_detection, "resolve_state_from_context",
-            lambda ctx, d: ("IDLE", rule, None))
+            lambda ctx, d, events_out=None: ("IDLE", rule, None))
         # Don't touch the real SIGINT handler, and break the loop
         # after the first tick.
         monkeypatch.setattr("signal.signal", lambda *a, **kw: None)
@@ -1864,6 +1864,8 @@ class TestCmdDebugTrace:
         assert "prev=-" in out
         assert "default[idle]" in out
         assert "→ IDLE" in out and "[WRITE]" in out
+        # No claude here, so nothing published to compare against.
+        assert "cli=-/none@-,- → IDLE:identity:none" in out
         # Header documents the trace target and columns.
         assert "interval=5.0s" in err
 
@@ -1918,7 +1920,7 @@ class TestDebugTraceStopsByItself:
                             lambda *a, **kw: make_ctx(raw="IDLE"))
         rule = ccm_rules.Rule(name="default", phase="idle")
         monkeypatch.setattr(ccm_detection, "resolve_state_from_context",
-                            lambda ctx, d: ("IDLE", rule, None))
+                            lambda ctx, d, events_out=None: ("IDLE", rule, None))
         monkeypatch.setattr("signal.signal", lambda *a, **kw: None)
         monkeypatch.setattr("time.monotonic", lambda: clock["now"])
         sleeps = []

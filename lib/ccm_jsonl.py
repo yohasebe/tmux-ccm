@@ -776,7 +776,8 @@ def _cache_jsonl_activity(path: str, key: Tuple[int, int],
 # ─── Public read API ───
 
 def read_jsonl_tail_info(project_dir: str, claude_pid=None,
-                         session_info=UNCHECKED) -> Tuple[int, Optional[str]]:
+                         session_info=UNCHECKED, activity_out=None
+                         ) -> Tuple[int, Optional[str]]:
     """Return `(age_seconds, last_assistant_stop_reason)` for the project's
     newest JSONL file.
 
@@ -803,6 +804,10 @@ def read_jsonl_tail_info(project_dir: str, claude_pid=None,
     A caller that already read and validated that file passes it as
     `session_info` (see `UNCHECKED`) so it is neither read twice nor
     read without the validation.
+
+    `activity_out`, when a list, receives the newest real activity's
+    own time (unix seconds) when there is one, so a caller can
+    compare it without rebuilding it from the age.
     """
     if not project_dir:
         return -1, None
@@ -817,6 +822,8 @@ def read_jsonl_tail_info(project_dir: str, claude_pid=None,
     real_ts, stop_reason = _parse_jsonl_tail(newest, st.st_mtime_ns, st.st_size)
     if real_ts is None:
         return -1, stop_reason
+    if activity_out is not None:
+        activity_out.append(real_ts)
     return int(time.time() - real_ts), stop_reason
 
 

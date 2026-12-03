@@ -50,7 +50,8 @@ import ccm_agentview
 import ccm_core  # late-bound for tmux_cmd / find_process_age
 import ccm_jsonl
 import ccm_signals
-from ccm_activity import background_work_reported, derive_state_from_events
+from ccm_activity import (background_work_reported, cli_status_candidate,
+                           derive_state_from_events)
 from ccm_constants import BUSY_STALE_RELEASE_SEC
 from ccm_pane_state import detect_window_raw, find_claude_pid, read_work_clock
 from ccm_rules import (
@@ -213,6 +214,7 @@ def build_detection_context(win_target, project_dir, prev_state,
     # has been running (input to the startup-transient rule).
     claude_pid = None
     claude_pid_age = -1
+    claude_pane = ""
     for entry in panes_cache:
         wt = entry[0]
         pane_pid = entry[1]
@@ -226,6 +228,7 @@ def build_detection_context(win_target, project_dir, prev_state,
         if cp:
             claude_pid = cp
             claude_pid_age = ccm_core.find_process_age(cp, ps_lines)
+            claude_pane = entry[2]
             break
 
     # Session_id resolution: claude_pid → ~/.claude/sessions/<pid>.json
@@ -252,6 +255,7 @@ def build_detection_context(win_target, project_dir, prev_state,
         session_info = info or None
         activity_session = ccm_agentview.resolve_pane_session(info)
         session_id = activity_session.session_id
+    cli = ccm_agentview.cli_session_status(info, claude_pane)
     if win_target and write_session_cache:
         # `cached_session_id` is the value already read from the
         # bulk `list-windows` query in `build_project_list`, so we
@@ -299,6 +303,7 @@ def build_detection_context(win_target, project_dir, prev_state,
             else:
                 hook_age = now - hook_ts
 
+    jsonl_activity = []
     if activity_session.parked:
         jsonl_age, jsonl_last_stop_reason = (
             ccm_jsonl.read_jsonl_tail_info_for_session(
@@ -306,7 +311,8 @@ def build_detection_context(win_target, project_dir, prev_state,
             if session_id else (-1, None))
     elif project_dir:
         jsonl_age, jsonl_last_stop_reason = ccm_jsonl.read_jsonl_tail_info(
-            project_dir, claude_pid=claude_pid, session_info=session_info
+            project_dir, claude_pid=claude_pid, session_info=session_info,
+            activity_out=jsonl_activity,
         )
     else:
         jsonl_age, jsonl_last_stop_reason = -1, None
@@ -380,11 +386,17 @@ def build_detection_context(win_target, project_dir, prev_state,
         external_wait=external_wait,
         main_permit=main_permit,
         prev_permit_where=prev_permit_where or "",
+        cli_status=cli.status,
+        cli_status_ms=cli.since_ms,
+        cli_identity=cli.identity,
+        cli_pane=claude_pane if claude_pid is not None else "",
+        jsonl_activity_ts=int(jsonl_activity[0]) if jsonl_activity else 0,
     )
 
 
 def apply_actions(win_target, project_dir, ctx: DetectionContext, rule: Rule,
-                  state: str, event_log_state=None, where_out=None) -> str:
+                  state: str, event_log_state=None, where_out=None,
+                  events=None) -> str:
     """Execute the side effects declared by a matched rule.
 
     Returns the resolved state string.
@@ -404,7 +416,8 @@ def apply_actions(win_target, project_dir, ctx: DetectionContext, rule: Rule,
     # DetectionContext input plus the matched rule + resolved state.
     # Writing happens here (after the rule is known, before side
     # effects) so a malformed trace never corrupts real state.
-    _trace_scan(win_target, ctx, rule, state, event_log_state=event_log_state)
+    _trace_scan(win_target, ctx, rule, state, event_log_state=event_log_state,
+                events=events)
 
     # Record SHELL transitions for cluster-crash detection (#48069).
     # A transition into SHELL from a known *active* state (BUSY /
@@ -529,7 +542,8 @@ def _event_log_enabled():
     return raw_env.strip().lower() not in ("", "0", "off", "no", "false")
 
 
-def resolve_state_from_context(ctx: DetectionContext, project_dir: str):
+def resolve_state_from_context(ctx: DetectionContext, project_dir: str,
+                               events_out=None):
     """Single decision point that picks the resolved state for a
     built `DetectionContext`. Returns
     `(state, matched_rule, event_log_state)`:
@@ -556,15 +570,20 @@ def resolve_state_from_context(ctx: DetectionContext, project_dir: str):
     window with a live Claude, whatever the main conversation is
     doing, as a waiting request of ccm's own subagent hooks is.
     """
-    state, rule, event_log_state = _resolve_own_state(ctx, project_dir)
+    state, rule, event_log_state = _resolve_own_state(ctx, project_dir,
+                                                      events_out)
     if (ctx.external_wait is not None
             and state not in ("SHELL", "DOWN", "IGNORED")):
         state = "PERMIT"
     return state, rule, event_log_state
 
 
-def _resolve_own_state(ctx: DetectionContext, project_dir: str):
-    """`resolve_state_from_context` from ccm's own observations."""
+def _resolve_own_state(ctx: DetectionContext, project_dir: str,
+                       events_out=None):
+    """`resolve_state_from_context` from ccm's own observations.
+    `events_out`, when a list, receives the event-log tail the state
+    was derived from, for the trace; it stays empty when none was
+    read."""
     rule, legacy_state = evaluate_rules(ctx)
 
     if ctx.session_unresolved and ctx.raw not in ("SHELL", "DOWN", "IGNORED"):
@@ -587,6 +606,8 @@ def _resolve_own_state(ctx: DetectionContext, project_dir: str):
         # `list-windows -a` fallback inside `_events_log_path`.
         events = ccm_signals.read_events_tail(
             project_dir, session_id=ctx.session_id or "")
+        if events_out is not None:
+            events_out.append(events)
         # pid_present: the legacy raw detection already resolved
         # SHELL when no claude process is present, so raw not in
         # ("SHELL", "DOWN") is a reliable proxy without a second ps
@@ -642,9 +663,12 @@ def detect_window_state(win_target, project_dir, prev_state,
         approval_dir=approval_dir,
         prev_permit_where=prev_permit_where,
     )
-    state, rule, event_log_state = resolve_state_from_context(ctx, project_dir)
+    events = []
+    state, rule, event_log_state = resolve_state_from_context(
+        ctx, project_dir, events_out=events)
     return apply_actions(win_target, project_dir, ctx, rule, state,
-                         event_log_state=event_log_state, where_out=where_out)
+                         event_log_state=event_log_state, where_out=where_out,
+                         events=events)
 
 
 # ─── Debug trace (CCM_DEBUG_TRACE env var) ───
@@ -671,7 +695,47 @@ TRACE_MAX_BYTES = int(
 )
 
 
-def _trace_scan(win_target, ctx, rule, state, event_log_state=None):
+class _NoEvents(Exception):
+    """No event-log tail was read for the state."""
+
+
+def cli_trace_fields(ctx, state, events):
+    """The trace's comparison with Claude Code's published status
+    (`cli_status_candidate`) as a dict of `cli_*` fields. `events` is
+    the `events_out` list `resolve_state_from_context` filled: the
+    tail the state was derived from, so both see the same records;
+    empty when none was read (event log off, an ignored or unresolved
+    window), which leaves a release unobservable. Observation only:
+    any failure is reported as `unobservable` and never reaches
+    detection."""
+    def load_events():
+        # An empty tail is also what the reader returns when the log
+        # cannot be read, so it is no evidence either way.
+        if not events or not events[0]:
+            raise _NoEvents
+        return events[0]
+
+    try:
+        candidate, reason, evidence = cli_status_candidate(
+            state, ctx, load_events)
+    except _NoEvents:
+        candidate, reason, evidence = state, "unobservable:no-events", {}
+    except Exception:  # a trace must never break detection
+        candidate, reason, evidence = state, "unobservable", {}
+    fields = {
+        "cli_status": ctx.cli_status,
+        "cli_status_ms": ctx.cli_status_ms,
+        "cli_identity": ctx.cli_identity,
+        "cli_pane": ctx.cli_pane,
+        "cli_candidate": candidate,
+        "cli_reason": reason,
+    }
+    fields.update({f"cli_{k}": v for k, v in evidence.items()})
+    return fields
+
+
+def _trace_scan(win_target, ctx, rule, state, event_log_state=None,
+                events=None):
     """Append one JSON record per detection cycle when CCM_DEBUG_TRACE
     is set. Records include every DetectionContext field plus the
     rule name and resolved state. Failure to open/write the trace
@@ -758,6 +822,7 @@ def _trace_scan(win_target, ctx, rule, state, event_log_state=None):
             record["event_log_state"] = event_log_state
             if event_log_state != state:
                 record["diff"] = True
+        record.update(cli_trace_fields(ctx, state, events))
         with open(path, "a", encoding="utf-8") as f:
             f.write(json.dumps(record) + "\n")
     except OSError:

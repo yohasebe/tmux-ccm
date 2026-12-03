@@ -327,6 +327,19 @@ commit at that instant would record; `gap` shows the allowed observation gap.
 Keep periodic status detection or the dashboard running to observe committed
 progress. Tracing alone does not replace those detection passes.
 
+Each line ends with what Claude Code itself publishes for the window's first
+non-ignored Claude session, `cli=<status>/<identity>@<pane>,<updated ms>`,
+and a candidate state for comparison, `→ <state>:<reason>`. Detection does
+not use either. `identity` is `ok` when the record is the interactive session
+registered from that pane. `raw` and the work clock stay window-wide. The
+reason is `agree`, `release` (the candidate is IDLE where the state is BUSY),
+`hold` (the candidate is BUSY where the state is IDLE), or why the candidate
+is the state. The `CCM_DEBUG_TRACE` records carry the same values as
+`cli_status`, `cli_status_ms`, `cli_identity`, `cli_pane`, `cli_candidate`
+and `cli_reason`, with what the reason was decided on (`cli_work_ts` and
+`cli_work_from`, or `cli_clock`). `CCM_TRACE_ONLY_DIFF` leaves out rows
+whose candidate differs unless the detection paths disagree too.
+
 
 The target can also be a tmux pane, window, or `session:index` that ccm does
 not manage, which is how you observe a throwaway session started for an

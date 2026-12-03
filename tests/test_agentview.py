@@ -1245,3 +1245,48 @@ def test_transcript_caches_forget_their_oldest_entries_past_the_limit():
     assert list(cache) == ["/t/4.jsonl", "/t/2.jsonl", "/t/5.jsonl"]
     assert isinstance(ccm_agentview._claim_cache, ccm_agentview._BoundedCache)
     assert isinstance(ccm_agentview._handoff_cache, ccm_agentview._BoundedCache)
+
+
+class TestCliSessionStatus:
+    """The activity read from an already validated registry record."""
+
+    def _rec(self, **kw):
+        rec = {"kind": "interactive", "tmux": "main:@3.%7",
+               "status": "idle", "statusUpdatedAt": 1_700_000_000_123}
+        rec.update(kw)
+        return rec
+
+    def test_interactive_record_of_this_pane(self):
+        got = ccm_agentview.cli_session_status(self._rec(), "%7")
+        assert got == ccm_agentview.CliStatus("idle", 1_700_000_000_123, "ok")
+
+    def test_no_record(self):
+        assert ccm_agentview.cli_session_status(None, "%7") == (
+            ccm_agentview.CliStatus())
+
+    @pytest.mark.parametrize("rec,pane,identity", [
+        ({"kind": "bg"}, "%7", "kind"),
+        ({"parkedJobId": "abcd1234"}, "%7", "parked"),
+        ({"parkedJobId": 0}, "%7", "parked"),
+        ({"parkedJobId": ""}, "%7", "ok"),
+        ({}, "%70", "pane"),
+        ({}, "", "pane"),
+        ({"tmux": None}, "%7", "pane"),
+    ])
+    def test_identity_reasons(self, rec, pane, identity):
+        got = ccm_agentview.cli_session_status(self._rec(**rec), pane)
+        assert got.identity == identity
+
+    @pytest.mark.parametrize("value,expected", [
+        ("shell", "shell"), ("Busy", ""), ("busy\x1b[31m", ""), (3, ""),
+        (None, ""),
+    ])
+    def test_status_kept_as_written_when_plain(self, value, expected):
+        got = ccm_agentview.cli_session_status(self._rec(status=value), "%7")
+        assert got.status == expected
+
+    @pytest.mark.parametrize("value", [True, 1.5, -1, 0, "1700000000000"])
+    def test_time_must_be_a_positive_integer(self, value):
+        got = ccm_agentview.cli_session_status(
+            self._rec(statusUpdatedAt=value), "%7")
+        assert got.since_ms == 0

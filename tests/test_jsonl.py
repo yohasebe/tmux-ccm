@@ -406,6 +406,15 @@ class TestJsonlTailStopReason:
         assert 4 <= age <= 7
         assert stop == "tool_use"
 
+    def test_activity_time_is_handed_out_as_recorded(self, tmp_path,
+                                                      monkeypatch):
+        f = self._setup_project(tmp_path, monkeypatch)
+        when = int(time.time()) - 30
+        write_jsonl(f, [assistant_record(when, stop_reason="end_turn")])
+        activity = []
+        ccm_jsonl.read_jsonl_tail_info("/p/q", activity_out=activity)
+        assert [int(t) for t in activity] == [when]
+
     def test_returns_end_turn_from_latest_assistant(self, tmp_path, monkeypatch):
         """Response completed normally: stop_reason='end_turn'."""
         f = self._setup_project(tmp_path, monkeypatch)

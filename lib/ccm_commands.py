@@ -1463,7 +1463,8 @@ def cmd_debug_trace(target_match, interval=0.3,
         f"{f' or after {_format_duration(max_time)}' if max_time else ''}\n"
         "# read-only: unresolved idle history advances only when detection commits; "
         "idle_credit shows stored->candidate seconds, gap is the allowed interval\n"
-        f"# columns: time  raw  prev  hook(state,age)  pid_age  jsonl(age,stop)  ev(derive)  rule[phase]  →  state[action]\n"
+        f"# columns: time  raw  prev  hook(state,age)  pid_age  jsonl(age,stop)  ev(derive)  rule[phase]  →  state[action]"
+        "  cli=status/identity@pane,ms → candidate:reason\n"
     )
     sys.stderr.flush()
 
@@ -1524,8 +1525,10 @@ def cmd_debug_trace(target_match, interval=0.3,
         # shows what the live pipeline decides. Still
         # read-only: resolve_state_from_context has no side effects
         # (apply_actions is what writes, and we don't call it).
+        events = []
         state, rule, event_log_state = (
-            ccm_detection.resolve_state_from_context(ctx, proj_dir))
+            ccm_detection.resolve_state_from_context(
+                ctx, proj_dir, events_out=events))
 
         hook_str = f"{ctx.hook_state or '-'},{ctx.hook_age if ctx.hook_age >= 0 else '-'}"
         pid_age = ctx.claude_pid_age if ctx.claude_pid_age >= 0 else "-"
@@ -1545,13 +1548,21 @@ def cmd_debug_trace(target_match, interval=0.3,
             idle_label = (f" idle_credit={stored_credit}->{ctx.unresolved_idle_seconds}s"
                           f" gap={ctx.unresolved_idle_max_gap}s")
 
+        # What Claude Code publishes for this session, and what the
+        # state would become if it were used. Observed only.
+        cli = ccm_detection.cli_trace_fields(ctx, state, events)
+        cli_label = (f"  cli={ctx.cli_status or '-'}/{ctx.cli_identity}"
+                     f"@{ctx.cli_pane or '-'},{ctx.cli_status_ms or '-'}"
+                     f" → {cli['cli_candidate']}:{cli['cli_reason']}")
+
         sys.stdout.write(
             f"{_time.strftime('%H:%M:%S')}  "
             f"raw={ctx.raw:5}  prev={prev_state or '-':5}  "
             f"hook={hook_str:10}  pid_age={str(pid_age):4}  "
             f"jsonl={jsonl_str:20}  "
             f"ev={event_log_state or '-':5}  "
-            f"{rule_label:42} → {state:5} [{action_short}]{idle_label}\n"
+            f"{rule_label:42} → {state:5} [{action_short}]{idle_label}"
+            f"{cli_label}\n"
         )
         sys.stdout.flush()
 

@@ -6,6 +6,7 @@ iso_ts) live in conftest.py; import them here when used.
 """
 
 import json
+from contextlib import nullcontext
 import os
 import re
 import sys
@@ -685,6 +686,98 @@ class TestDebugTraceHook:
             # group records by session-lifecycle phase without a
             # separate rule→phase lookup.
             assert rec["phase"] == "startup"
+            # Claude Code's published activity, observed beside the
+            # resolved state.
+            assert rec["cli_identity"] == "none"
+            assert rec["cli_candidate"] == "IDLE"
+            assert rec["cli_reason"] == "identity:none"
+
+    def _release_ctx(self, now):
+        # BUSY from a prompt whose turn Claude Code has since published
+        # as idle: the trace's candidate is a release.
+        return make_ctx(
+            raw="IDLE", hook_state="BUSY", hook_ts=now - 9, hook_age=9,
+            prev_state="BUSY", jsonl_age=9, jsonl_activity_ts=now - 9,
+            now=now, session_id="sid-1", cli_status="idle",
+            cli_status_ms=(now - 2) * 1000, cli_identity="ok", cli_pane="%5")
+
+    def _apply(self, ctx, state, events=None):
+        rule = ccm_rules.DETECTION_RULES[-1]
+        with patch.object(ccm_detection, "_set_win_state") as set_state, \
+             patch.object(ccm_core, "tmux_cmd") as tmux:
+            got = ccm_detection.apply_actions("0:5", "/p", ctx, rule, state,
+                                              events=events)
+        return got, set_state.call_args_list, tmux.call_args_list
+
+    def test_candidate_is_recorded_without_changing_the_state(
+            self, tmp_path, monkeypatch):
+        trace = tmp_path / "trace.log"
+        now = int(time.time())
+        ctx = self._release_ctx(now)
+        tail = [({"ts": now - 9, "type": "prompt"},)]
+        monkeypatch.delenv("CCM_DEBUG_TRACE", raising=False)
+        untraced = self._apply(ctx, "BUSY", tail)
+        monkeypatch.setenv("CCM_DEBUG_TRACE", str(trace))
+        traced = self._apply(ctx, "BUSY", tail)
+        assert traced == untraced
+        rec = json.loads(trace.read_text())
+        assert rec["state"] == "BUSY"
+        assert (rec["cli_candidate"], rec["cli_reason"]) == ("IDLE", "release")
+        assert (rec["cli_status_ms"], rec["cli_pane"]) == ((now - 2) * 1000, "%5")
+        assert (rec["cli_work_ts"], rec["cli_work_from"]) == (now - 9, "prompt")
+
+    @pytest.mark.parametrize("tail,failure,reason", [
+        ([], None, "unobservable:no-events"),
+        # What the reader returns when the log cannot be read.
+        ([()], None, "unobservable:no-events"),
+        ([()], RuntimeError("bad record"), "unobservable"),
+    ])
+    def test_unobservable_candidate_leaves_detection_alone(
+            self, tmp_path, monkeypatch, tail, failure, reason):
+        trace = tmp_path / "trace.log"
+        ctx = self._release_ctx(int(time.time()))
+        monkeypatch.delenv("CCM_DEBUG_TRACE", raising=False)
+        untraced = self._apply(ctx, "BUSY", tail)
+        monkeypatch.setenv("CCM_DEBUG_TRACE", str(trace))
+        with patch.object(ccm_detection, "cli_status_candidate",
+                          side_effect=failure) if failure else nullcontext():
+            traced = self._apply(ctx, "BUSY", tail)
+        assert traced == untraced
+        rec = json.loads(trace.read_text())
+        assert (rec["cli_candidate"], rec["cli_reason"]) == ("BUSY", reason)
+
+    @patch("ccm_core.tmux_cmd", return_value="")
+    @patch("ccm_signals.read_hook_signal")
+    @patch("ccm_jsonl.read_session_info")
+    def test_trace_weighs_the_tail_the_state_came_from(
+            self, info, hook, _tmux, tmp_path, monkeypatch):
+        # A window whose candidate weighs a release: the trace reads no
+        # tail of its own, and the prompt derivation saw is what keeps
+        # the candidate from releasing.
+        now = int(time.time())
+        info.return_value = {
+            "sessionId": "sid-1", "kind": "interactive", "cwd": str(tmp_path),
+            "tmux": "main:@1.%5", "status": "idle",
+            "statusUpdatedAt": (now - 3) * 1000}
+        hook.return_value = (now - 9, "BUSY", "")
+        tail = ({"ts": now - 2, "type": "prompt"},)
+        panes = [("0:1", "300", "%5", "claude", "1", "48")]
+        ps = make_ps_lines((300, 1, 300, "zsh"), (400, 300, 300, "claude"))
+        reads = []
+        monkeypatch.delenv("CCM_DEBUG_TRACE", raising=False)
+        for traced in (False, True):
+            if traced:
+                monkeypatch.setenv("CCM_DEBUG_TRACE", str(tmp_path / "t.log"))
+            with patch.object(ccm_signals, "read_events_tail",
+                              return_value=tail) as read:
+                ccm_detection.detect_window_state(
+                    "0:1", str(tmp_path), "BUSY", panes, ps, "99999")
+            reads.append(read.call_count)
+        assert reads[0] == reads[1]
+        rec = json.loads((tmp_path / "t.log").read_text())
+        assert rec["cli_identity"] == "ok"
+        assert (rec["cli_reason"], rec["cli_work_from"]) == (
+            "release-refused:newer-work", "prompt")
 
     def test_no_env_var_no_write(self, tmp_path, monkeypatch):
         trace = tmp_path / "trace.log"
@@ -1094,3 +1187,28 @@ class TestDetectionSessionIdPassThrough:
         )
         assert mock_hook.call_args.kwargs["session_id"] == "uuid-abc"
         assert mock_events.call_args.kwargs["session_id"] == "uuid-abc"
+
+    @patch("ccm_core.tmux_cmd")
+    @patch("ccm_signals.read_events_tail")
+    @patch("ccm_signals.read_hook_signal")
+    @patch("ccm_jsonl.read_session_info")
+    def test_published_activity_of_the_claude_pane_is_observed(
+            self, mock_info, mock_hook, mock_events, mock_tmux, tmp_path):
+        mock_info.return_value = {
+            "sessionId": "uuid-abc", "kind": "interactive",
+            "cwd": str(tmp_path), "tmux": "main:@1.%5",
+            "status": "busy", "statusUpdatedAt": 1_700_000_000_500,
+        }
+        mock_hook.return_value = None
+        mock_events.return_value = ()
+        mock_tmux.return_value = ""
+        ps = make_ps_lines((100, 1, 100, "zsh"), (300, 1, 300, "bash"),
+                           (400, 300, 300, "claude"))
+        panes = [("0:1", "100", "%0", "zsh", "1", "48"),
+                 ("0:1", "300", "%5", "claude", "0", "48")]
+
+        ctx = ccm_detection.build_detection_context(
+            "0:1", str(tmp_path), "IDLE", panes, ps, "99999",
+            write_session_cache=False)
+        assert (ctx.cli_status, ctx.cli_status_ms, ctx.cli_identity,
+                ctx.cli_pane) == ("busy", 1_700_000_000_500, "ok", "%5")
