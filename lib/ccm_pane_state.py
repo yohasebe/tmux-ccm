@@ -61,6 +61,14 @@ from ccm_constants import (
 # bottom import has populated the module reference.
 
 
+def _claude_processes(ps_lines):
+    """(pid, ppid) of every `claude` process in `ps_snapshot` lines."""
+    for line in ps_lines:
+        parts = line.split()
+        if len(parts) >= 4 and parts[3] == CLAUDE_PROCESS_NAME:
+            yield parts[0], parts[1]
+
+
 def find_claude_pid(parent_pid, ps_lines):
     """Return the pid of the `claude` process this pane hosts, or None
     when the pane is a bare shell.
@@ -77,14 +85,33 @@ def find_claude_pid(parent_pid, ps_lines):
     """
     want = str(parent_pid)
     self_match = None
+    for pid, ppid in _claude_processes(ps_lines):
+        if ppid == want:
+            return pid
+        if pid == want:
+            self_match = pid
+    return self_match
+
+
+def claude_pids_by_pane(pane_pids, ps_lines):
+    """{pane pid: [claude pids]} for every `claude` process at any
+    depth under one of `pane_pids` (a shell inside the pane's shell
+    included), each under its nearest pane."""
+    parent = {}
     for line in ps_lines:
         parts = line.split()
-        if len(parts) >= 4 and parts[3] == CLAUDE_PROCESS_NAME:
-            if parts[1] == want:
-                return parts[0]
-            if parts[0] == want:
-                self_match = parts[0]
-    return self_match
+        if len(parts) >= 2:
+            parent[parts[0]] = parts[1]
+    panes = {str(p) for p in pane_pids}
+    out = {}
+    for pid, _ in _claude_processes(ps_lines):
+        node, seen = pid, set()
+        while node in parent and node not in panes and node not in seen:
+            seen.add(node)
+            node = parent[node]
+        if node in panes:
+            out.setdefault(node, []).append(pid)
+    return out
 
 
 # One structured record per pane, produced by `enumerate_window_panes`.

@@ -307,14 +307,21 @@ def _project_target(name, window):
     return f"{session}:{idx}"
 
 
+def _window_session_id(window):
+    """The Claude session id cached on `window` itself (`@ccm_session_id`),
+    for cleaning that session's records; "" when it cannot be read."""
+    return ccm_core.tmux_cmd("show-option", "-wt", window, "-qv", "@ccm_session_id")
+
+
 def cmd_unregister(name, window=None):
     """Unregister window from ccm (keep window alive). `window`
     (`session:@id`) names the window instead of looking `name` up."""
     win_target = _project_target(name, window)
 
-    # Capture @ccm_dir BEFORE we clear it — needed for runtime-file
-    # cleanup below.
+    # Capture @ccm_dir and the session id BEFORE we clear them — needed
+    # for runtime-file cleanup below.
     proj_dir = ccm_core.tmux_cmd("show-option", "-wt", win_target, "-qv", "@ccm_dir")
+    session_id = _window_session_id(win_target)
 
     # Restore original name
     orig_name = ccm_core.tmux_cmd("show-option", "-wt", win_target, "-qv", "@ccm_orig_name")
@@ -325,11 +332,12 @@ def cmd_unregister(name, window=None):
     tags = ["automatic-rename", "@ccm_project", "@ccm_dir", "@ccm_orig_name",
             "@ccm_prev_state", "@ccm_completed_at",
             "@ccm_state_icon", "@ccm_state_color",
-            "@ccm_shell_history", "@ccm_permit_where"]
+            "@ccm_shell_history", "@ccm_permit_where", "@ccm_session_id"]
     cmds = [("set-option", "-wt", win_target, "-u", tag) for tag in tags]
     ccm_core.tmux_batch(*cmds)
 
-    ccm_signals.cleanup_project_runtime_files(proj_dir)
+    ccm_signals.cleanup_project_runtime_files(
+        proj_dir, session_id, win_target.rpartition(":")[2])
 
     ccm_core.ccm_info(f"Unregistered: {name} (window kept)")
     ccm_commands._autosave_trigger()
@@ -372,13 +380,15 @@ def cmd_remove(name, window=None):
     """Remove a ccm project window (kill window). `window`
     (`session:@id`) names the window instead of looking `name` up."""
     win_target = _project_target(name, window)
-    # Capture @ccm_dir BEFORE killing the window — kill-window removes
-    # the tmux options along with it.
+    # Capture @ccm_dir and the session id BEFORE killing the window —
+    # kill-window removes the tmux options along with it.
     proj_dir = ccm_core.tmux_cmd("show-option", "-wt", win_target, "-qv", "@ccm_dir")
+    session_id = _window_session_id(win_target)
 
     if ccm_core.tmux_query("kill-window", "-t", win_target) is None:
         ccm_core.ccm_die(f"{name}: the window could not be closed; it may have moved — run the command again")
-    ccm_signals.cleanup_project_runtime_files(proj_dir)
+    ccm_signals.cleanup_project_runtime_files(
+        proj_dir, session_id, win_target.rpartition(":")[2])
 
     ccm_core.ccm_info(f"Removed project: {name}")
     ccm_commands._autosave_trigger()
@@ -699,13 +709,13 @@ def cmd_reset(name):
         ccm_core.ccm_die(f"Project not found: {name}")
     win_target = f"{session}:{win_idx}"
 
-    # Resolve @ccm_dir BEFORE we wipe options, so we can find the
-    # cwd-keyed runtime files.
+    # Resolve @ccm_dir and the session id BEFORE we wipe options, so we
+    # can find the runtime files; each is used when it can be read.
     proj_dir = ccm_core.tmux_cmd(
         "show-option", "-w", "-t", win_target, "-qv", "@ccm_dir",
     )
-    if proj_dir:
-        ccm_signals.cleanup_project_runtime_files(proj_dir)
+    ccm_signals.cleanup_project_runtime_files(
+        proj_dir, _window_session_id(win_target), win_idx)
 
     # Unset the cached state options. Use `-u` (unset) rather than
     # writing an empty string so detection treats the project as

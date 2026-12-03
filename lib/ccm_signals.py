@@ -38,10 +38,11 @@ detection path; the live pid → sessionId chain
 `ccm_detection::build_detection_context`.
 
 `cleanup_project_runtime_files` is the project-wide unlinker
-called from `cmd_unregister` / `cmd_remove`. It targets the
-session's hook artefacts via the cached `@ccm_session_id` plus
-the cwd-keyed caches (notify marker, git, port) in one place, so
-project deletion leaves no runtime trace behind.
+called from `cmd_unregister` / `cmd_remove` / `cmd_reset`. It
+targets the session's hook artefacts by the session id the caller
+read from the window itself, plus the cwd-keyed caches (notify
+marker, git, port) in one place, so project deletion leaves no
+runtime trace behind.
 
 Cross-module discipline: `ccm_core` is imported for late-bound
 access to `tmux_cmd` / `md5_hash` / runtime directory constants,
@@ -616,19 +617,51 @@ def read_latest_permission_mode(project_dir: str,
 
 # ─── Project-wide runtime cleanup ───
 
-def cleanup_project_runtime_files(project_dir):
+def _session_in_use_elsewhere(session_id, window_id):
+    """True when a Claude in a pane outside `window_id` runs
+    `session_id`, or when that cannot be told: tmux or ps unreadable, or
+    a Claude there whose session is unknown. A window's cached id can be
+    stale — its Claude may have moved to another window since."""
+    import ccm_agentview
+    import ccm_jsonl
+    from ccm_pane_state import claude_pids_by_pane
+    raw = ccm_core.tmux_query("list-panes", "-a", "-F", "#{window_id}\t#{pane_pid}")
+    ps_lines = ccm_core.ps_snapshot().splitlines()
+    if raw is None or not ps_lines:
+        return True
+    panes = [line.partition("\t") for line in raw.splitlines()]
+    pane_pids = [pid for _, _, pid in panes if pid.isdigit()]
+    own = {pid for wid, _, pid in panes if wid == window_id}
+    # Every Claude under a pane, at any depth: a shell can hold a
+    # suspended one, or another shell running one.
+    for pane_pid, claudes in claude_pids_by_pane(pane_pids, ps_lines).items():
+        if pane_pid in own:
+            continue
+        for claude_pid in claudes:
+            info = ccm_jsonl.read_session_info(claude_pid, ps_lines=ps_lines)
+            found = ccm_agentview.resolve_pane_session(info).session_id
+            if not found or found == session_id:
+                return True
+    return False
+
+
+def cleanup_project_runtime_files(project_dir, session_id, window_id):
     """Remove all runtime files for a project window.
 
-    Called from `cmd_unregister` and `cmd_remove`. Targets two
-    distinct keying schemes:
+    Called from `cmd_unregister`, `cmd_remove` and `cmd_reset`.
+    Targets two distinct keying schemes:
 
     1. Hook artefacts keyed on Claude Code session_id
        (`$HOOK_DIR/<sessionId>`, `.events.jsonl`, `.busy`, `.pending`,
        `.agent-activity`, `.agent-permit`, `.agent-permit.<agentId>`).
-       Discovered via the cached `@ccm_session_id` tmux option for
-       this project's window. Stale past-session files persist until
-       macOS `$TMPDIR` auto-cleanup; this is acceptable since the
-       resolver only matches the live session.
+       `session_id` is the window's `@ccm_session_id`, read by the
+       caller from window `window_id` before changing it. It is not
+       looked up by directory: another window of the same directory
+       runs another session, whose records must stay. They are left
+       alone without a readable id, and while that session runs in
+       another window (or that cannot be told). Stale past-session files
+       persist until macOS `$TMPDIR` auto-cleanup; this is acceptable
+       since the resolver only matches the live session.
 
     2. Caches keyed on `md5(project_dir)` (git-cache, port-cache,
        notify-marker). These are cwd-keyed because they identify
@@ -638,15 +671,10 @@ def cleanup_project_runtime_files(project_dir):
     missing file (normal case for inactive projects) is a silent
     no-op; one failure does not block the rest.
     """
-    if not project_dir:
-        return
-    expanded = _resolve_project_dir(project_dir)
-    cwd_key = ccm_core.md5_hash(expanded)
-
     session_ids = set()
-    cached_sid = _session_id_from_tmux(project_dir)
-    if ccm_core.is_safe_session_id(cached_sid):
-        session_ids.add(cached_sid)
+    if (ccm_core.is_safe_session_id(session_id)
+            and not _session_in_use_elsewhere(session_id, window_id)):
+        session_ids.add(session_id)
 
     for sid in session_ids:
         for suffix in ("", ".busy", ".pending", ".events.jsonl",
@@ -664,6 +692,9 @@ def cleanup_project_runtime_files(project_dir):
                 pass
 
     # Caches keyed on cwd: notification marker, git branch, ports.
+    if not project_dir:
+        return
+    cwd_key = ccm_core.md5_hash(_resolve_project_dir(project_dir))
     for directory in (
         ccm_core.CCM_NOTIFY_MARKER_DIR,
         ccm_core.CCM_GIT_CACHE_DIR,

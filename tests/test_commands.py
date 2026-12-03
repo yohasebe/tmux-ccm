@@ -893,7 +893,21 @@ class TestCmdAdd:
             ccm_commands.cmd_register("shell", "proj")
         assert {a[2] for a in mock_batch.call_args.args} == {"main:@6"}
 
+def _window_options(*args, **kw):
+    """A window whose `@ccm_dir` is /x/proj-dir and whose Claude
+    session is sid-own; other tmux calls answer ""."""
+    if "@ccm_dir" in args:
+        return "/x/proj-dir"
+    if "@ccm_session_id" in args:
+        return "sid-own"
+    return ""
+
+
 class TestCmdUnregister:
+    @pytest.fixture(autouse=True)
+    def _no_live_session_lookup(self, monkeypatch):
+        monkeypatch.setattr(ccm_signals, "_session_in_use_elsewhere", lambda sid, wid: True)
+
     @patch("ccm_commands._autosave_trigger")
     @patch("ccm_core.tmux_batch")
     @patch("ccm_core.tmux_cmd", return_value="orig-name")
@@ -945,7 +959,7 @@ class TestCmdUnregister:
     @patch("ccm_commands._autosave_trigger")
     @patch("ccm_signals.cleanup_project_runtime_files")
     @patch("ccm_core.tmux_batch")
-    @patch("ccm_core.tmux_cmd", return_value="/x/proj-dir")
+    @patch("ccm_core.tmux_cmd", side_effect=_window_options)
     @patch("ccm_core.find_window", return_value="2")
     @patch("ccm_core.get_session", return_value="main")
     def test_unregister_cleans_runtime_files(
@@ -956,7 +970,13 @@ class TestCmdUnregister:
         marker / caches — otherwise re-registering the same dir later
         inherits stale state."""
         ccm_commands.cmd_unregister("proj")
-        mock_cleanup.assert_called_once_with("/x/proj-dir")
+        # By the window's own session: another window of the directory
+        # runs another one.
+        mock_cleanup.assert_called_once_with("/x/proj-dir", "sid-own", "2")
+        unset = list(mock_batch.call_args_list[0].args)
+        assert ("set-option", "-wt", "main:2", "-u", "@ccm_session_id") in unset
+        reads = [c.args for c in mock_tmux.call_args_list if "@ccm_session_id" in c.args]
+        assert reads and all("main:2" in r for r in reads)
 
 
 # ─── cmd_remove ───
@@ -971,7 +991,7 @@ class TestCmdRemove:
 
     @patch("ccm_commands._autosave_trigger")
     @patch("ccm_signals.cleanup_project_runtime_files")
-    @patch("ccm_core.tmux_cmd", return_value="/x/proj-dir")
+    @patch("ccm_core.tmux_cmd", side_effect=_window_options)
     @patch("ccm_core.find_window", return_value="3")
     @patch("ccm_core.get_session", return_value="main")
     def test_remove_kills_window_and_cleans(
@@ -983,8 +1003,12 @@ class TestCmdRemove:
                       if c[0][0] == "kill-window"]
         assert len(kill_calls) == 1
         assert kill_calls[0][0][-1] == "main:3"
-        # cleanup runs AFTER resolving @ccm_dir but before returning
-        mock_cleanup.assert_called_once_with("/x/proj-dir")
+        # cleanup runs AFTER resolving @ccm_dir and the window's session
+        # id (both read before the window closes) but before returning
+        mock_cleanup.assert_called_once_with("/x/proj-dir", "sid-own", "3")
+        calls = [c.args for c in mock_tmux.call_args_list]
+        assert (calls.index(("show-option", "-wt", "main:3", "-qv", "@ccm_session_id"))
+                < calls.index(("kill-window", "-t", "main:3")))
         mock_auto.assert_called_once()
 
     @patch("ccm_commands._autosave_trigger")
@@ -1076,7 +1100,7 @@ class TestCmdReset:
             ccm_commands.cmd_reset("nonexistent")
 
     @patch("ccm_signals.cleanup_project_runtime_files")
-    @patch("ccm_core.tmux_cmd", return_value="/x/proj-dir")
+    @patch("ccm_core.tmux_cmd", side_effect=_window_options)
     @patch("ccm_core.find_window", return_value="3")
     @patch("ccm_core.get_session", return_value="main")
     def test_reset_calls_cleanup_with_project_dir(
@@ -1084,7 +1108,8 @@ class TestCmdReset:
     ):
         ccm_commands.cmd_reset("proj")
         # cleanup_project_runtime_files runs with the resolved @ccm_dir
-        mock_cleanup.assert_called_once_with("/x/proj-dir")
+        # and the window's own session id, read before it is unset
+        mock_cleanup.assert_called_once_with("/x/proj-dir", "sid-own", "3")
 
     @patch("ccm_signals.cleanup_project_runtime_files")
     @patch("ccm_core.tmux_cmd", return_value="/x/proj-dir")
@@ -1120,16 +1145,17 @@ class TestCmdReset:
         assert "send-keys" not in commands
 
     @patch("ccm_signals.cleanup_project_runtime_files")
-    @patch("ccm_core.tmux_cmd", return_value="")
+    @patch("ccm_core.tmux_cmd",
+           side_effect=lambda *a, **k: "sid-own" if "@ccm_session_id" in a else "")
     @patch("ccm_core.find_window", return_value="3")
     @patch("ccm_core.get_session", return_value="main")
-    def test_reset_skips_cleanup_when_no_proj_dir(
+    def test_reset_without_a_proj_dir_still_cleans_the_session(
         self, mock_session, mock_find, mock_tmux, mock_cleanup,
     ):
-        # `@ccm_dir` empty (e.g. registration drift) — still wipe
-        # window options, but skip cwd-keyed cache cleanup.
+        # `@ccm_dir` empty (e.g. registration drift): the session's
+        # records still go; the cleanup skips only the cwd-keyed caches.
         ccm_commands.cmd_reset("proj")
-        mock_cleanup.assert_not_called()
+        mock_cleanup.assert_called_once_with("", "sid-own", "3")
 
 
 # ─── cmd_rename ───

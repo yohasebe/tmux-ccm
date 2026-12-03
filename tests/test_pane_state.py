@@ -74,6 +74,31 @@ class TestFindClaudePid:
         ps = make_ps_lines((100, 50, 100, "zsh"))
         assert ccm_pane_state.find_claude_pid(100, ps) is None
 
+    def test_stops_at_the_first_child(self):
+        # Called per pane on every scan: lines after the match are not read.
+        def lines():
+            yield from make_ps_lines((200, 100, 100, "claude"))
+            raise AssertionError("read past the match")
+        assert ccm_pane_state.find_claude_pid(100, lines()) == "200"
+
+
+class TestClaudePidsByPane:
+    def test_every_depth_under_its_nearest_pane(self):
+        ps = make_ps_lines((100, 1, 100, "zsh"), (101, 100, 101, "bash"),
+                           (102, 101, 102, "claude"), (103, 100, 103, "claude"),
+                           (300, 1, 300, "claude"), (400, 1, 400, "claude"))
+        assert ccm_pane_state.claude_pids_by_pane(["100", "300"], ps) == {
+            "100": ["102", "103"], "300": ["300"]}
+
+    def test_a_pane_inside_another_pane_takes_its_own(self):
+        ps = make_ps_lines((100, 1, 100, "zsh"), (200, 100, 200, "zsh"),
+                           (201, 200, 201, "claude"))
+        assert ccm_pane_state.claude_pids_by_pane(["100", "200"], ps) == {"200": ["201"]}
+
+    def test_a_parent_loop_ends(self):
+        ps = make_ps_lines((5, 6, 5, "claude"), (6, 5, 6, "zsh"))
+        assert ccm_pane_state.claude_pids_by_pane(["100"], ps) == {}
+
 
 # ─── has_children ───
 

@@ -96,6 +96,11 @@ class TestProjectNotifyMarker:
 # ─── Project runtime-file cleanup (unregister / remove) ───
 
 class TestCleanupProjectRuntimeFiles:
+    @pytest.fixture(autouse=True)
+    def _session_used_nowhere_else(self, monkeypatch):
+        monkeypatch.setattr(ccm_signals, "_session_in_use_elsewhere",
+                            lambda sid, wid: False)
+
     def _setup_tmp(self, tmp_path, monkeypatch):
         for name, attr in (
             ("hooks", "CCM_HOOK_DIR"),
@@ -133,7 +138,7 @@ class TestCleanupProjectRuntimeFiles:
         )
         cwd_key = self._populate(tmp_path, project, sid)
 
-        ccm_signals.cleanup_project_runtime_files(project)
+        ccm_signals.cleanup_project_runtime_files(project, sid, "@1")
 
         for rel in (
             f"hooks/{sid}",
@@ -163,7 +168,7 @@ class TestCleanupProjectRuntimeFiles:
         cwd_a = self._populate(tmp_path, project_a, sid_a)
         cwd_b = self._populate(tmp_path, project_b, sid_b)
 
-        ccm_signals.cleanup_project_runtime_files(project_a)
+        ccm_signals.cleanup_project_runtime_files(project_a, sid_a, "@1")
 
         # Project A files gone
         assert not (tmp_path / "hooks" / sid_a).exists()
@@ -183,12 +188,12 @@ class TestCleanupProjectRuntimeFiles:
             ccm_signals, "_session_id_from_tmux", lambda d: None,
         )
         # Should not raise
-        ccm_signals.cleanup_project_runtime_files("/x/never-ran")
+        ccm_signals.cleanup_project_runtime_files("/x/never-ran", "", "@1")
 
     def test_empty_project_dir_noop(self, tmp_path, monkeypatch):
         self._setup_tmp(tmp_path, monkeypatch)
-        ccm_signals.cleanup_project_runtime_files("")
-        ccm_signals.cleanup_project_runtime_files(None)
+        ccm_signals.cleanup_project_runtime_files("", "", "@1")
+        ccm_signals.cleanup_project_runtime_files(None, None, "@1")
 
     def test_active_session_hook_files_removed(self, tmp_path, monkeypatch):
         """Cleanup uses the cached `@ccm_session_id` to find the
@@ -213,7 +218,7 @@ class TestCleanupProjectRuntimeFiles:
             (tmp_path / "hooks" / f"{sid}.agent-permit.x{n}").write_text("100 PERMIT")
         (tmp_path / "hooks" / "other-session.agent-permit.a1").write_text("100 PERMIT")
 
-        ccm_signals.cleanup_project_runtime_files(project)
+        ccm_signals.cleanup_project_runtime_files(project, sid, "@1")
 
         assert not (tmp_path / "hooks" / sid).exists()
         assert not (tmp_path / "hooks" / f"{sid}.events.jsonl").exists()
@@ -224,6 +229,139 @@ class TestCleanupProjectRuntimeFiles:
         assert not (tmp_path / "hooks" / f"{sid}.agent-permit.a1.12345").exists()
         assert not list((tmp_path / "hooks").glob(f"{sid}.agent-permit.x*"))
         assert (tmp_path / "hooks" / "other-session.agent-permit.a1").exists()
+
+    def test_another_window_of_the_same_directory_keeps_its_records(
+            self, tmp_path, monkeypatch):
+        # Two windows of one directory run two sessions; cleaning one
+        # leaves the other's event log and pending permission alone,
+        # whichever of them a lookup by directory would have found.
+        self._setup_tmp(tmp_path, monkeypatch)
+        project = "/x/shared"
+        monkeypatch.setattr(ccm_signals, "_session_id_from_tmux", lambda d: "sid-b")
+        self._populate(tmp_path, project, "sid-a")
+        self._populate(tmp_path, project, "sid-b")
+        self._waiting_for_permission(tmp_path, "sid-b")
+        ccm_signals.cleanup_project_runtime_files(project, "sid-a", "@1")
+        assert not (tmp_path / "hooks" / "sid-a.events.jsonl").exists()
+        assert (tmp_path / "hooks" / "sid-b.events.jsonl").exists()
+        self._still_waiting(project, "sid-b")
+
+    @staticmethod
+    def _waiting_for_permission(tmp_path, sid):
+        """The main conversation's PERMIT signal, as the hook writes it,
+        and a subagent's request waiting beside it."""
+        now = int(time.time())
+        (tmp_path / "hooks" / sid).write_text(f"{now} PERMIT Bash")
+        (tmp_path / "hooks" / f"{sid}.agent-permit.a1").write_text(f"{now} PERMIT Edit")
+
+    @staticmethod
+    def _still_waiting(project, sid):
+        # Each by its own detail: the main conversation's Bash, the
+        # subagent's Edit.
+        signal = ccm_signals.read_hook_signal(project, session_id=sid)
+        assert signal is not None and signal[1:] == ("PERMIT", "Bash")
+        agent = ccm_signals.read_agent_permit(project, session_id=sid)
+        assert agent is not None and "Edit" in str(agent[1])
+
+    def test_a_session_now_running_in_another_window_keeps_its_records(
+            self, tmp_path, monkeypatch):
+        # The removed window's cached id is stale: its Claude moved to
+        # another window, which still waits for a permission answer.
+        self._setup_tmp(tmp_path, monkeypatch)
+        project = "/x/shared"
+        asked = []
+        monkeypatch.setattr(ccm_signals, "_session_in_use_elsewhere",
+                            lambda sid, wid: asked.append((sid, wid)) or True)
+        self._populate(tmp_path, project, "sid-moved")
+        self._waiting_for_permission(tmp_path, "sid-moved")
+        ccm_signals.cleanup_project_runtime_files(project, "sid-moved", "@1")
+        assert asked == [("sid-moved", "@1")]
+        assert (tmp_path / "hooks" / "sid-moved.events.jsonl").exists()
+        self._still_waiting(project, "sid-moved")
+
+    def test_without_a_directory_the_session_records_are_still_removed(
+            self, tmp_path, monkeypatch):
+        self._setup_tmp(tmp_path, monkeypatch)
+        self._populate(tmp_path, "/x/proj", "sid-own")
+        ccm_signals.cleanup_project_runtime_files("", "sid-own", "@1")
+        assert not (tmp_path / "hooks" / "sid-own").exists()
+        assert not (tmp_path / "hooks" / "sid-own.events.jsonl").exists()
+
+    def test_without_a_session_id_no_session_records_are_removed(
+            self, tmp_path, monkeypatch):
+        self._setup_tmp(tmp_path, monkeypatch)
+        project = "/x/shared"
+        monkeypatch.setattr(ccm_signals, "_session_id_from_tmux", lambda d: "sid-b")
+        self._populate(tmp_path, project, "sid-b")
+        ccm_signals.cleanup_project_runtime_files(project, "", "@1")
+        assert (tmp_path / "hooks" / "sid-b.events.jsonl").exists()
+        assert (tmp_path / "hooks" / "sid-b.pending").exists()
+
+
+class TestSessionInUseElsewhere:
+    """Whether a Claude outside the window runs the session. The `ps`
+    text has `ps_snapshot`'s shape (pid ppid pgid name etime per line)
+    and goes through the real pane-to-Claude lookup."""
+
+    def _world(self, monkeypatch, panes, ps_text, sessions):
+        monkeypatch.setattr(ccm_core, "tmux_query", lambda *a, **k: panes)
+        monkeypatch.setattr(ccm_core, "ps_snapshot", lambda: ps_text)
+        import ccm_jsonl
+        read = []
+        monkeypatch.setattr(ccm_jsonl, "read_session_info",
+                            lambda cp, ps_lines=None: read.append(cp) or sessions.get(cp))
+        return read
+
+    PS = ("100 1 100 zsh 01:00\n101 100 100 claude 00:50\n"
+          "200 1 200 zsh 01:00\n201 200 200 claude 00:40\n")
+
+    def test_a_claude_in_another_window_running_it(self, monkeypatch):
+        read = self._world(monkeypatch, "@1\t100\n@2\t200", self.PS,
+                           {"101": {"sessionId": "other"}, "201": {"sessionId": "sid"}})
+        assert ccm_signals._session_in_use_elsewhere("sid", "@1") is True
+        assert read == ["201"]
+
+    def test_only_the_window_itself_running_it(self, monkeypatch):
+        self._world(monkeypatch, "@1\t100\n@2\t200", self.PS,
+                    {"101": {"sessionId": "sid"}, "201": {"sessionId": "other"}})
+        assert ccm_signals._session_in_use_elsewhere("sid", "@1") is False
+
+    def test_every_claude_of_a_shell_is_checked(self, monkeypatch):
+        # One suspended, another started in the same shell.
+        ps_text = self.PS + "202 200 202 claude 00:05\n"
+        self._world(monkeypatch, "@2\t200", ps_text,
+                    {"201": {"sessionId": "other"}, "202": {"sessionId": "sid"}})
+        assert ccm_signals._session_in_use_elsewhere("sid", "@1") is True
+
+    def test_a_claude_in_a_nested_shell_elsewhere(self, monkeypatch):
+        # pane zsh → bash → claude
+        ps_text = ("300 1 300 zsh 01:00\n301 300 301 bash 00:50\n"
+                   "302 301 302 claude 00:40\n")
+        self._world(monkeypatch, "@2\t300", ps_text, {"302": {"sessionId": "sid"}})
+        assert ccm_signals._session_in_use_elsewhere("sid", "@1") is True
+
+    def test_a_nested_claude_of_the_window_itself_does_not_count(self, monkeypatch):
+        ps_text = ("300 1 300 zsh 01:00\n301 300 301 bash 00:50\n"
+                   "302 301 302 claude 00:40\n")
+        read = self._world(monkeypatch, "@1\t300", ps_text, {"302": {"sessionId": "sid"}})
+        assert ccm_signals._session_in_use_elsewhere("sid", "@1") is False
+        assert read == []
+
+    def test_shells_elsewhere_do_not_count(self, monkeypatch):
+        self._world(monkeypatch, "@2\t300", self.PS + "300 1 300 zsh 01:00\n", {})
+        assert ccm_signals._session_in_use_elsewhere("sid", "@1") is False
+
+    def test_a_claude_elsewhere_whose_session_is_unknown(self, monkeypatch):
+        self._world(monkeypatch, "@2\t200", self.PS, {})
+        assert ccm_signals._session_in_use_elsewhere("sid", "@1") is True
+
+    def test_tmux_unreadable(self, monkeypatch):
+        self._world(monkeypatch, None, self.PS, {})
+        assert ccm_signals._session_in_use_elsewhere("sid", "@1") is True
+
+    def test_ps_unreadable(self, monkeypatch):
+        self._world(monkeypatch, "@2\t200", "", {})
+        assert ccm_signals._session_in_use_elsewhere("sid", "@1") is True
 
 
 class TestReadAgentPermit:
