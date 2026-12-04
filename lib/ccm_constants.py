@@ -165,6 +165,15 @@ JSONL_INTERRUPTED = "interrupted"
 # own note is the entire content of its record, so requiring that
 # separates it from every quotation of it.
 JSONL_INTERRUPT_RE = re.compile(r"^\[Request interrupted[^\]]*\]$")
+# The known spellings exactly. Only these may END a turn by their own
+# time (`ccm_jsonl._is_bare_interrupt_record`): that release fires on
+# the note alone, so a reworded note falls back to the looser reading
+# above rather than letting a user's bracketed message end a turn.
+JSONL_INTERRUPT_NOTES = frozenset((
+    "[Request interrupted by user]",
+    "[Request interrupted by user for tool use]",
+    "[Request interrupted]",
+))
 # How long after the `claude` process starts a `raw=BUSY` reading
 # is treated as MCP-loading startup rather than real work, when no
 # hook signal has been written yet. MCP server initialization

@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **The window can return to IDLE when Esc interrupts Claude after a tool result**, instead of staying BUSY for about a minute.
 - **Messages queued for the second window of a directory are delivered** once that window is idle. Messages for a name that two windows carry wait instead of going to either.
 - **A window that is moved or renumbered keeps its own state**, name, dashboard row, preview and notifications, and idle auto-exit checks each window once.
 - **Removing, unregistering or resetting a window keeps the state and waiting permission requests of other Claude sessions in the same directory.**

@@ -1212,3 +1212,44 @@ class TestDetectionSessionIdPassThrough:
             write_session_cache=False)
         assert (ctx.cli_status, ctx.cli_status_ms, ctx.cli_identity,
                 ctx.cli_pane) == ("busy", 1_700_000_000_500, "ok", "%5")
+
+    def test_interrupt_note_time_decides_the_release(self, monkeypatch):
+        now = int(time.time())
+        monkeypatch.setattr(ccm_signals, "read_events_tail", lambda *a, **k: (
+            {"ts": now - 20, "type": "prompt"},
+            {"ts": now - 8, "type": "posttool"}))
+        ctx = make_ctx(raw="IDLE", hook_state="BUSY", hook_ts=now - 8,
+                       hook_age=8, prev_state="BUSY", jsonl_age=8,
+                       jsonl_last_stop_reason="interrupted",
+                       jsonl_interrupt_age=5, now=now, session_id="sid-1")
+        _state, _rule, event_log_state = \
+            ccm_detection.resolve_state_from_context(ctx, "/p")
+        assert event_log_state == "IDLE"
+
+    @patch("ccm_core.tmux_cmd")
+    @patch("ccm_signals.read_events_tail")
+    @patch("ccm_signals.read_hook_signal")
+    @patch("ccm_jsonl.read_session_info")
+    def test_interrupt_note_time_reaches_the_context(
+            self, mock_info, mock_hook, mock_events, mock_tmux, tmp_path,
+            monkeypatch):
+        mock_info.return_value = {"sessionId": "uuid-abc",
+                                  "kind": "interactive", "cwd": str(tmp_path)}
+        mock_hook.return_value = None
+        mock_events.return_value = ()
+        mock_tmux.return_value = ""
+        noted = []
+
+        def fake_tail(*_a, interrupt_out=None, **_k):
+            noted.append(int(time.time()) - 4)
+            if interrupt_out is not None:
+                interrupt_out.append(noted[0])
+            return 9, "interrupted"
+        monkeypatch.setattr(ccm_jsonl, "read_jsonl_tail_info", fake_tail)
+        ps = make_ps_lines((100, 1, 100, "bash"), (200, 100, 100, "claude"))
+        panes = [("0:1", "100", "%0", "claude", "1", "48")]
+
+        ctx = ccm_detection.build_detection_context(
+            "0:1", str(tmp_path), "BUSY", panes, ps, "99999",
+            write_session_cache=False)
+        assert ctx.jsonl_interrupt_age == ctx.now - noted[0]

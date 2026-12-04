@@ -32,6 +32,7 @@ from ccm_constants import (
     BUSY_HOOK_JSONL_WINDOW,
     BUSY_STALE_RELEASE_SEC,
     JSONL_HOOK_GAP_TOLERANCE,
+    JSONL_INTERRUPTED,
     JSONL_USER_PENDING,
     PERMIT_MAX_TIMEOUT,
     TERMINAL_STOP_REASONS,
@@ -99,8 +100,22 @@ def _jsonl_fresher_than_event(latest, jsonl_age, now):
     return event_age > jsonl_age
 
 
+def _terminal_record_age(jsonl_stop_reason, jsonl_age, interrupt_age, raw):
+    """Age of the record that ended the turn. For an Esc-interrupted
+    turn on an idle screen that is the interrupt note, which
+    `jsonl_age` leaves out: a tool result and its PostToolUse hook can
+    share a second, and then only the note is later than the hook.
+    Anything else on screen keeps the activity's age, as a turn may
+    already run that has left no record yet."""
+    if (jsonl_stop_reason == JSONL_INTERRUPTED and interrupt_age >= 0
+            and raw == "IDLE"):
+        return interrupt_age
+    return jsonl_age
+
+
 def _jsonl_terminal_fresher_than_event(latest, jsonl_stop_reason,
-                                       jsonl_age, now):
+                                       jsonl_age, now, interrupt_age=-1,
+                                       raw=None):
     """Combines `_jsonl_fresher_than_event` with the terminal
     stop_reason check + the `JSONL_HOOK_GAP_TOLERANCE` window. Used
     by the start-class path, where the window is load-bearing: it is
@@ -108,9 +123,10 @@ def _jsonl_terminal_fresher_than_event(latest, jsonl_stop_reason,
     real activity is minutes old."""
     if jsonl_stop_reason not in TERMINAL_STOP_REASONS:
         return False
-    if jsonl_age > JSONL_HOOK_GAP_TOLERANCE:
+    age = _terminal_record_age(jsonl_stop_reason, jsonl_age, interrupt_age, raw)
+    if age > JSONL_HOOK_GAP_TOLERANCE:
         return False
-    return _jsonl_fresher_than_event(latest, jsonl_age, now)
+    return _jsonl_fresher_than_event(latest, age, now)
 
 
 def _jsonl_terminal_after_event(latest, jsonl_stop_reason, jsonl_age, now):
@@ -274,9 +290,12 @@ def _agent_request_waiting(events_seq, agent_permit_ts, raw, now):
     return True
 
 
-def classify_activity(events, jsonl_stop_reason, jsonl_age, raw, now):
+def classify_activity(events, jsonl_stop_reason, jsonl_age, raw, now,
+                      interrupt_age=-1):
     """Inspect the event-log tail (after phantom-subagent stripping)
     and JSONL signals to decide what Claude is doing right now.
+    `interrupt_age` is the Esc-interrupt note's age when the stop
+    reason is `JSONL_INTERRUPTED`, else -1.
     Returns (activity, evidence_event) where activity is one of the
     `ACTIVITY_*` constants and evidence_event is the event the
     decision was based on (or None for UNKNOWN cases without a
@@ -382,7 +401,7 @@ def classify_activity(events, jsonl_stop_reason, jsonl_age, raw, now):
         # even though no Stop hook fired (Esc bypasses Stop, or
         # hooks went silent under #16047-class regressions).
         if (raw != "PERMIT" and _jsonl_terminal_fresher_than_event(
-                latest, jsonl_stop_reason, jsonl_age, now)):
+                latest, jsonl_stop_reason, jsonl_age, now, interrupt_age, raw)):
             return ACTIVITY_AT_REST, latest
         # Combined-stale: latest start event AND JSONL both stale
         # past the long-tool window — the session has effectively
@@ -538,7 +557,7 @@ def map_activity_to_state(activity, raw, jsonl_stop_reason, jsonl_age,
 def derive_state_from_events(events, jsonl_stop_reason,
                              pid_present, claude_pid_age, raw=None,
                              jsonl_age=-1, now=0, agent_ts=0,
-                             agent_permit_ts=0):
+                             agent_permit_ts=0, interrupt_age=-1):
     """Pure function: resolve state from event-log tail + JSONL + pid.
 
     Arguments:
@@ -563,6 +582,8 @@ def derive_state_from_events(events, jsonl_stop_reason,
         agent_permit_ts: optional. Time of the newest subagent
             permission request still waiting, or 0. While it counts
             (`_agent_request_waiting`) the result is PERMIT.
+        interrupt_age: optional. Seconds since the Esc-interrupt note
+            when `jsonl_stop_reason` is `JSONL_INTERRUPTED`, else -1.
 
     Returns one of: "SHELL", "PERMIT", "BUSY", "IDLE", or None.
     None means "no authoritative answer" — the caller should commit
@@ -575,6 +596,7 @@ def derive_state_from_events(events, jsonl_stop_reason,
 
     activity, evidence = classify_activity(
         events_seq, jsonl_stop_reason, jsonl_age, raw, now,
+        interrupt_age=interrupt_age,
     )
     event_type = (evidence.get("type")
                   if isinstance(evidence, dict) else None)

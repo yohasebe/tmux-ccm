@@ -670,6 +670,62 @@ class TestDeriveStateFromEvents:
                 jsonl_age=since_interrupt, now=now, raw="IDLE",
             ) == "IDLE", f"still BUSY {since_interrupt}s after the interrupt"
 
+    def test_interrupt_after_a_tool_result_releases(self):
+        """Esc while Claude waits on the model after a tool result: the
+        result and its PostToolUse hook share a second, and the note
+        written at the Esc is the record later than the hook."""
+        now = 1800000000
+        events = ({"ts": now - 20, "type": "prompt"},
+                  {"ts": now - 10, "type": "pretool"},
+                  {"ts": now - 8, "type": "posttool"})
+        assert ccm_activity.derive_state_from_events(
+            events=events, jsonl_stop_reason="interrupted",
+            pid_present=True, claude_pid_age=9999,
+            jsonl_age=8, interrupt_age=5, now=now, raw="IDLE",
+        ) == "IDLE"
+
+    def test_interrupt_in_the_hook_second_does_not_release(self):
+        now = 1800000000
+        events = ({"ts": now - 20, "type": "prompt"},
+                  {"ts": now - 8, "type": "posttool"})
+        assert ccm_activity.derive_state_from_events(
+            events=events, jsonl_stop_reason="interrupted",
+            pid_present=True, claude_pid_age=9999,
+            jsonl_age=8, interrupt_age=8, now=now, raw="IDLE",
+        ) == "BUSY"
+
+    @pytest.mark.parametrize("raw", ["BUSY", "PERMIT"])
+    def test_interrupt_time_needs_an_idle_screen(self, raw):
+        now = 1800000000
+        events = ({"ts": now - 20, "type": "prompt"},
+                  {"ts": now - 8, "type": "posttool"})
+        assert ccm_activity.derive_state_from_events(
+            events=events, jsonl_stop_reason="interrupted",
+            pid_present=True, claude_pid_age=9999,
+            jsonl_age=8, interrupt_age=5, now=now, raw=raw,
+        ) != "IDLE"
+
+    @pytest.mark.parametrize("raw,state", [("IDLE", "PERMIT"), ("BUSY", "BUSY")])
+    def test_interrupt_time_does_not_answer_a_permission_request(self, raw, state):
+        now = 1800000000
+        events = ({"ts": now - 20, "type": "prompt"},
+                  {"ts": now - 8, "type": "permit_req"})
+        assert ccm_activity.derive_state_from_events(
+            events=events, jsonl_stop_reason="interrupted",
+            pid_present=True, claude_pid_age=9999,
+            jsonl_age=8, interrupt_age=4, now=now, raw=raw,
+        ) == state
+
+    def test_interrupt_age_counts_only_for_an_interrupted_turn(self):
+        now = 1800000000
+        events = ({"ts": now - 20, "type": "prompt"},
+                  {"ts": now - 8, "type": "posttool"})
+        assert ccm_activity.derive_state_from_events(
+            events=events, jsonl_stop_reason="end_turn",
+            pid_present=True, claude_pid_age=9999,
+            jsonl_age=8, interrupt_age=3, now=now, raw="IDLE",
+        ) == "BUSY"
+
     def test_interrupt_older_than_the_event_does_not_release(self):
         """An interrupt from a PREVIOUS turn must not release the
         current one: the release keys on the transcript being newer

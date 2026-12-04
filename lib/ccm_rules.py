@@ -150,6 +150,9 @@ class DetectionContext:
     # seconds, behind `jsonl_age`; 0 when unknown. Observed only, like
     # the `cli_*` fields.
     jsonl_activity_ts: int = 0
+    # Seconds since the Esc-interrupt note when the transcript's stop
+    # reason is `JSONL_INTERRUPTED`, else -1.
+    jsonl_interrupt_age: int = -1
 
 
 class Action(Enum):

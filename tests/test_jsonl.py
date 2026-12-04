@@ -15,8 +15,8 @@ from unittest.mock import patch, MagicMock, call
 
 import pytest
 
-import ccm_core
 import ccm_activity
+import ccm_core
 import ccm_constants
 import ccm_canaries
 import ccm_commands
@@ -1020,6 +1020,191 @@ class TestJsonlEscInterruptRecord:
         ])
         age, _stop = ccm_jsonl.read_jsonl_tail_info("/p/q")
         assert age >= 290, "the interrupt note refreshed the activity age"
+
+    @staticmethod
+    def _noted(session_id="session"):
+        noted = []
+        info = {"kind": "interactive", "sessionId": session_id, "cwd": "/p/q"}
+        ccm_jsonl.read_jsonl_tail_info("/p/q", claude_pid=42, session_info=info,
+                                       interrupt_out=noted)
+        return noted
+
+    def test_interrupt_time_is_handed_out_apart_from_activity(
+            self, tmp_path, monkeypatch):
+        f = self._setup_project(tmp_path, monkeypatch)
+        now = int(time.time())
+        write_jsonl(f, [
+            assistant_record(now - 300, stop_reason="tool_use"),
+            self._interrupt(now - 5),
+        ])
+        assert self._noted() == [now - 5]
+        age, _stop = ccm_jsonl.read_jsonl_tail_info("/p/q")
+        assert age >= 290
+
+    def test_interrupt_time_only_from_the_sessions_own_transcript(
+            self, tmp_path, monkeypatch):
+        f = self._setup_project(tmp_path, monkeypatch)
+        now = int(time.time())
+        write_jsonl(f, [
+            assistant_record(now - 300, stop_reason="tool_use"),
+            self._interrupt(now - 5),
+        ])
+        assert self._noted(session_id="another") == []
+
+    def test_the_newest_of_several_interrupt_notes_counts(
+            self, tmp_path, monkeypatch):
+        f = self._setup_project(tmp_path, monkeypatch)
+        now = int(time.time())
+        write_jsonl(f, [
+            assistant_record(now - 300, stop_reason="tool_use"),
+            self._interrupt(now - 20),
+            self._interrupt(now - 5),
+        ])
+        assert self._noted() == [now - 5]
+
+    def test_no_interrupt_time_when_the_newest_note_has_none(
+            self, tmp_path, monkeypatch):
+        f = self._setup_project(tmp_path, monkeypatch)
+        now = int(time.time())
+        untimed = self._interrupt(now - 5)
+        del untimed["timestamp"]
+        write_jsonl(f, [
+            assistant_record(now - 300, stop_reason="tool_use"),
+            self._interrupt(now - 20),
+            untimed,
+        ])
+        assert self._noted() == []
+
+    @pytest.mark.parametrize("content", [
+        [{"type": "text", "text": "[Request interrupted by user]"},
+         {"type": "text", "text": "then run the tests"}],
+        [{"type": "text", "text": "[Request interrupted by user]"},
+         {"type": "image", "source": {}}],
+    ])
+    def test_no_interrupt_time_from_a_note_with_more_content(
+            self, tmp_path, monkeypatch, content):
+        f = self._setup_project(tmp_path, monkeypatch)
+        now = int(time.time())
+        write_jsonl(f, [
+            assistant_record(now - 300, stop_reason="tool_use"),
+            {"type": "user", "timestamp": _iso_ts(now - 5),
+             "message": {"role": "user", "content": content}},
+        ])
+        assert self._noted() == []
+
+    @pytest.mark.parametrize("text,noted", [
+        ("[Request interrupted by user]", True),
+        ("[Request interrupted by user for tool use]", True),
+        ("[Request interrupted]", True),
+        ("[Request interrupted? Please retry the task]", False),
+        ("  [Request interrupted]\n", False),
+    ])
+    def test_interrupt_time_only_from_a_known_note(
+            self, tmp_path, monkeypatch, text, noted):
+        f = self._setup_project(tmp_path, monkeypatch)
+        now = int(time.time())
+        tool_done = now - 8
+        write_jsonl(f, [
+            assistant_record(now - 10, stop_reason="tool_use"),
+            {"type": "user", "timestamp": _iso_ts(tool_done),
+             "message": {"content": [{"type": "tool_result",
+                                      "tool_use_id": "t1", "content": "ok"}]}},
+            self._interrupt(now - 5, text),
+        ])
+        found = self._noted()
+        assert found == ([now - 5] if noted else [])
+        age, stop = ccm_jsonl.read_jsonl_tail_info("/p/q")
+        events = ({"ts": now - 20, "type": "prompt"},
+                  {"ts": tool_done, "type": "posttool"})
+        assert ccm_activity.derive_state_from_events(
+            events=events, jsonl_stop_reason=stop, pid_present=True,
+            claude_pid_age=9999, jsonl_age=age, now=now, raw="IDLE",
+            interrupt_age=(now - found[0]) if found else -1,
+        ) == ("IDLE" if noted else "BUSY")
+
+    def test_no_interrupt_time_before_an_untimed_record(
+            self, tmp_path, monkeypatch):
+        f = self._setup_project(tmp_path, monkeypatch)
+        now = int(time.time())
+        write_jsonl(f, [
+            assistant_record(now - 300, stop_reason="tool_use"),
+            self._interrupt(now - 5),
+            {"type": "user", "message": {"content": "next task please"}},
+        ])
+        assert self._noted() == []
+
+    def test_no_interrupt_time_once_a_queued_message_is_taken_up(
+            self, tmp_path, monkeypatch):
+        f = self._setup_project(tmp_path, monkeypatch)
+        now = int(time.time())
+        write_jsonl(f, [
+            assistant_record(now - 300, stop_reason="tool_use"),
+            self._interrupt(now - 5),
+            {"type": "queue-operation", "operation": "dequeue",
+             "timestamp": _iso_ts(now - 4)},
+        ])
+        assert self._noted() == []
+
+    def test_no_interrupt_time_once_a_newer_record_follows(
+            self, tmp_path, monkeypatch):
+        f = self._setup_project(tmp_path, monkeypatch)
+        now = int(time.time())
+        write_jsonl(f, [
+            assistant_record(now - 300, stop_reason="tool_use"),
+            self._interrupt(now - 60),
+            {"type": "queue-operation", "operation": "dequeue",
+             "timestamp": _iso_ts(now - 3)},
+            {"type": "user", "timestamp": _iso_ts(now - 2),
+             "message": {"content": "next task please"}},
+        ])
+        assert self._noted() == []
+        _age, stop = ccm_jsonl.read_jsonl_tail_info("/p/q")
+        assert stop != ccm_constants.JSONL_INTERRUPTED
+
+    @pytest.mark.parametrize("after,state", [
+        ([], "IDLE"),
+        ([{"type": "queue-operation", "operation": "dequeue"}], "BUSY"),
+        ([{"type": "queue-operation", "operation": "dequeue"},
+          {"type": "user", "message": {"content": "queued task"}}], "BUSY"),
+    ])
+    def test_interrupt_after_a_tool_result_decides_the_turn(
+            self, tmp_path, monkeypatch, after, state):
+        f = self._setup_project(tmp_path, monkeypatch)
+        now = int(time.time())
+        tool_done = now - 8
+        records = [
+            assistant_record(now - 10, stop_reason="tool_use"),
+            {"type": "user", "timestamp": _iso_ts(tool_done),
+             "message": {"content": [{"type": "tool_result",
+                                      "tool_use_id": "t1", "content": "ok"}]}},
+            self._interrupt(now - 5),
+        ]
+        records += [dict(r, timestamp=_iso_ts(now - 4)) for r in after]
+        write_jsonl(f, records)
+        noted = []
+        info = {"kind": "interactive", "sessionId": "session", "cwd": "/p/q"}
+        age, stop = ccm_jsonl.read_jsonl_tail_info(
+            "/p/q", claude_pid=42, session_info=info, interrupt_out=noted)
+        events = ({"ts": now - 20, "type": "prompt"},
+                  {"ts": tool_done, "type": "posttool"})
+        assert ccm_activity.derive_state_from_events(
+            events=events, jsonl_stop_reason=stop, pid_present=True,
+            claude_pid_age=9999, jsonl_age=age, now=now, raw="IDLE",
+            interrupt_age=(now - noted[0]) if noted else -1,
+        ) == state
+
+    def test_parked_reader_hands_out_the_interrupt_time(
+            self, tmp_path, monkeypatch):
+        f = self._setup_project(tmp_path, monkeypatch)
+        now = int(time.time())
+        write_jsonl(f, [
+            assistant_record(now - 300, stop_reason="tool_use"),
+            self._interrupt(now - 5),
+        ])
+        noted = []
+        ccm_jsonl.read_jsonl_tail_info_for_session("/p/q", "session",
+                                                   interrupt_out=noted)
+        assert noted == [now - 5]
 
     def test_a_real_prompt_after_the_interrupt_wins(
             self, tmp_path, monkeypatch):

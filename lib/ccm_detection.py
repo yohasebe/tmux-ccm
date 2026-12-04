@@ -304,15 +304,17 @@ def build_detection_context(win_target, project_dir, prev_state,
                 hook_age = now - hook_ts
 
     jsonl_activity = []
+    jsonl_interrupt = []
     if activity_session.parked:
         jsonl_age, jsonl_last_stop_reason = (
             ccm_jsonl.read_jsonl_tail_info_for_session(
-                activity_session.cwd or project_dir, session_id)
+                activity_session.cwd or project_dir, session_id,
+                interrupt_out=jsonl_interrupt)
             if session_id else (-1, None))
     elif project_dir:
         jsonl_age, jsonl_last_stop_reason = ccm_jsonl.read_jsonl_tail_info(
             project_dir, claude_pid=claude_pid, session_info=session_info,
-            activity_out=jsonl_activity,
+            activity_out=jsonl_activity, interrupt_out=jsonl_interrupt,
         )
     else:
         jsonl_age, jsonl_last_stop_reason = -1, None
@@ -391,6 +393,7 @@ def build_detection_context(win_target, project_dir, prev_state,
         cli_identity=cli.identity,
         cli_pane=claude_pane if claude_pid is not None else "",
         jsonl_activity_ts=int(jsonl_activity[0]) if jsonl_activity else 0,
+        jsonl_interrupt_age=(now - int(jsonl_interrupt[0])) if jsonl_interrupt else -1,
     )
 
 
@@ -623,6 +626,7 @@ def _resolve_own_state(ctx: DetectionContext, project_dir: str,
             now=ctx.now,
             agent_ts=ctx.agent_ts,
             agent_permit_ts=ctx.agent_permit_ts,
+            interrupt_age=ctx.jsonl_interrupt_age,
         )
 
     state = event_log_state if event_log_state is not None else legacy_state
@@ -804,6 +808,7 @@ def _trace_scan(win_target, ctx, rule, state, event_log_state=None,
             "hook_age": ctx.hook_age,
             "jsonl_age": ctx.jsonl_age,
             "jsonl_stop": ctx.jsonl_last_stop_reason,
+            "jsonl_interrupt_age": ctx.jsonl_interrupt_age,
             "claude_pid_age": ctx.claude_pid_age,
             "session_id": ctx.session_id,
             "session_unresolved": ctx.session_unresolved,
