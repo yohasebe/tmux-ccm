@@ -175,14 +175,14 @@ def test_connected_window_has_no_launch_warning(pane, monkeypatch):
 def test_large_housekeeping_keeps_terminal(tmp_path, kind, size):
     path = write_lines(tmp_path / 'tail.jsonl', [record('user', ts=NOW - 110), record(),
                        {'type': kind, 'data': 'x' * size}])
-    assert ccm_jsonl._parse_jsonl_tail(str(path), 1, path.stat().st_size) == (NOW - 100, 'end_turn', None)
+    assert ccm_jsonl._parse_jsonl_tail(str(path), 1, path.stat().st_size) == (NOW - 100, 'end_turn', None, None)
 
 
 def test_large_new_prompt_is_not_skipped(tmp_path):
     prompt = record('user', ts=NOW)
     prompt['message']['content'] = 'x' * 170000
     path = write_lines(tmp_path / 'tail.jsonl', [record(), prompt])
-    assert ccm_jsonl._parse_jsonl_tail(str(path), 1, path.stat().st_size) == (NOW, JSONL_USER_PENDING, None)
+    assert ccm_jsonl._parse_jsonl_tail(str(path), 1, path.stat().st_size) == (NOW, JSONL_USER_PENDING, None, None)
 
 
 def test_reverse_read_budget_and_no_partial_record(tmp_path, monkeypatch):
@@ -214,9 +214,9 @@ def test_reverse_read_budget_and_no_partial_record(tmp_path, monkeypatch):
         return reader
     # `open` is the builtin; the module has no such attribute to replace.
     monkeypatch.setattr(ccm_jsonl, 'open', tracked, raising=False)
-    assert ccm_jsonl._parse_jsonl_tail(str(path), 1, path.stat().st_size) == (None, None, None)
+    assert ccm_jsonl._parse_jsonl_tail(str(path), 1, path.stat().st_size) == (None, None, None, None)
     assert opened[0].total == 1024 * 1024
-    assert ccm_jsonl._parse_jsonl_tail(str(path), 1, path.stat().st_size) == (None, None, None)
+    assert ccm_jsonl._parse_jsonl_tail(str(path), 1, path.stat().st_size) == (None, None, None, None)
     assert len(opened) == 1
 
 
@@ -255,7 +255,7 @@ def test_ambiguous_stop_preserves_recent_or_visible_work(event_age, jsonl_age, r
 def test_housekeeping_line_limit(tmp_path):
     path = write_lines(tmp_path / 'tail.jsonl', [record()] +
                        [{'type': 'cost-state'}] * 201)
-    assert ccm_jsonl._parse_jsonl_tail(str(path), 1, path.stat().st_size) == (None, None, None)
+    assert ccm_jsonl._parse_jsonl_tail(str(path), 1, path.stat().st_size) == (None, None, None, None)
 
 
 def test_fresh_assistant_stops_before_old_large_history(tmp_path, monkeypatch):

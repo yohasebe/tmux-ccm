@@ -327,6 +327,20 @@ commit at that instant would record; `gap` shows the allowed observation gap.
 Keep periodic status detection or the dashboard running to observe committed
 progress. Tracing alone does not replace those detection passes.
 
+The state is followed by `(bg)` when the window would show it once that
+detection is applied; a rule that holds keeps the stored flag. Before the
+`cli=` part, `int=<seconds>` gives the age of the Esc interrupt note that the
+release compares, when the transcript ends with one, and
+`queue=<operation>,<seconds>` the newest queue operation among the
+transcript records read for the latest activity, with its age (`?` when its
+time is unreadable). An operation that is not a short ASCII word shows as
+`unknown`. The `CCM_DEBUG_TRACE` records carry these as `bg_shown`,
+`jsonl_interrupt_age`, `jsonl_queue_op` and `jsonl_queue_ts` (unix seconds, 0
+when unreadable). A `compact` event in the event log carries `cp`, the side
+of the compaction and what started it when the hook reports it: `pre:manual`,
+`post:auto`, and so on, with `unknown` after the side (`post:unknown`) for
+anything else.
+
 Each line ends with what Claude Code itself publishes for the window's first
 non-ignored Claude session, `cli=<status>/<identity>@<pane>,<updated ms>`,
 and a candidate state for comparison, `→ <state>:<reason>`. Detection does

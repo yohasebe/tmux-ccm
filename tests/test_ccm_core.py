@@ -1159,3 +1159,8 @@ def test_a_malformed_registry_session_id_resolves_to_no_session(bad, monkeypatch
                         lambda pid, ps=None: {"sessionId": bad, "cwd": "/missing"})
     assert ccm_commands._pane_session_id("%1", []) is None
     assert ccm_jsonl.jsonl_path_for_session("/missing", bad) is None
+
+
+@pytest.mark.parametrize("value,flag", [("1", True), ("yes", True), ("0", False), ("", False)])
+def test_stored_bg_flag_reads_alike_everywhere(value, flag):
+    assert ccm_core.bg_flag_set(value) is flag

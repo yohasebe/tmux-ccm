@@ -898,6 +898,12 @@ def _pane_is_ignored(pc) -> bool:
     return len(pc) >= 7 and bool(pc[6]) and pc[6] != "0"
 
 
+def bg_flag_set(value) -> bool:
+    """Whether a stored `@ccm_bg_active` value marks the window `(bg)`:
+    any value but empty or "0". ccm itself sets "1" or unsets it."""
+    return bool(value) and value != "0"
+
+
 def _parse_window_line(line):
     """Parse one row of the list-windows output. Returns a dict of
     field strings, or None if the line is malformed / missing the
@@ -1001,7 +1007,7 @@ def _resolve_window_state(row, fast, panes_cache, ps_lines, own_pgid):
         state = ccm_detection.detect_window_state(
             row["window_id"], row["proj_dir"], row["prev_state"],
             panes_cache, ps_lines, own_pgid,
-            prev_bg_active=bool(row["bg_active_str"]),
+            prev_bg_active=bg_flag_set(row["bg_active_str"]),
             cached_session_id=row["cached_session_id"],
             cached_work_clock=(row["work_clock"], row["work_clock_ts"]),
             cached_unresolved_idle=row["unresolved_idle"],
@@ -1494,8 +1500,7 @@ def build_project_list(fast=False, *, by_window=False, window_id=None,
             win_idx=row["win_target"].split(":")[-1],
             name=row["project"], directory=proj_dir, state=state,
             branch=branch, ports=ports, completed_at=sort_ts,
-            bg_active=bool(row["bg_active_str"]
-                           and row["bg_active_str"] != "0"),
+            bg_active=bg_flag_set(row["bg_active_str"]),
             pane_count=pane_count,
             permission_mode=permission_mode,
             ignored_panes=ignored_panes,

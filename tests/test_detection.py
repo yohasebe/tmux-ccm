@@ -726,6 +726,34 @@ class TestDebugTraceHook:
         assert (rec["cli_status_ms"], rec["cli_pane"]) == ((now - 2) * 1000, "%5")
         assert (rec["cli_work_ts"], rec["cli_work_from"]) == (now - 9, "prompt")
 
+    @pytest.mark.parametrize("raw,background_work,shown", [
+        ("BUSY", False, True), ("IDLE", True, True), ("IDLE", False, False)])
+    def test_trace_records_whether_bg_is_shown(
+            self, tmp_path, monkeypatch, raw, background_work, shown):
+        trace = tmp_path / "trace.log"
+        now = int(time.time())
+        ctx = make_ctx(raw=raw, prev_state="IDLE", now=now,
+                       background_work=background_work,
+                       jsonl_queue_op="dequeue", jsonl_queue_ts=now - 3)
+        monkeypatch.setenv("CCM_DEBUG_TRACE", str(trace))
+        self._apply(ctx, "IDLE", [()])
+        rec = json.loads(trace.read_text())
+        assert rec["bg_shown"] is shown
+        assert (rec["jsonl_queue_op"], rec["jsonl_queue_ts"]) == ("dequeue", now - 3)
+
+    @pytest.mark.parametrize("stored", [True, False])
+    def test_a_held_cycle_traces_the_stored_bg_flag(
+            self, tmp_path, monkeypatch, stored):
+        trace = tmp_path / "trace.log"
+        ctx = make_ctx(raw="BUSY", prev_state="IDLE", prev_bg_active=stored)
+        rule = ccm_rules.Rule(name="held", action=ccm_rules.Action.HOLD_NO_WRITE)
+        monkeypatch.setenv("CCM_DEBUG_TRACE", str(trace))
+        with patch.object(ccm_detection, "_set_win_state"), \
+             patch.object(ccm_core, "tmux_cmd") as tmux:
+            ccm_detection.apply_actions("0:5", "/p", ctx, rule, "IDLE", events=[()])
+        assert json.loads(trace.read_text())["bg_shown"] is stored
+        assert not any("@ccm_bg_active" in c.args for c in tmux.call_args_list)
+
     @pytest.mark.parametrize("tail,failure,reason", [
         ([], None, "unobservable:no-events"),
         # What the reader returns when the log cannot be read.
@@ -1240,10 +1268,12 @@ class TestDetectionSessionIdPassThrough:
         mock_tmux.return_value = ""
         noted = []
 
-        def fake_tail(*_a, interrupt_out=None, **_k):
+        def fake_tail(*_a, interrupt_out=None, queue_out=None, **_k):
             noted.append(int(time.time()) - 4)
             if interrupt_out is not None:
                 interrupt_out.append(noted[0])
+            if queue_out is not None:
+                queue_out.append(("enqueue", noted[0] - 1))
             return 9, "interrupted"
         monkeypatch.setattr(ccm_jsonl, "read_jsonl_tail_info", fake_tail)
         ps = make_ps_lines((100, 1, 100, "bash"), (200, 100, 100, "claude"))
@@ -1253,3 +1283,4 @@ class TestDetectionSessionIdPassThrough:
             "0:1", str(tmp_path), "BUSY", panes, ps, "99999",
             write_session_cache=False)
         assert ctx.jsonl_interrupt_age == ctx.now - noted[0]
+        assert (ctx.jsonl_queue_op, ctx.jsonl_queue_ts) == ("enqueue", noted[0] - 1)

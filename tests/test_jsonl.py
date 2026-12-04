@@ -1193,6 +1193,57 @@ class TestJsonlEscInterruptRecord:
             interrupt_age=(now - noted[0]) if noted else -1,
         ) == state
 
+    @staticmethod
+    def _queue(session_id="session"):
+        queue = []
+        info = {"kind": "interactive", "sessionId": session_id, "cwd": "/p/q"}
+        ccm_jsonl.read_jsonl_tail_info("/p/q", claude_pid=42, session_info=info,
+                                       queue_out=queue)
+        return queue
+
+    def test_newest_queue_operation_is_handed_out(self, tmp_path, monkeypatch):
+        f = self._setup_project(tmp_path, monkeypatch)
+        now = int(time.time())
+        write_jsonl(f, [
+            assistant_record(now - 30, stop_reason="end_turn"),
+            {"type": "queue-operation", "operation": "enqueue",
+             "timestamp": _iso_ts(now - 20)},
+            {"type": "queue-operation", "operation": "dequeue",
+             "timestamp": _iso_ts(now - 10)},
+        ])
+        assert self._queue() == [("dequeue", now - 10)]
+        assert self._queue(session_id="another") == []
+
+    def test_an_untimed_newest_operation_is_not_replaced_by_an_older_one(
+            self, tmp_path, monkeypatch):
+        f = self._setup_project(tmp_path, monkeypatch)
+        now = int(time.time())
+        write_jsonl(f, [
+            assistant_record(now - 30, stop_reason="end_turn"),
+            {"type": "queue-operation", "operation": "enqueue",
+             "timestamp": _iso_ts(now - 20)},
+            {"type": "queue-operation", "operation": "dequeue"},
+        ])
+        assert self._queue() == [("dequeue", None)]
+
+    @pytest.mark.parametrize("operation", ["déqueue", "x" * 17, 7, ["dequeue"]])
+    def test_an_unexpected_operation_reads_as_unknown(
+            self, tmp_path, monkeypatch, operation):
+        f = self._setup_project(tmp_path, monkeypatch)
+        now = int(time.time())
+        write_jsonl(f, [
+            assistant_record(now - 30, stop_reason="end_turn"),
+            {"type": "queue-operation", "operation": operation,
+             "timestamp": _iso_ts(now - 10)},
+        ])
+        assert self._queue() == [("unknown", now - 10)]
+
+    def test_no_queue_operation_without_one(self, tmp_path, monkeypatch):
+        f = self._setup_project(tmp_path, monkeypatch)
+        write_jsonl(f, [assistant_record(int(time.time()) - 30,
+                                         stop_reason="end_turn")])
+        assert self._queue() == []
+
     def test_parked_reader_hands_out_the_interrupt_time(
             self, tmp_path, monkeypatch):
         f = self._setup_project(tmp_path, monkeypatch)
@@ -1201,10 +1252,25 @@ class TestJsonlEscInterruptRecord:
             assistant_record(now - 300, stop_reason="tool_use"),
             self._interrupt(now - 5),
         ])
-        noted = []
+        noted, queue = [], []
+        write_jsonl(f, [
+            assistant_record(now - 300, stop_reason="tool_use"),
+            self._interrupt(now - 5),
+        ])
         ccm_jsonl.read_jsonl_tail_info_for_session("/p/q", "session",
-                                                   interrupt_out=noted)
+                                                   interrupt_out=noted,
+                                                   queue_out=queue)
         assert noted == [now - 5]
+        assert queue == []
+        write_jsonl(f, [
+            assistant_record(now - 300, stop_reason="end_turn"),
+            {"type": "queue-operation", "operation": "dequeue",
+             "timestamp": _iso_ts(now - 3)},
+        ])
+        ccm_jsonl._jsonl_activity_cache.clear()
+        ccm_jsonl.read_jsonl_tail_info_for_session("/p/q", "session",
+                                                   queue_out=queue)
+        assert queue == [("dequeue", now - 3)]
 
     def test_a_real_prompt_after_the_interrupt_wins(
             self, tmp_path, monkeypatch):

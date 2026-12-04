@@ -767,6 +767,35 @@ _latest_type() {
     [[ "$output" == "compact" ]]
 }
 
+@test "on-pre-tool-use.sh: a compaction records its side and trigger" {
+    _run_hook on-pre-tool-use.sh \
+        '{"hook_event_name":"PreCompact","cwd":"/x/test-project","trigger":"manual"}'
+    _run_hook on-pre-tool-use.sh \
+        '{"hook_event_name":"PostCompact","cwd":"/x/test-project","trigger":"auto"}'
+    run jq -r '.cp' "$EVENTS_FILE"
+    [[ "$output" == $'pre:manual\npost:auto' ]]
+}
+
+@test "on-pre-tool-use.sh: an unknown compaction trigger reads as unknown" {
+    _run_hook on-pre-tool-use.sh \
+        '{"hook_event_name":"PostCompact","cwd":"/x/test-project","trigger":"auto2"}'
+    _run_hook on-pre-tool-use.sh \
+        '{"hook_event_name":"PostCompact","cwd":"/x/test-project","trigger":["manual"]}'
+    _run_hook on-pre-tool-use.sh \
+        '{"hook_event_name":"PostCompact","cwd":"/x/test-project","trigger":"auto\n"}'
+    _run_hook on-pre-tool-use.sh \
+        '{"hook_event_name":"PreCompact","cwd":"/x/test-project"}'
+    run jq -r '.cp' "$EVENTS_FILE"
+    [[ "$output" == $'post:unknown\npost:unknown\npost:unknown\npre:unknown' ]]
+}
+
+@test "on-pre-tool-use.sh: other events carry no compaction field" {
+    _run_hook on-pre-tool-use.sh \
+        '{"hook_event_name":"PreToolUse","cwd":"/x/test-project","trigger":"manual"}'
+    run jq -r 'has("cp")' "$EVENTS_FILE"
+    [[ "$output" == "false" ]]
+}
+
 @test "on-stop.sh: emits stop event and removes signal file" {
     # Pre-populate the signal file so we can observe the stop-path
     # delete behaviour alongside the event append.

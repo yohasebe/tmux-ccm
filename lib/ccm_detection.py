@@ -305,16 +305,18 @@ def build_detection_context(win_target, project_dir, prev_state,
 
     jsonl_activity = []
     jsonl_interrupt = []
+    jsonl_queue = []
     if activity_session.parked:
         jsonl_age, jsonl_last_stop_reason = (
             ccm_jsonl.read_jsonl_tail_info_for_session(
                 activity_session.cwd or project_dir, session_id,
-                interrupt_out=jsonl_interrupt)
+                interrupt_out=jsonl_interrupt, queue_out=jsonl_queue)
             if session_id else (-1, None))
     elif project_dir:
         jsonl_age, jsonl_last_stop_reason = ccm_jsonl.read_jsonl_tail_info(
             project_dir, claude_pid=claude_pid, session_info=session_info,
             activity_out=jsonl_activity, interrupt_out=jsonl_interrupt,
+            queue_out=jsonl_queue,
         )
     else:
         jsonl_age, jsonl_last_stop_reason = -1, None
@@ -394,6 +396,8 @@ def build_detection_context(win_target, project_dir, prev_state,
         cli_pane=claude_pane if claude_pid is not None else "",
         jsonl_activity_ts=int(jsonl_activity[0]) if jsonl_activity else 0,
         jsonl_interrupt_age=(now - int(jsonl_interrupt[0])) if jsonl_interrupt else -1,
+        jsonl_queue_op=jsonl_queue[0][0] if jsonl_queue else "",
+        jsonl_queue_ts=int(jsonl_queue[0][1] or 0) if jsonl_queue else 0,
     )
 
 
@@ -409,8 +413,6 @@ def apply_actions(win_target, project_dir, ctx: DetectionContext, rule: Rule,
     forwarded to `_trace_scan` so the debug trace records both
     states on every scan regardless of which one is committed.
     """
-    action = rule.action
-
     # Optional trace log — useful for debugging false-BUSY / false-IDLE
     # reports without requiring a second ccm process. Activated by
     # setting CCM_DEBUG_TRACE to a file path in the environment of the
@@ -420,7 +422,7 @@ def apply_actions(win_target, project_dir, ctx: DetectionContext, rule: Rule,
     # Writing happens here (after the rule is known, before side
     # effects) so a malformed trace never corrupts real state.
     _trace_scan(win_target, ctx, rule, state, event_log_state=event_log_state,
-                events=events)
+                events=events, bg_shown=bg_flag_after(rule, state, ctx))
 
     # Record SHELL transitions for cluster-crash detection (#48069).
     # A transition into SHELL from a known *active* state (BUSY /
@@ -455,10 +457,7 @@ def apply_actions(win_target, project_dir, ctx: DetectionContext, rule: Rule,
             ccm_core.tmux_cmd("set-option", "-wut", win_target,
                               PERMIT_WHERE_OPTION)
 
-    # A PERMIT an external tool reports is kept even where the rule
-    # holds: the state it sets is not the rule's guess.
-    if action == Action.HOLD_NO_WRITE and not (
-            state == "PERMIT" and ctx.external_wait is not None):
+    if _rule_holds(rule, state, ctx):
         return state
 
     # Work-clock persistence. The tick check in ccm_pane_state
@@ -517,7 +516,7 @@ def apply_actions(win_target, project_dir, ctx: DetectionContext, rule: Rule,
     # BUSY, or while Claude Code reports background work outstanding;
     # cleared otherwise, so a stale flag cannot survive a state
     # change.
-    if state == "IDLE" and (ctx.raw == "BUSY" or ctx.background_work):
+    if shows_bg(state, ctx):
         # Only write when transitioning into bg-active mode.
         if not ctx.prev_bg_active:
             ccm_core.tmux_cmd("set-option", "-wt", win_target, "@ccm_bg_active", "1")
@@ -529,6 +528,30 @@ def apply_actions(win_target, project_dir, ctx: DetectionContext, rule: Rule,
         ccm_core.tmux_cmd("set-option", "-wut", win_target, "@ccm_bg_active")
 
     return state
+
+
+def shows_bg(state, ctx):
+    """True when a cycle that commits `state` sets `(bg)`: the state is
+    IDLE and either something Claude started is still alive (raw=BUSY)
+    or Claude Code reported background work outstanding."""
+    return state == "IDLE" and (ctx.raw == "BUSY" or bool(ctx.background_work))
+
+
+def _rule_holds(rule, state, ctx):
+    """True when applying `rule` keeps the committed state and the
+    window's flags as they are. A PERMIT an external tool reports is
+    kept even where the rule holds: the state it sets is not the
+    rule's guess."""
+    return rule.action == Action.HOLD_NO_WRITE and not (
+        state == "PERMIT" and ctx.external_wait is not None)
+
+
+def bg_flag_after(rule, state, ctx):
+    """Whether the window shows `(bg)` once this cycle is applied: a
+    held cycle keeps the stored flag (`ctx.prev_bg_active`)."""
+    if _rule_holds(rule, state, ctx):
+        return ctx.prev_bg_active
+    return shows_bg(state, ctx)
 
 
 def _event_log_enabled():
@@ -739,7 +762,7 @@ def cli_trace_fields(ctx, state, events):
 
 
 def _trace_scan(win_target, ctx, rule, state, event_log_state=None,
-                events=None):
+                events=None, bg_shown=False):
     """Append one JSON record per detection cycle when CCM_DEBUG_TRACE
     is set. Records include every DetectionContext field plus the
     rule name and resolved state. Failure to open/write the trace
@@ -809,6 +832,8 @@ def _trace_scan(win_target, ctx, rule, state, event_log_state=None,
             "jsonl_age": ctx.jsonl_age,
             "jsonl_stop": ctx.jsonl_last_stop_reason,
             "jsonl_interrupt_age": ctx.jsonl_interrupt_age,
+            "jsonl_queue_op": ctx.jsonl_queue_op,
+            "jsonl_queue_ts": ctx.jsonl_queue_ts,
             "claude_pid_age": ctx.claude_pid_age,
             "session_id": ctx.session_id,
             "session_unresolved": ctx.session_unresolved,
@@ -818,6 +843,7 @@ def _trace_scan(win_target, ctx, rule, state, event_log_state=None,
             "agent_ts": ctx.agent_ts,
             "agent_permit_ts": ctx.agent_permit_ts,
             "background_work": ctx.background_work,
+            "bg_shown": bg_shown,
             "rule": rule.name,
             "phase": rule.phase,
             "state": state,

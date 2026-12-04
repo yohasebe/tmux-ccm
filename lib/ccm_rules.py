@@ -153,6 +153,11 @@ class DetectionContext:
     # Seconds since the Esc-interrupt note when the transcript's stop
     # reason is `JSONL_INTERRUPTED`, else -1.
     jsonl_interrupt_age: int = -1
+    # The transcript's newest queue operation read and its time (unix
+    # seconds, 0 when unreadable); "" and 0 when none was read.
+    # Observed only.
+    jsonl_queue_op: str = ""
+    jsonl_queue_ts: int = 0
 
 
 class Action(Enum):

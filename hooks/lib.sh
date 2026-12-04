@@ -353,7 +353,7 @@ ccm_hook_event_name() {
 #
 # Format: JSONL, append-only. One hook invocation = one line.
 # Path: $HOOK_DIR/<session_id>.events.jsonl
-# Schema: {"ts": <unix_seconds>, "type": "<normalized>"[, "mode": "<permission_mode>"][, "bg": <count>][, "bgk": "<kinds>"]}
+# Schema: {"ts": <unix_seconds>, "type": "<normalized>"[, "mode": "<permission_mode>"][, "bg": <count>][, "bgk": "<kinds>"][, "cp": "<pre|post>:<trigger>"]}
 #
 # `type` is restricted to the normalized vocabulary:
 #   prompt, pretool, posttool, subagent, compact, stop,
@@ -366,7 +366,9 @@ ccm_hook_event_name() {
 # (extracted and sanitized by ccm_hook_init in the caller's scope).
 # `bg` rides along on a `stop` when Claude Code reported background
 # work still outstanding (background tasks and scheduled crons); it
-# is left out when there is none.
+# is left out when there is none. `cp` rides along on a `compact`:
+# which side of the compaction it marks and what started it
+# (`pre:manual`, `post:auto`, ...).
 # Fields other than "type" are opaque to the detection layer —
 # `derive_state_from_events` keys on "type" only; display readers use
 # `ccm_signals.read_latest_permission_mode` to surface the mode badge.
@@ -376,9 +378,10 @@ ccm_hook_event_name() {
 # prevent the legacy signal-file path from running.
 #
 # Args: $1=HOOK_DIR, $2=KEY (Claude Code session_id), $3=TYPE (normalized event type),
-#       $4=OPTIONAL count of outstanding background work (digits only)
+#       $4=OPTIONAL count of outstanding background work (digits only),
+#       $5=OPTIONAL kinds of that work, $6=OPTIONAL compaction side and trigger
 ccm_append_event() {
-    local hook_dir="$1" key="$2" type="$3" bg="${4:-}" bg_kinds="${5:-}"
+    local hook_dir="$1" key="$2" type="$3" bg="${4:-}" bg_kinds="${5:-}" cp="${6:-}"
     local ts events_file mode extra=""
     [[ -z "$hook_dir" || -z "$key" || -z "$type" ]] && return 0
     ts=${EPOCHSECONDS:-$(date +%s)}
@@ -390,6 +393,8 @@ ccm_append_event() {
     local LC_ALL=C
     bg_kinds="${bg_kinds//[^A-Za-z0-9 ,_-]/}"
     [[ -n "$bg_kinds" ]] && extra="${extra},\"bgk\":\"${bg_kinds:0:200}\""
+    cp="${cp//[^a-z:_-]/}"
+    [[ -n "$cp" ]] && extra="${extra},\"cp\":\"${cp:0:32}\""
     printf '{"ts":%s,"type":"%s"%s}\n' "$ts" "$type" "$extra" >> "$events_file" 2>/dev/null || true
     return 0
 }

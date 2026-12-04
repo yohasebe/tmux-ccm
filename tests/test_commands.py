@@ -1795,7 +1795,7 @@ class TestCmdDebugTrace:
     stubbed time.sleep after the first tick."""
 
     def _run_one_tick(self, monkeypatch, capsys, *, rows, needle,
-                      session="main"):
+                      session="main", ctx=None):
         """Run cmd_debug_trace for exactly one tick. Returns the
         (stdout, stderr) captured up to the loop break."""
         monkeypatch.setattr(ccm_core, "get_session", lambda: session)
@@ -1814,7 +1814,7 @@ class TestCmdDebugTrace:
         monkeypatch.setattr(ccm_core, "tmux_cmd", tmux_side_effect)
         monkeypatch.setattr(ccm_core, "ps_snapshot", lambda: "")
         monkeypatch.setattr(ccm_detection, "build_detection_context",
-                            lambda *a, **kw: make_ctx(raw="IDLE"))
+                            lambda *a, **kw: ctx or make_ctx(raw="IDLE"))
         rule = ccm_rules.Rule(name="default", phase="idle")
         monkeypatch.setattr(
             ccm_detection, "resolve_state_from_context",
@@ -1854,6 +1854,48 @@ class TestCmdDebugTrace:
         _, err = self._run_one_tick(monkeypatch, capsys,
                                     rows=rows, needle="demo")
         assert "proj-x (main:1)" in err
+
+    def test_tick_line_shows_bg_interrupt_and_queue(self, monkeypatch, capsys):
+        now = int(time.time())
+        ctx = make_ctx(raw="BUSY", now=now, jsonl_interrupt_age=4,
+                       jsonl_queue_op="dequeue", jsonl_queue_ts=now - 2)
+        out, _ = self._run_one_tick(monkeypatch, capsys,
+                                    rows="main:@1\talpha\t/dir/alpha",
+                                    needle="alpha", ctx=ctx)
+        assert "→ IDLE(bg)" in out
+        assert "  int=4  queue=dequeue,2" in out
+
+    @pytest.mark.parametrize("stored,flag", [("1", True), ("0", False), ("", False)])
+    def test_trace_reads_the_stored_bg_flag(self, monkeypatch, capsys, stored, flag):
+        seen = {}
+        monkeypatch.setattr(ccm_core, "get_session", lambda: "main")
+
+        def tmux(*args, **kw):
+            if args[0] == "list-windows":
+                return "main:@1\talpha\t/dir/alpha"
+            if args[0] == "display-message":
+                return "main:1\t@1\t100"
+            if args[0] == "show-option" and "@ccm_bg_active" in args:
+                return stored
+            return ""
+        monkeypatch.setattr(ccm_core, "tmux_cmd", tmux)
+        monkeypatch.setattr(ccm_core, "ps_snapshot", lambda: "")
+
+        def build(*a, **kw):
+            seen.update(kw)
+            return make_ctx(raw="IDLE")
+        monkeypatch.setattr(ccm_detection, "build_detection_context", build)
+        rule = ccm_rules.Rule(name="default", phase="idle")
+        monkeypatch.setattr(ccm_detection, "resolve_state_from_context",
+                            lambda ctx, d, events_out=None: ("IDLE", rule, None))
+        monkeypatch.setattr("signal.signal", lambda *a, **kw: None)
+
+        def stop_sleep(_seconds):
+            raise _StopTrace
+        monkeypatch.setattr("time.sleep", stop_sleep)
+        with pytest.raises(_StopTrace):
+            ccm_commands.cmd_debug_trace("alpha", interval=5.0)
+        assert seen["prev_bg_active"] is flag
 
     def test_tick_line_contains_context_columns(self, monkeypatch,
                                                 capsys):
@@ -1911,7 +1953,7 @@ class TestDebugTraceStopsByItself:
             if args[0] == "display-message":
                 looked_up.append(args[args.index("-t") + 1])
                 return replies.pop(0) if len(replies) > 1 else replies[0]
-            if args[0] == "show-option":
+            if args[0] == "show-option" and "@ccm_prev_state" in args:
                 scanned_targets.append(args[args.index("-t") + 1])
             return ""
         monkeypatch.setattr(ccm_core, "tmux_cmd", tmux)

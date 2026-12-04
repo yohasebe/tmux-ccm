@@ -402,7 +402,7 @@ def auto_exit_idle(projects):
         # IDLE (bg): the conversation waits for the user, but work it
         # started goes on (a background agent, a process it spawned).
         # Exiting would end that work.
-        if bg_active and bg_active != "0":
+        if ccm_core.bg_flag_set(bg_active):
             continue
         if window_id == current_window:
             continue

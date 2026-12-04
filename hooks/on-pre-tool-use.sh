@@ -37,6 +37,19 @@ case "$_event_name" in
     PreCompact|PostCompact)           _event_type="compact"  ;;
     *)                                _event_type="pretool"  ;;
 esac
-ccm_append_event "$HOOK_DIR" "$KEY" "$_event_type"
+# Which side of a compaction this is and what started it (manual
+# /compact or automatic), kept on the event for observation.
+_compact=""
+if [[ "$_event_type" == compact ]]; then
+    _side=pre; [[ "$_event_name" == PostCompact ]] && _side=post
+    # Compared inside jq, so only the exact values count: the shell
+    # would drop a trailing newline before any test could see it.
+    _trigger=$(printf '%s' "$INPUT" | jq -r \
+        'if .trigger == "manual" or .trigger == "auto" then .trigger else "unknown" end' \
+        2>/dev/null) || _trigger=unknown
+    [[ "$_trigger" == manual || "$_trigger" == auto ]] || _trigger=unknown
+    _compact="${_side}:${_trigger}"
+fi
+ccm_append_event "$HOOK_DIR" "$KEY" "$_event_type" "" "" "$_compact"
 
 ccm_write_signal "$HOOK_DIR" "$KEY" "BUSY" "$CWD"

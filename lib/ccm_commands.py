@@ -1464,7 +1464,7 @@ def cmd_debug_trace(target_match, interval=0.3,
         "# read-only: unresolved idle history advances only when detection commits; "
         "idle_credit shows stored->candidate seconds, gap is the allowed interval\n"
         f"# columns: time  raw  prev  hook(state,age)  pid_age  jsonl(age,stop)  ev(derive)  rule[phase]  →  state[action]"
-        "  cli=status/identity@pane,ms → candidate:reason\n"
+        "  [int=interrupt age] [queue=operation,age]  cli=status/identity@pane,ms → candidate:reason\n"
     )
     sys.stderr.flush()
 
@@ -1509,6 +1509,9 @@ def cmd_debug_trace(target_match, interval=0.3,
         prev_state = ccm_core.tmux_cmd(
             "show-option", "-wqv", "-t", window_id, "@ccm_prev_state",
         ) or ""
+        prev_bg_active = ccm_core.bg_flag_set(ccm_core.tmux_cmd(
+            "show-option", "-wqv", "-t", window_id, "@ccm_bg_active",
+        ))
 
         # Invalidate the JSONL activity cache so each tick is a fresh
         # read — without this, trace would show stale ages across
@@ -1518,6 +1521,7 @@ def cmd_debug_trace(target_match, interval=0.3,
         ctx = ccm_detection.build_detection_context(
             window_id, proj_dir, prev_state,
             panes_cache, ps_lines, own_pgid,
+            prev_bg_active=prev_bg_active,
             write_session_cache=False,
         )
         # Use the REAL two-path merge (event-log derive primary,
@@ -1550,6 +1554,13 @@ def cmd_debug_trace(target_match, interval=0.3,
 
         # What Claude Code publishes for this session, and what the
         # state would become if it were used. Observed only.
+        transcript_label = ""
+        if ctx.jsonl_interrupt_age >= 0:
+            transcript_label += f"  int={ctx.jsonl_interrupt_age}"
+        if ctx.jsonl_queue_op:
+            queue_age = ctx.now - ctx.jsonl_queue_ts if ctx.jsonl_queue_ts else "?"
+            transcript_label += f"  queue={ctx.jsonl_queue_op},{queue_age}"
+        shown = state + ("(bg)" if ccm_detection.bg_flag_after(rule, state, ctx) else "")
         cli = ccm_detection.cli_trace_fields(ctx, state, events)
         cli_label = (f"  cli={ctx.cli_status or '-'}/{ctx.cli_identity}"
                      f"@{ctx.cli_pane or '-'},{ctx.cli_status_ms or '-'}"
@@ -1561,8 +1572,8 @@ def cmd_debug_trace(target_match, interval=0.3,
             f"hook={hook_str:10}  pid_age={str(pid_age):4}  "
             f"jsonl={jsonl_str:20}  "
             f"ev={event_log_state or '-':5}  "
-            f"{rule_label:42} → {state:5} [{action_short}]{idle_label}"
-            f"{cli_label}\n"
+            f"{rule_label:42} → {shown:5} [{action_short}]{idle_label}"
+            f"{transcript_label}{cli_label}\n"
         )
         sys.stdout.flush()
 
