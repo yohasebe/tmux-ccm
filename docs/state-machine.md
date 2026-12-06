@@ -202,6 +202,7 @@ A pure function over `(events, jsonl_stop_reason, jsonl_age, pid_present, claude
 8. Latest event is `stop`:
    - JSONL stop_reason terminal → `IDLE`
    - JSONL stop_reason `tool_use` or `user_pending` → `BUSY`; known progress is exempt from short stale release.
+     An eligible `user` record appended after the latest terminal assistant record sets `user_pending`, including when both timestamps fall in the same second. Slash-command wrappers, prompt shell commands (`!cmd`) and the Esc interrupt note are not eligible.
    - Missing or other non-terminal stop reason → initially `BUSY`. If `raw="IDLE"`, the Stop has a valid timestamp older than `BUSY_STALE_RELEASE_SEC`, and the readable JSONL activity is also older than that window (or unavailable), return `None` and defer to legacy. The default window is 60 s, with strict `>` boundaries. A fresh Stop, fresh activity, unknown/future event timestamp, `raw="BUSY"`, or `raw="PERMIT"` prevents this release.
 9. Final A' override: if `raw=="PERMIT"` and candidate ≠ `"PERMIT"` → `"PERMIT"` (capture-pane footer match wins)
 

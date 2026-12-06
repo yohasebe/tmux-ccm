@@ -444,6 +444,103 @@ class TestJsonlTailStopReason:
         age, stop = ccm_jsonl.read_jsonl_tail_info("/p/q")
         assert stop == ccm_jsonl.JSONL_USER_PENDING
 
+    def test_queued_message_in_the_same_second_promotes(
+        self, tmp_path, monkeypatch
+    ):
+        """A message queued during the reply is taken up within the
+        second the turn ends, and no hook announces its turn. Written
+        after the terminal record, it is pending even with an equal
+        timestamp."""
+        f = self._setup_project(tmp_path, monkeypatch)
+        now = int(time.time()) - 5
+        write_jsonl(f, [
+            {"type": "queue-operation", "operation": "enqueue",
+             "timestamp": _iso_ts(now - 3)},
+            assistant_record(now + 0.2, stop_reason="end_turn"),
+            {"type": "queue-operation", "operation": "dequeue",
+             "timestamp": _iso_ts(now + 0.5)},
+            {"type": "system", "subtype": "stop_hook_summary",
+             "timestamp": _iso_ts(now + 0.4)},
+            {"type": "user", "timestamp": _iso_ts(now + 0.6),
+             "message": {"content": "queued question"}},
+        ])
+        age, stop = ccm_jsonl.read_jsonl_tail_info("/p/q")
+        assert stop == ccm_jsonl.JSONL_USER_PENDING
+
+    def test_reply_in_the_same_second_as_its_prompt_is_not_pending(
+        self, tmp_path, monkeypatch
+    ):
+        """File order decides in both directions: a prompt answered
+        within the same second is not pending."""
+        f = self._setup_project(tmp_path, monkeypatch)
+        now = int(time.time()) - 5
+        write_jsonl(f, [
+            {"type": "user", "timestamp": _iso_ts(now + 0.1),
+             "message": {"content": "question"}},
+            assistant_record(now + 0.8, stop_reason="end_turn"),
+        ])
+        age, stop = ccm_jsonl.read_jsonl_tail_info("/p/q")
+        assert stop == "end_turn"
+
+    @pytest.mark.parametrize("idle_for", [1, 65, 3600])
+    def test_prompt_shell_command_after_a_reply_stays_idle(
+        self, tmp_path, monkeypatch, idle_for
+    ):
+        """A `!cmd` run after the reply writes its command and output
+        as `user` records with no assistant turn; the window must not
+        read as working, however long it stays like that."""
+        f = self._setup_project(tmp_path, monkeypatch)
+        now = int(time.time()) - 5
+        write_jsonl(f, [
+            assistant_record(now + 0.2, stop_reason="end_turn"),
+            {"type": "user", "timestamp": _iso_ts(now + 0.6),
+             "message": {"content": "<bash-input>ls</bash-input>"}},
+            {"type": "user", "timestamp": _iso_ts(now + 0.7),
+             "message": {"content": "<bash-stdout>a\nb</bash-stdout>"
+                                    "<bash-stderr></bash-stderr>"}},
+        ])
+        age, stop = ccm_jsonl.read_jsonl_tail_info("/p/q")
+        assert stop == "end_turn"
+        assert ccm_activity.derive_state_from_events(
+            [{"ts": now, "type": "stop"}], stop, True, 1000,
+            raw="IDLE", jsonl_age=age, now=now + idle_for) == "IDLE"
+
+    def test_prompt_quoting_shell_tags_still_promotes(
+        self, tmp_path, monkeypatch
+    ):
+        f = self._setup_project(tmp_path, monkeypatch)
+        now = int(time.time()) - 5
+        write_jsonl(f, [
+            assistant_record(now - 20, stop_reason="end_turn"),
+            {"type": "user", "timestamp": _iso_ts(now),
+             "message": {"content": "<bash-input>ls</bash-input> prints "
+                                    "nothing, why?"}},
+        ])
+        age, stop = ccm_jsonl.read_jsonl_tail_info("/p/q")
+        assert stop == ccm_jsonl.JSONL_USER_PENDING
+
+    @pytest.mark.parametrize("content", [
+        "<bash-input>ls</bash-input>\nExplain the difference.\n"
+        "<bash-input>ls -a</bash-input>",
+        "<bash-stdout>a</bash-stdout><bash-stderr></bash-stderr>\nWhy?\n"
+        "<bash-stdout>b</bash-stdout><bash-stderr></bash-stderr>",
+    ])
+    def test_prompt_between_quoted_shell_tags_is_pending(
+        self, tmp_path, monkeypatch, content
+    ):
+        f = self._setup_project(tmp_path, monkeypatch)
+        now = int(time.time()) - 5
+        write_jsonl(f, [
+            assistant_record(now - 1, stop_reason="end_turn"),
+            {"type": "user", "timestamp": _iso_ts(now),
+             "message": {"content": content}},
+        ])
+        age, stop = ccm_jsonl.read_jsonl_tail_info("/p/q")
+        assert stop == ccm_jsonl.JSONL_USER_PENDING
+        assert ccm_activity.derive_state_from_events(
+            [{"ts": now - 1, "type": "stop"}], stop, True, 1000,
+            raw="IDLE", jsonl_age=age, now=now + 65) == "BUSY"
+
     def test_does_not_promote_when_assistant_was_tool_use(
         self, tmp_path, monkeypatch
     ):

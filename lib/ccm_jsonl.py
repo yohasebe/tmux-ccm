@@ -83,6 +83,18 @@ JSONL_LOCAL_COMMAND_PREFIXES = (
     "<local-command-caveat>",
 )
 
+# A shell command run from the prompt (`!cmd`) writes two `user`
+# records whose whole content is these tags: the command, then its
+# output. Neither triggers an assistant turn. Matched as the whole
+# content, with no shell tag inside a tag's text, so a prompt that
+# quotes the tags, even around its own words, still counts.
+_SHELL_TAG_TEXT = r"(?:(?!</?bash-(?:input|stdout|stderr)>).)*"
+JSONL_SHELL_RECORD_RE = re.compile(
+    rf"<bash-input>{_SHELL_TAG_TEXT}</bash-input>"
+    rf"|<bash-stdout>{_SHELL_TAG_TEXT}</bash-stdout>"
+    rf"<bash-stderr>{_SHELL_TAG_TEXT}</bash-stderr>",
+    re.DOTALL)
+
 # Reverse reads stop at the first sufficient activity evidence. Each changed
 # file costs at most 1 MiB of I/O and 200 non-empty record parses; a single
 # record is also bounded by that byte budget. Unchanged files use the LRU.
@@ -538,21 +550,25 @@ def scan_newest_jsonl(project_dir: str, exclude_stems=frozenset(),
 
 def _is_local_command_user_record(rec: dict) -> bool:
     """True when a `user` record is a local slash-command wrapper
-    (/model, /status, /clear, …) rather than a genuine prompt.
+    (/model, /status, /clear, …) or a prompt shell command rather
+    than a genuine prompt.
 
-    Two independent signals, either sufficient:
-      - `isMeta: true` (the <local-command-caveat> record), or
+    Three independent signals, any sufficient:
+      - `isMeta: true` (the <local-command-caveat> record),
       - the leading text content begins with a local-command tag
         (the <command-name> / <local-command-stdout> records, which
-        carry no isMeta flag).
+        carry no isMeta flag), or
+      - the whole content is a shell command record.
     These records produce no assistant turn, so treating them as
     real activity would falsely surface BUSY. See
-    JSONL_LOCAL_COMMAND_PREFIXES.
+    JSONL_LOCAL_COMMAND_PREFIXES and JSONL_SHELL_RECORD_RE.
     """
     if rec.get("isMeta") is True:
         return True
     msg = rec.get("message")
     content = msg.get("content") if isinstance(msg, dict) else None
+    if isinstance(content, str) and JSONL_SHELL_RECORD_RE.fullmatch(content):
+        return True
     text: Optional[str] = None
     if isinstance(content, str):
         text = content
@@ -670,11 +686,13 @@ def _parse_jsonl_tail(
             `tool_use` / `end_turn` / `max_tokens` / `stop_sequence`,
             etc.), OR
           * the synthetic value `JSONL_USER_PENDING` when the latest
-            real-activity record is a `user` entry whose timestamp is
-            newer than the latest assistant record AND that assistant
-            had a terminal stop_reason. This indicates a fresh user
-            prompt is in flight (extended-thinking case where claude
-            has not written any new assistant record yet).
+            real-activity record is a `user` entry written after the
+            latest assistant record AND that assistant had a terminal
+            stop_reason. This indicates a fresh user prompt is in
+            flight (extended-thinking case where claude has not written
+            any new assistant record yet). File order decides, not the
+            timestamps: a queued message can start its turn within the
+            second the previous turn stops, with no hook announcing it.
         None when the tail contained neither.
       - unix timestamp of the newest Esc-interrupt note when the
         stop-state is `JSONL_INTERRUPTED`, the note is its record's
@@ -801,11 +819,12 @@ def _parse_jsonl_tail(
         if real_ts is not None and latest_assistant_ts is not None:
             break
 
-    # Promote to JSONL_USER_PENDING when a user record is newer than
-    # the latest terminal assistant — i.e. the user just submitted a
+    # Promote to JSONL_USER_PENDING when a user record was written
+    # after the latest terminal assistant — i.e. the user just submitted a
     # new prompt and claude has not written any response yet.
+    # The scan ends at the first timed assistant record, so a user
+    # record read at all was written after it.
     if (latest_user_ts is not None and latest_assistant_ts is not None
-            and latest_user_ts > latest_assistant_ts
             and last_stop_reason in TERMINAL_STOP_REASONS):
         last_stop_reason = JSONL_USER_PENDING
 
