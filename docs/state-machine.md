@@ -177,7 +177,7 @@ A pure function over `(events, jsonl_stop_reason, jsonl_age, pid_present, claude
 
    **Stale-permit release.** A permit-class event can stay "latest" forever, because resolving a permission fires no hook at all (upstream gap, [#79651](https://github.com/anthropics/claude-code/issues/79651)) and an Esc-dismissed one fires no `Stop` either. Without this rule, a resolved permission would leave `⚠ PERMIT` on screen indefinitely.
 
-   The rule does not endanger a menu still awaiting a selection: a live `AskUserQuestion` menu renders the footer `Enter to select · ↑/↓ to navigate · n to add notes · Esc to cancel`, which `PATTERN_PERMIT_FOOTER` matches through its structural `Enter to \S… · …Esc to \w+` branch, so a displayed menu resolves to `raw="PERMIT"` and is caught by the first bullet regardless of age. The `raw=="IDLE"` gate therefore selects exactly the resolved-but-unreported case. Both halves are pinned for the known footer shapes by `test_ask_user_question_menu_footer_is_a_permit_footer` and `test_idle_composer_is_not_a_permit_footer`.
+   The rule does not endanger a menu still awaiting a selection: a live `AskUserQuestion` menu renders the footer `Enter to select · ↑/↓ to navigate · n to add notes · Esc to cancel` (`↑/↓ to navigate · Enter to select · Esc to cancel` from Claude Code 2.1.339), which `PATTERN_PERMIT_FOOTER` matches through its structural `Enter to \S… · …Esc to \w+` branch, so a displayed menu resolves to `raw="PERMIT"` and is caught by the first bullet regardless of age. The `raw=="IDLE"` gate therefore selects exactly the resolved-but-unreported case. Both halves are pinned for the known footer shapes by `test_ask_user_question_menu_footer_is_a_permit_footer` and `test_idle_composer_is_not_a_permit_footer`.
 6. Latest event is start-class (`prompt` / `pretool` / `posttool` / `subagent` / `compact`, and `compacted` unless item 8 applies):
    - **Phantom-subagent shortcut** (`latest.type == "subagent"` AND `raw≠"PERMIT"`): Claude Code's upstream fires occasional spurious `subagent` events in idle periods; legitimate subagent invocations always come mid-conversation. Walk back through stacked phantom subagents to find the underlying rest marker, then resolve as if the phantom did not exist:
      - immediately-preceding non-subagent event is `notify_idle` → `IDLE` (Claude self-reported idle; the phantom does not invalidate that, even when raw briefly disagrees because `❯` is off-screen)
@@ -239,8 +239,10 @@ Confirmation footers may start with an adjustment hint before `Enter`:
 `←/→ to adjust · Enter to apply · Esc to cancel` (`/autocompact`),
 `←/→ to adjust · Enter to confirm · s for this session only · Esc to cancel`
 (`/effort`), or `Space to toggle · Enter to confirm · Esc to cancel`
-(`/fast`). These forms are covered for Claude Code 2.1.280. Only the
-known adjustment/toggle prefix is optional; arbitrary leading prose,
+(`/fast`). These forms are covered for Claude Code 2.1.280. A question's
+list may also start with `↑/↓ to navigate` (`↑/↓ to navigate · Enter to
+select · Esc to cancel`, Claude Code 2.1.339) unless the line also has a
+`to switch` hint. Only these known prefixes are optional; arbitrary leading prose,
 bare `Esc to close`, and the `/permissions` navigation footer
 `←/→ to switch · ↓ to select · Esc to cancel` are not confirmation
 signals. The entire confirmation footer must fit on one captured line.
@@ -264,7 +266,7 @@ remains Claude Code's responsibility: the existing hold-notice detector
 recognizes the U+200B cleanup notice. The PermissionRequest change for
 agent-type hooks does not change ccm's command-type registrations.
 
-The capture-pane footer (`Esc to cancel · Tab to amend` for permission dialogs; `Enter to confirm · Esc to <verb>` for confirmation modals, with intermediate `· <action key>` segments tolerated for forms like the v2.1.144 `/model` picker's `Enter to confirm · d to set as default for new sessions · Esc to cancel`; and, for footer-less permission dialogs such as WebFetch prompts or the Claude-in-Chrome site dialog, the deny option itself — an optionally cursor-prefixed numbered line starting with a negative word and ending in the inline `(esc)`, matched by shape because the label wording differs per dialog) is the most physical signal we have — the modal is literally on screen waiting for a keypress. This signal trumps all event-log and hook-based derivations. raw=BUSY does **not** get the same precedence: a leftover dev server or other child process would then read as BUSY.
+The capture-pane footer (`Esc to cancel · Tab to amend` for permission dialogs, or `Tab to amend · … · Esc to cancel` with other hints between; `Send or clear your message to answer · ctrl+s to stash` just above the composer (a blank row or a right-aligned hint may sit between), right below the dialog's last numbered option, for a permission dialog or question that waits while the composer holds an unsent message; rows inside the composer are typed text and never count as a footer; `Enter to confirm · Esc to <verb>` for confirmation modals, with intermediate `· <action key>` segments tolerated for forms like the v2.1.144 `/model` picker's `Enter to confirm · d to set as default for new sessions · Esc to cancel`; and, for footer-less permission dialogs such as WebFetch prompts or the Claude-in-Chrome site dialog, the deny option itself — an optionally cursor-prefixed numbered line starting with a negative word and ending in the inline `(esc)`, matched by shape because the label wording differs per dialog) is the most physical signal we have — the modal is literally on screen waiting for a keypress. This signal trumps all event-log and hook-based derivations. raw=BUSY does **not** get the same precedence: a leftover dev server or other child process would then read as BUSY.
 
 ### `claude_pid_age < STARTUP_GRACE_SEC`
 

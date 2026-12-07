@@ -6,7 +6,7 @@
 <br clear="left">
 <br>
 
-[![tested](https://img.shields.io/badge/tested-Claude%20Code%20v2.1.337-brightgreen)](https://docs.anthropic.com/en/docs/claude-code)
+[![tested](https://img.shields.io/badge/tested-Claude%20Code%20v2.1.339-brightgreen)](https://docs.anthropic.com/en/docs/claude-code)
 [![license](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![tmux](https://img.shields.io/badge/tmux-3.2%2B-blue)](https://github.com/tmux/tmux)
 
@@ -52,7 +52,7 @@ ccm の価値は並行度に応じて伸びます。2–3 プロジェクトで�
 - jq
 - fzf
 - [Claude Code](https://docs.anthropic.com/en/docs/claude-code) **v2.1.107 以上**
-  （v2.1.337 で動作確認済み — ページ冒頭のバッジを参照）
+  （v2.1.339 で動作確認済み — ページ冒頭のバッジを参照）
 
 ## インストール
 
@@ -469,7 +469,7 @@ ccm setup-hooks
 ccm はフック非依存のフォールバックを備えており、Claude Code がセッション途中でフック発火を停止しても検出が継続します:
 
 - **JSONL セッションログ心拍**: プロジェクトの最新 `~/.claude/projects/.../jsonl` に user/assistant レコードがあればセッション稼働中の証拠（housekeeping レコードは除外）
-- **許可ダイアログのフッター検出**: 許可フッター（`Esc to cancel · Tab to amend`）をペインから直接検出
+- **許可ダイアログのフッター検出**: 許可フッター（`Esc to cancel · Tab to amend`、順序はどちらでも）をペインから直接検出
 - **`~/.claude/hooks.log` 肥大化カナリア**: このファイルが 100MB を超えると silent fail の原因になるため警告表示。先にコピーを保存してから `: > ~/.claude/hooks.log` で空にします
 
 フックの状態はダッシュボードのフッターに表示されます（Hooks: ON/OFF）。`ccm status` はフックが利用できない場合の Hooks: OFF と診断上の警告を表示し、正常時の Hooks: ON 行は省きます。既にインストール済みの場合、`ccm setup-hooks` は再インストールをスキップします。ccmを別のパスに再インストールした場合は、フックのパスが自動的に更新されます。

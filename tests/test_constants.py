@@ -523,6 +523,67 @@ class TestPermitFooterPattern:
             "  3. No, and tell Claude what to do differently — this dismisses it"
         )
 
+    # ── 2.1.339 forms ──
+
+    @pytest.mark.parametrize("footer", [
+        "Tab to amend · ctrl+x r to report unwanted prompt · Esc to cancel",
+        "Tab to amend · Esc to cancel",
+        "↑/↓ to navigate · Enter to select · Esc to cancel",
+    ])
+    def test_reordered_footers_v2_1_339(self, footer):
+        assert self._matches(" " + footer)
+
+    @pytest.mark.parametrize("text", [
+        "The footer reads Tab to amend · Esc to cancel",
+        "`↑/↓ to navigate · Enter to select · Esc to cancel`",
+        "Tab to amend ·\nEsc to cancel",
+    ])
+    def test_reordered_footers_do_not_match_prose(self, text):
+        assert not self._matches(text)
+
+    def test_amend_footer_is_a_permission_dialog(self):
+        assert ccm_constants.classify_permit_modal(
+            "Bash command\n Tab to amend · Esc to cancel")[0] == "permission-request"
+
+
+class TestDialogWaitsForDraft:
+    """A dialog held while the composer has an unsent message."""
+
+    FOOTER = "  Send or clear your message to answer · ctrl+s to stash"
+
+    def _screen(self, above, draft_rows):
+        return [
+            "─" * 40, "Do you want to proceed?", "1. Yes", "2. No", above, "", "─" * 40,
+            "❯ " + draft_rows[0], *("  " + r for r in draft_rows[1:]),
+            "─" * 40, "status line",
+        ]
+
+    def test_footer_matches_only_as_a_whole_row(self):
+        pattern = ccm_constants.PATTERN_DIALOG_WAITS_FOR_DRAFT
+        assert pattern.match(self.FOOTER)
+        for prose in ("⏺ Send or clear your message to answer · ctrl+s to stash",
+                      "`Send or clear your message to answer · ctrl+s to stash`",
+                      "- Send or clear your message to answer · ctrl+s to stash",
+                      "Send or clear your message to answer · ctrl+s to stash now",
+                      "Choose a key to answer · ctrl+s to stash"):
+            assert not pattern.match(prose)
+
+    def test_found_above_a_long_draft(self):
+        lines = self._screen(self.FOOTER, [f"row {i}" for i in range(8)])
+        assert ccm_composer.dialog_waits_for_draft(lines)
+
+    def test_needs_a_draft(self):
+        lines = self._screen(self.FOOTER, ["draft"])
+        lines[7] = "❯"
+        assert not ccm_composer.dialog_waits_for_draft(lines)
+
+    def test_not_found_elsewhere(self):
+        assert not ccm_composer.dialog_waits_for_draft(
+            self._screen("⏺ a reply", ["draft"]))
+        lines = self._screen("⏺ a reply", ["draft"])
+        lines.insert(0, self.FOOTER.strip())
+        assert not ccm_composer.dialog_waits_for_draft(lines)
+
 
 class TestAgentsTUIDetection:
     """`is_agents_tui` decides whether `ccm send` should refuse the

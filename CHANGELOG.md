@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **Messages queued for the second window of a directory are delivered** once that window is idle. Messages for a name that two windows carry wait instead of going to either.
 - **A window that is moved or renumbered keeps its own state**, name, dashboard row, preview and notifications, and idle auto-exit checks each window once.
 - **Removing, unregistering or resetting a window keeps the state and waiting permission requests of other Claude sessions in the same directory.**
+- **A permission dialog or question shows as PERMIT on Claude Code 2.1.339**, including one that waits while the input box holds an unsent message.
 
 ## [0.14.0] - 2026-11-26
 

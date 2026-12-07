@@ -37,6 +37,8 @@ import time
 from collections import namedtuple
 from typing import Optional, Tuple
 
+import ccm_composer
+
 from ccm_constants import (
     CLAUDE_PROCESS_NAME,
     IGNORED_CHILDREN,
@@ -319,6 +321,22 @@ def capture_pane_screen(pane_target):
     return [line for line in (raw or "").split("\n") if line.strip()]
 
 
+def capture_pane_rows(pane_target):
+    """The visible area's rows as drawn, blank ones included, up to
+    the last row with text: what `capture_pane_visible` filters."""
+    raw = _take_prefetched(pane_target)
+    if raw is None:
+        raw = ccm_core.tmux_cmd("capture-pane", "-t", pane_target, "-p")
+    if not raw or not raw.strip():
+        raw = ccm_core.tmux_cmd("capture-pane", "-a", "-t", pane_target, "-p")
+    if not raw or not raw.strip():
+        return []
+    rows = raw.split("\n")
+    while not rows[-1].strip():
+        rows.pop()
+    return rows
+
+
 def capture_pane_visible(pane_target):
     """Capture the entire visible area of a pane (no scrollback).
 
@@ -330,14 +348,7 @@ def capture_pane_visible(pane_target):
     fixed-cost capture regardless of scrollback length.
 
     Returns a list of stripped non-empty lines, oldest first."""
-    raw = _take_prefetched(pane_target)
-    if raw is None:
-        raw = ccm_core.tmux_cmd("capture-pane", "-t", pane_target, "-p")
-    if not raw or not raw.strip():
-        raw = ccm_core.tmux_cmd("capture-pane", "-a", "-t", pane_target, "-p")
-    if not raw:
-        return []
-    return [l for l in raw.split("\n") if l.strip()]
+    return [l for l in capture_pane_rows(pane_target) if l.strip()]
 
 
 # ─── Work-clock staleness ───
@@ -594,16 +605,22 @@ def detect_pane_state(pane_pid, pane_target, ps_lines, own_pgid,
     # One capture of the visible area serves every check below: the
     # footer rows are its last lines, and a second read cost a tmux
     # process per pane per poll.
-    visible = capture_pane_visible(pane_target)
+    rows = capture_pane_rows(pane_target)
+    visible = [row for row in rows if row.strip()]
 
     # PERMIT footer is always rendered at the very bottom of the
     # pane — the last few lines are read, which avoids
     # false-positives from "permit footer"-shaped strings appearing
     # in conversation content above.
-    bottom = visible[-BOTTOM_LINES:]
-    for line in bottom:
-        if PATTERN_PERMIT_FOOTER.match(line):
+    # Rows inside the input box are text being typed, which can be a
+    # pasted footer.
+    typed = ccm_composer.composer_rows(rows)
+    filled = [i for i, row in enumerate(rows) if row.strip()]
+    for i in filled[-BOTTOM_LINES:]:
+        if i not in typed and PATTERN_PERMIT_FOOTER.match(rows[i]):
             return "PERMIT"
+    if ccm_composer.dialog_waits_for_draft(rows):
+        return "PERMIT"
 
     if has_child:
         # Whether Claude's own UI is on screen at all, rather than

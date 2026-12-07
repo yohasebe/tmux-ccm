@@ -495,6 +495,111 @@ class TestDetectPaneState:
         assert ccm_pane_state.detect_pane_state("100", "%0", ps, "99999") == "PERMIT"
 
     @patch("ccm_core.tmux_cmd")
+    def test_permit_while_a_dialog_waits_for_a_long_draft(self, mock_tmux):
+        """2.1.339 holds a dialog while the composer has an unsent
+        message; its footer stays above the composer, past the bottom
+        rows when the draft is long."""
+        ps = make_ps_lines((100, 1, 100, "bash"), (200, 100, 100, "claude"))
+        rule = "─" * 40
+        draft = "\n".join(["❯ first row"] + [f"  row {i}" for i in range(8)])
+        screen = (f"{rule}\n Do you want to proceed?\n  1. Yes\n  2. No\n\n"
+                  "  Send or clear your message to answer · ctrl+s to stash\n"
+                  + " " * 60 + "ctrl+g to edit in editor\n"
+                  f"{rule}\n{draft}\n{rule}\n  status line\n")
+        mock_tmux.return_value = screen
+        assert ccm_pane_state.detect_pane_state("100", "%0", ps, "99999") == "PERMIT"
+        mock_tmux.return_value = screen.replace(
+            "  Send or clear", "⏺ `Send or clear").replace("to stash\n", "to stash`\n")
+        assert ccm_pane_state.detect_pane_state("100", "%0", ps, "99999") == "IDLE"
+
+    @patch("ccm_core.tmux_cmd")
+    def test_footer_text_is_not_a_dialog_without_one(self, mock_tmux):
+        """A reply ending in the held footer over an empty composer,
+        and footers pasted into the composer, are not dialogs."""
+        ps = make_ps_lines((100, 1, 100, "bash"), (200, 100, 100, "claude"))
+        rule = "─" * 40
+        mock_tmux.return_value = (
+            "⏺ The dialog then reads:\n"
+            "  Send or clear your message to answer · ctrl+s to stash\n\n"
+            f"{rule}\n❯ \n{rule}\n  status line\n")
+        assert ccm_pane_state.detect_pane_state("100", "%0", ps, "99999") == "IDLE"
+        mock_tmux.return_value = (
+            "⏺ Done.\n"
+            f"{rule}\n❯ Here are the shortcuts:\n"
+            "  ↑/↓ to navigate · Enter to select · Esc to cancel\n"
+            "  Tab to amend · Esc to cancel\n"
+            f"{rule}\n  status line\n")
+        assert ccm_pane_state.detect_pane_state("100", "%0", ps, "99999") == "IDLE"
+
+    @patch("ccm_core.tmux_cmd")
+    def test_held_footer_is_read_by_drawn_rows(self, mock_tmux):
+        """A draft whose first row is empty still holds the dialog; a
+        quoted footer a blank row above the composer is not it."""
+        ps = make_ps_lines((100, 1, 100, "bash"), (200, 100, 100, "claude"))
+        rule = "─" * 40
+        footer = "  Send or clear your message to answer · ctrl+s to stash"
+        mock_tmux.return_value = (
+            f"{rule}\n  1. Yes\n{footer}\n\n{rule}\n❯ \n  second row\n{rule}\n  status line\n")
+        assert ccm_pane_state.detect_pane_state("100", "%0", ps, "99999") == "PERMIT"
+        mock_tmux.return_value = (
+            f"⏺ It reads:\n{footer}\n\n{rule}\n❯ next question\n{rule}\n  status line\n")
+        assert ccm_pane_state.detect_pane_state("100", "%0", ps, "99999") == "IDLE"
+
+    @pytest.mark.parametrize("indent", [0, 2, 19, 20, 60])
+    @patch("ccm_core.tmux_cmd")
+    def test_edit_hint_between_footer_and_composer(self, mock_tmux, indent):
+        """The hint a long draft brings sits between the held footer and
+        the composer, at any indentation the pane width leaves."""
+        ps = make_ps_lines((100, 1, 100, "bash"), (200, 100, 100, "claude"))
+        rule = "─" * 40
+        mock_tmux.return_value = (
+            "    3. Type something else\n"
+            "  Send or clear your message to answer · ctrl+s to stash\n"
+            + " " * indent + "ctrl+g to edit in Some Long Editor Name\n"
+            f"{rule}\n❯ draft\n  more\n{rule}\n  status line\n")
+        assert ccm_pane_state.detect_pane_state("100", "%0", ps, "99999") == "PERMIT"
+
+    @patch("ccm_core.tmux_cmd")
+    def test_held_question_is_told_by_its_last_option(self, mock_tmux):
+        """The row above the held footer is the dialog's last option:
+        found with a numbered draft and with the dialog's rule scrolled
+        off; an earlier rule does not make a quotation a dialog."""
+        ps = make_ps_lines((100, 1, 100, "bash"), (200, 100, 100, "claude"))
+        rule = "─" * 40
+        footer = "  Send or clear your message to answer · ctrl+s to stash"
+        question = ("  Pick one?\n    1. A\n       first\n    2. B\n       second\n"
+                    f"    3. Type something else\n{footer}\n\n{rule}\n")
+        mock_tmux.return_value = (
+            f"{rule}\n  Ask · pick\n{question}❯ 1. write this\n{rule}\n  status line\n")
+        assert ccm_pane_state.detect_pane_state("100", "%0", ps, "99999") == "PERMIT"
+        mock_tmux.return_value = f"{question}❯ draft\n{rule}\n  status line\n"
+        assert ccm_pane_state.detect_pane_state("100", "%0", ps, "99999") == "PERMIT"
+        mock_tmux.return_value = (
+            f"{rule}\n❯ an earlier prompt\n⏺ The dialog shows:\n{footer}\n\n"
+            f"{rule}\n❯ next question\n{rule}\n  status line\n")
+        assert ccm_pane_state.detect_pane_state("100", "%0", ps, "99999") == "IDLE"
+
+    @patch("ccm_core.tmux_cmd")
+    def test_selected_option_is_not_an_input_box(self, mock_tmux):
+        ps = make_ps_lines((100, 1, 100, "bash"), (200, 100, 100, "claude"))
+        rule = "─" * 40
+        mock_tmux.return_value = (
+            f"{rule}\n❯ 1. Option A\n  2. Option B\n"
+            f"  ↑/↓ to navigate · Enter to select · Esc to cancel\n{rule}\n  status line\n")
+        assert ccm_pane_state.detect_pane_state("100", "%0", ps, "99999") == "PERMIT"
+
+    @patch("ccm_core.tmux_cmd")
+    def test_dialog_between_rules_is_not_an_input_box(self, mock_tmux):
+        """Two rules without a prompt row between them do not hide the
+        footer they enclose."""
+        ps = make_ps_lines((100, 1, 100, "bash"), (200, 100, 100, "claude"))
+        rule = "─" * 40
+        mock_tmux.return_value = (
+            f"{rule}\n Do you want to proceed?\n   1. Yes\n   2. No\n"
+            f" Tab to amend · Esc to cancel\n{rule}\n  status line\n")
+        assert ccm_pane_state.detect_pane_state("100", "%0", ps, "99999") == "PERMIT"
+
+    @patch("ccm_core.tmux_cmd")
     def test_permit_from_footer_indented(self, mock_tmux):
         """Footer with leading whitespace still matches."""
         ps = make_ps_lines((100, 1, 100, "bash"), (200, 100, 100, "claude"))
@@ -1035,13 +1140,13 @@ class TestWorkClock:
         screen = self._frame("(7s · ↓ 380 tokens)")
         mock_tmux.return_value = screen
         visible_calls = []
-        real = ccm_pane_state.capture_pane_visible
+        real = ccm_pane_state.capture_pane_rows
 
         def counting(pane_target):
             visible_calls.append(pane_target); return real(pane_target)
         with patch.object(ccm_pane_state, "_now", lambda: 1000), \
              patch.object(ccm_pane_state, "_sleep", lambda s: None, create=True), \
-             patch.object(ccm_pane_state, "capture_pane_visible", counting):
+             patch.object(ccm_pane_state, "capture_pane_rows", counting):
             assert ccm_pane_state.detect_pane_state(
                 "100", "%0", self._ps(), "99999") == "BUSY"
         assert len(visible_calls) == 1

@@ -513,14 +513,36 @@ _DENY_OPTION_LINE = (
     r"(?:❯\s*)?\d+\.\s*(?:No\b|Deny\b|Decline\b)[^\n]*\(esc\)"
 )
 
+# A permission dialog's footer: `Esc to cancel` and the amend key in
+# either order, with any hints between them.
+_AMEND_FOOTER = (
+    r"Esc to cancel\s*(?:·|\|)\s*(?:Tab to amend|ctrl\+e to explain)"
+    r"|(?:Tab to amend|ctrl\+e to explain)[ \t\xa0]*(?:·|\|)"
+    r"[^\n]*?\bEsc to \w+"
+)
+
 PATTERN_PERMIT_FOOTER = re.compile(
     r"^\s*(?:"
-    r"Esc to cancel\s*(?:·|\|)\s*(?:Tab to amend|ctrl\+e to explain)"
-    r"|(?:(?:←/→ to adjust|Space to toggle)[ \t\xa0]*(?:·|\|)[ \t\xa0]*)?"
+    + _AMEND_FOOTER +
+    r"|(?:(?:←/→ to adjust|Space to toggle)[ \t\xa0]*(?:·|\|)[ \t\xa0]*"
+    # A list that starts with its arrows, unless it also switches
+    # tabs: that is the /permissions panel, not a question.
+    r"|↑/↓ to navigate[ \t\xa0]*(?:·|\|)[ \t\xa0]*(?![^\n]*\bto switch\b))?"
     r"Enter to \S[^\n]*?[ \t\xa0]*(?:·|\|)[ \t\xa0]*[^\n]*?\bEsc to \w+"
     r"|" + _DENY_OPTION_LINE +
     r")",
     re.MULTILINE,
+)
+
+# The footer of a permission dialog or question that waits until the
+# composer's unsent message is sent, cleared or stashed. It sits on
+# the row above the composer (`ccm_composer.dialog_waits_for_draft`),
+# where an idle screen shows the reply's last line instead, so the
+# whole row must be the footer as seen: a quotation starts with a mark
+# or a backtick, or goes on past it.
+PATTERN_DIALOG_WAITS_FOR_DRAFT = re.compile(
+    r"^\s*Send or clear your message to answer[ \t\xa0]*(?:·|\|)[ \t\xa0]*"
+    r"\S+ to stash[ \t\xa0]*$"
 )
 
 
@@ -552,7 +574,7 @@ PATTERN_PERMISSION_DIALOG = re.compile(
     # in this phrase is a quotation, not a live dialog, and must not
     # classify as one.
     r"|Do you want to allow Claude to[ \t\xa0]"
-    r"|Esc to cancel\s*(?:·|\|)\s*(?:Tab to amend|ctrl\+e to explain)"
+    r"|" + _AMEND_FOOTER +
     # Footer-less permission dialogs (WebFetch / web-content,
     # subagent permission requests) ask "Do you want to allow
     # Claude to <fetch this content|run …|…>?" and carry the deny

@@ -10,7 +10,7 @@ spool both ask these questions, and they are answered here only.
 import re
 
 from ccm_constants import (
-    PATTERN_INPUT_PROMPT, _PROMPT_CHARS, _SGR_PARAM_RE, strip_sgr,
+    PATTERN_DIALOG_WAITS_FOR_DRAFT, PATTERN_INPUT_PROMPT, _PROMPT_CHARS, _SGR_PARAM_RE, strip_sgr,
 )
 
 # A composer line that carries text after the prompt character is a
@@ -53,6 +53,22 @@ COMPOSER_TAIL_WINDOW = 6
 # space or nothing.
 PATTERN_COMPOSER_FIRST_ROW = re.compile(rf"^[{_PROMPT_CHARS}](?:\s|$)")
 
+# The row between a held dialog's footer and the composer when it is
+# not blank: the hint a long draft brings (`ctrl+g to edit in <editor>`),
+# pushed to the right edge, or anything pushed well past the
+# indentation of the transcript.
+PATTERN_RIGHT_ALIGNED = re.compile(
+    r"^[ \t\xa0]*\S+ to edit in \S[^\n]*$|^[ \t\xa0]{20,}\S")
+
+# A dialog's selected option carries the same glyph (`❯ 1. Yes`). A
+# draft that starts like one is not told apart, so its rows are read
+# like the rest of the screen when looking for a footer.
+PATTERN_SELECTED_OPTION = re.compile(rf"^[{_PROMPT_CHARS}]\s*\d+\.\s")
+
+# A dialog's numbered option, selected or not: the last one sits right
+# above a held dialog's footer (`4. No`, `3. Type something else`).
+PATTERN_OPTION_ROW = re.compile(rf"^\s*(?:[{_PROMPT_CHARS}]\s*)?\d+\.\s+\S")
+
 
 def composer_draft_fragment(pane_text, pane_text_attributed=None):
     """A one-line fragment of the half-typed draft in the pane's
@@ -90,6 +106,52 @@ def composer_visible(pane_text):
     return (edges is not None
             and any(PATTERN_INPUT_PROMPT.match(line)
                     for line in lines[edges[0] + 1:edges[1]]))
+
+
+def _input_box(lines):
+    """The composer's rules in the pane's rows as drawn, only when the
+    upper one is followed by the prompt row; else None."""
+    edges = _composer_edges(lines)
+    if edges is None or not PATTERN_COMPOSER_FIRST_ROW.match(lines[edges[0] + 1]):
+        return None
+    return edges
+
+
+def composer_rows(lines):
+    """The rows inside the input box: text typed there, never a
+    dialog's footer. None when its first row could be a dialog's
+    selected option instead."""
+    edges = _input_box(lines)
+    if edges is None or PATTERN_SELECTED_OPTION.match(lines[edges[0] + 1]):
+        return range(0)
+    return range(edges[0], edges[1] + 1)
+
+
+def dialog_waits_for_draft(lines):
+    """Whether a permission dialog or question waits above the
+    composer for its unsent message, however many rows the draft
+    takes. `lines` are the pane's rows as drawn, blank ones included.
+
+    The composer holds a draft, on any of its rows; the footer is
+    drawn right above it or one row higher, past a blank row or a
+    right-aligned hint (`ctrl+g to edit in …` for a long draft); and
+    the nearest row with text above the footer is the dialog's last
+    numbered option, which a reply quoting the footer has not."""
+    edges = _input_box(lines)
+    if edges is None:
+        return False
+    top, bottom = edges
+    draft = (PATTERN_COMPOSER_DRAFT.match(lines[top + 1])
+             or any(row.strip() for row in lines[top + 2:bottom]))
+    footer = top - 1
+    if footer >= 0 and (not lines[footer].strip()
+                        or PATTERN_RIGHT_ALIGNED.match(lines[footer])):
+        footer -= 1
+    if not (draft and footer > 0
+            and PATTERN_DIALOG_WAITS_FOR_DRAFT.match(lines[footer])):
+        return False
+    above = next((row for row in reversed(lines[:footer]) if row.strip()), "")
+    return bool(PATTERN_OPTION_ROW.match(above))
 
 
 def composer_has_message_prefix(pane_text, attributed, message, *, complete=False):
