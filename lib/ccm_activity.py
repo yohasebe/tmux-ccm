@@ -31,6 +31,7 @@ real terminator at the end of the tail.
 from ccm_constants import (
     BUSY_HOOK_JSONL_WINDOW,
     BUSY_STALE_RELEASE_SEC,
+    JSONL_AFTER_REPLY_SUMMARY,
     JSONL_HOOK_GAP_TOLERANCE,
     JSONL_INTERRUPTED,
     JSONL_USER_PENDING,
@@ -57,6 +58,10 @@ EVENT_CLASSES = {
     "subagent": EVENT_CLASS_START,
     "compact": EVENT_CLASS_START,
     "stop": EVENT_CLASS_PAUSE,
+    # The end of a manual /compact, which can finish without a Stop.
+    # Read as the compaction itself, except when the transcript shows
+    # nothing after it (`compaction_settled`).
+    "compacted": EVENT_CLASS_START,
     "permit_req": EVENT_CLASS_PERMIT,
     "agent_permit": EVENT_CLASS_PERMIT,
     "notify_permit": EVENT_CLASS_PERMIT,
@@ -206,6 +211,29 @@ def _strip_phantom_subagents(events_seq):
 # Logs written by earlier versions hold `agent` for a subagent's tool
 # events and `agent_permit` for its requests; they read the same way.
 
+def _settled_compaction(events, after_reply):
+    """The end of a manual compaction when it is the main
+    conversation's latest event, past any subagent events after it,
+    and the transcript holds nothing after the finished reply before
+    it but the compaction's summary; else None. Subagent events after
+    it are phantoms then: a real one runs in a turn, whose prompt the
+    transcript would show."""
+    if after_reply != JSONL_AFTER_REPLY_SUMMARY:
+        return None
+    events_seq = _main_conversation_events(
+        tuple(events) if not isinstance(events, tuple) else events)
+    for event in reversed(events_seq):
+        kind = event.get("type") if isinstance(event, dict) else None
+        if kind != "subagent":
+            return event if kind == "compacted" else None
+    return None
+
+
+def compaction_settled(events, after_reply) -> bool:
+    """See `_settled_compaction`."""
+    return _settled_compaction(events, after_reply) is not None
+
+
 def _main_conversation_events(events_seq):
     """Return the events that describe the main conversation.
 
@@ -291,16 +319,23 @@ def _agent_request_waiting(events_seq, agent_permit_ts, raw, now):
 
 
 def classify_activity(events, jsonl_stop_reason, jsonl_age, raw, now,
-                      interrupt_age=-1):
+                      interrupt_age=-1, after_reply=""):
     """Inspect the event-log tail (after phantom-subagent stripping)
     and JSONL signals to decide what Claude is doing right now.
     `interrupt_age` is the Esc-interrupt note's age when the stop
-    reason is `JSONL_INTERRUPTED`, else -1.
+    reason is `JSONL_INTERRUPTED`, else -1. `after_reply` is
+    `JSONL_AFTER_REPLY_SUMMARY` when a compaction's summary alone follows
+    the transcript's newest, finished reply, else "".
     Returns (activity, evidence_event) where activity is one of the
     `ACTIVITY_*` constants and evidence_event is the event the
     decision was based on (or None for UNKNOWN cases without a
     contributing event)."""
     events_seq = tuple(events) if not isinstance(events, tuple) else events
+    if raw == "IDLE":
+        settled = _settled_compaction(events_seq, after_reply)
+        if settled is not None:
+            return ACTIVITY_AT_REST, settled
+
     events_seq = _main_conversation_events(events_seq)
     events_seq = _strip_phantom_subagents(events_seq)
     if not events_seq:
@@ -557,7 +592,8 @@ def map_activity_to_state(activity, raw, jsonl_stop_reason, jsonl_age,
 def derive_state_from_events(events, jsonl_stop_reason,
                              pid_present, claude_pid_age, raw=None,
                              jsonl_age=-1, now=0, agent_ts=0,
-                             agent_permit_ts=0, interrupt_age=-1):
+                             agent_permit_ts=0, interrupt_age=-1,
+                             after_reply=""):
     """Pure function: resolve state from event-log tail + JSONL + pid.
 
     Arguments:
@@ -584,6 +620,9 @@ def derive_state_from_events(events, jsonl_stop_reason,
             (`_agent_request_waiting`) the result is PERMIT.
         interrupt_age: optional. Seconds since the Esc-interrupt note
             when `jsonl_stop_reason` is `JSONL_INTERRUPTED`, else -1.
+        after_reply: optional. `JSONL_AFTER_REPLY_SUMMARY` when a
+            compaction's summary alone follows the transcript's newest,
+            finished reply, else "".
 
     Returns one of: "SHELL", "PERMIT", "BUSY", "IDLE", or None.
     None means "no authoritative answer" — the caller should commit
@@ -596,7 +635,7 @@ def derive_state_from_events(events, jsonl_stop_reason,
 
     activity, evidence = classify_activity(
         events_seq, jsonl_stop_reason, jsonl_age, raw, now,
-        interrupt_age=interrupt_age,
+        interrupt_age=interrupt_age, after_reply=after_reply,
     )
     event_type = (evidence.get("type")
                   if isinstance(evidence, dict) else None)

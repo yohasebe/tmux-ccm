@@ -40,6 +40,7 @@ from typing import Optional, Tuple
 
 import ccm_core  # late-bound for find_process_age (pid-reuse staleness check)
 from ccm_constants import (JSONL_INTERRUPT_NOTES, JSONL_INTERRUPT_RE,
+                           JSONL_AFTER_REPLY_SUMMARY,
                            JSONL_INTERRUPTED, JSONL_USER_PENDING,
                            TERMINAL_STOP_REASONS)
 
@@ -151,7 +152,7 @@ _jsonl_path_cache: dict = {}
 # the entry to the end (MRU); on insertion, we pop the oldest entry
 # if the cache exceeds JSONL_ACTIVITY_CACHE_MAX.
 JSONL_ACTIVITY_CACHE_MAX = 128
-_jsonl_activity_cache: "OrderedDict[str, Tuple[Tuple[int, int], Tuple[Optional[int], Optional[str], Optional[int], Optional[Tuple[str, Optional[int]]]]]]" = OrderedDict()
+_jsonl_activity_cache: "OrderedDict[str, Tuple[Tuple[int, int], Tuple[Optional[int], Optional[str], Optional[int], Optional[Tuple[str, Optional[int]]], str]]]" = OrderedDict()
 
 
 # ─── Session info file ───
@@ -677,7 +678,7 @@ def _record_ts(rec: dict) -> Optional[int]:
 
 def _parse_jsonl_tail(
     path: str, mtime: int, size: int
-) -> Tuple[Optional[int], Optional[str], Optional[int], Optional[Tuple[str, Optional[int]]]]:
+) -> Tuple[Optional[int], Optional[str], Optional[int], Optional[Tuple[str, Optional[int]]], str]:
     """Tail-read a JSONL file and return:
       - unix timestamp of the most recent real-conversation-activity
         record, or None if no such record was found in the tail window
@@ -704,6 +705,11 @@ def _parse_jsonl_tail(
         that may not be read. An operation that is not a short ASCII
         word reads as "unknown". Observed only. The note is not activity, so
         this is the only place its own time is kept.
+      - what follows the newest timed assistant record:
+        `JSONL_AFTER_REPLY_SUMMARY` when its own stop reason ends its
+        turn and a compaction's summary, and nothing else, follows it
+        (what a manual compaction leaves when no work comes after it);
+        else "".
 
     Only records whose `type` is in `JSONL_ACTIVITY_TYPES`
     (whitelist) are considered for both fields; everything else
@@ -740,6 +746,12 @@ def _parse_jsonl_tail(
     # The newest queue operation read, as (operation, unix seconds or
     # None when its time is unreadable).
     queue: Optional[Tuple[str, Optional[int]]] = None
+    # What was read after the newest timed assistant record: a
+    # compaction's summary, or anything else (another user record, a
+    # queued message taken up, an untimed assistant record, an
+    # interrupt note).
+    summary_seen = False
+    other_seen = False
 
     parsed = 0
     for line in _reverse_tail_lines(path):
@@ -768,6 +780,8 @@ def _parse_jsonl_tail(
                 queue = (op if known else "unknown", _record_ts(rec))
             if op == "dequeue" and not interrupt_seen and real_ts is None:
                 dequeued = True
+            if op == "dequeue" and latest_assistant_ts is None:
+                other_seen = True
             continue
         if not rec_type or rec_type not in JSONL_ACTIVITY_TYPES:
             continue
@@ -787,6 +801,8 @@ def _parse_jsonl_tail(
         # Recorded as a terminal stop_reason instead, and only when
         # nothing newer has been seen, so a later real record wins.
         if rec_type == "user" and _is_interrupt_user_record(rec):
+            if latest_assistant_ts is None:
+                other_seen = True
             # Scanning newest-first, so "nothing recorded yet" means
             # nothing NEWER than this interrupt exists — neither the
             # assistant turn it cut short nor a fresh prompt that
@@ -800,6 +816,11 @@ def _parse_jsonl_tail(
             continue
         if rec_type in ("user", "assistant") and not interrupt_seen:
             newer_record = True
+        if latest_assistant_ts is None:
+            if rec_type == "user" and rec.get("isCompactSummary") is True:
+                summary_seen = True
+            elif rec_type == "user" or _record_ts(rec) is None:
+                other_seen = True
         # Parse timestamp — defence-in-depth in case Claude Code adds
         # a whitelisted type that omits the field.
         rec_ts = _record_ts(rec)
@@ -819,6 +840,8 @@ def _parse_jsonl_tail(
         if real_ts is not None and latest_assistant_ts is not None:
             break
 
+    reply_stop_reason = last_stop_reason
+
     # Promote to JSONL_USER_PENDING when a user record was written
     # after the latest terminal assistant — i.e. the user just submitted a
     # new prompt and claude has not written any response yet.
@@ -837,13 +860,17 @@ def _parse_jsonl_tail(
     if interrupt_seen:
         last_stop_reason = JSONL_INTERRUPTED
 
-    result = (real_ts, last_stop_reason, interrupt_ts, queue)
+    after_reply = (JSONL_AFTER_REPLY_SUMMARY
+                   if (summary_seen and not other_seen
+                       and reply_stop_reason in TERMINAL_STOP_REASONS)
+                   else "")
+    result = (real_ts, last_stop_reason, interrupt_ts, queue, after_reply)
     _cache_jsonl_activity(path, key, result)
     return result
 
 
 def _cache_jsonl_activity(path: str, key: Tuple[int, int],
-                          value: Tuple[Optional[int], Optional[str], Optional[int], Optional[Tuple[str, Optional[int]]]]
+                          value: Tuple[Optional[int], Optional[str], Optional[int], Optional[Tuple[str, Optional[int]]], str]
                           ) -> None:
     """Insert into _jsonl_activity_cache with LRU eviction."""
     _jsonl_activity_cache[path] = (key, value)
@@ -856,7 +883,8 @@ def _cache_jsonl_activity(path: str, key: Tuple[int, int],
 
 def read_jsonl_tail_info(project_dir: str, claude_pid=None,
                          session_info=UNCHECKED, activity_out=None,
-                         interrupt_out=None, queue_out=None
+                         interrupt_out=None, queue_out=None,
+                         after_reply_out=None
                          ) -> Tuple[int, Optional[str]]:
     """Return `(age_seconds, last_assistant_stop_reason)` for the project's
     newest JSONL file.
@@ -893,7 +921,9 @@ def read_jsonl_tail_info(project_dir: str, claude_pid=None,
     `session_info` names: a file found by scanning the directory may
     be another session's. `queue_out`, when a list, receives the
     newest queue operation read (see `_parse_jsonl_tail`), from the
-    same session's transcript only.
+    same session's transcript only. `after_reply_out`, when a list,
+    receives what follows the newest reply when it is known (see
+    `_parse_jsonl_tail`), from that transcript too.
     """
     if not project_dir:
         return -1, None
@@ -905,7 +935,7 @@ def read_jsonl_tail_info(project_dir: str, claude_pid=None,
         st = os.stat(newest)
     except OSError:
         return -1, None
-    real_ts, stop_reason, interrupt_ts, queue = _parse_jsonl_tail(
+    real_ts, stop_reason, interrupt_ts, queue, after_reply = _parse_jsonl_tail(
         newest, st.st_mtime_ns, st.st_size)
     if (isinstance(session_info, dict)
             and os.path.basename(newest) == f"{session_info.get('sessionId')}.jsonl"):
@@ -913,6 +943,8 @@ def read_jsonl_tail_info(project_dir: str, claude_pid=None,
             interrupt_out.append(interrupt_ts)
         if queue_out is not None and queue is not None:
             queue_out.append(queue)
+        if after_reply_out is not None and after_reply:
+            after_reply_out.append(after_reply)
     if real_ts is None:
         return -1, stop_reason
     if activity_out is not None:
@@ -921,7 +953,8 @@ def read_jsonl_tail_info(project_dir: str, claude_pid=None,
 
 
 def read_jsonl_tail_info_for_session(project_dir: str, session_id: str,
-                                     interrupt_out=None, queue_out=None
+                                     interrupt_out=None, queue_out=None,
+                                     after_reply_out=None
                                      ) -> Tuple[int, Optional[str]]:
     """Like `read_jsonl_tail_info`, but for a SPECIFIC session's JSONL
     (`<slug(project_dir)>/<session_id>.jsonl`) rather than the newest
@@ -935,7 +968,8 @@ def read_jsonl_tail_info_for_session(project_dir: str, session_id: str,
     it against that session's event log) would cross-contaminate and
     misfire. Scoping the JSONL read to the same session_id keeps the
     comparison honest. Returns `(-1, None)` when the file is absent.
-    `interrupt_out` and `queue_out` are as for `read_jsonl_tail_info`."""
+    `interrupt_out`, `queue_out` and `after_reply_out` are as for
+    `read_jsonl_tail_info`."""
     path = jsonl_path_for_session(os.path.expanduser(project_dir), session_id) \
         if project_dir and session_id else None
     if path is None:
@@ -944,12 +978,14 @@ def read_jsonl_tail_info_for_session(project_dir: str, session_id: str,
         st = os.stat(path)
     except OSError:
         return -1, None
-    real_ts, stop_reason, interrupt_ts, queue = _parse_jsonl_tail(
+    real_ts, stop_reason, interrupt_ts, queue, after_reply = _parse_jsonl_tail(
         path, st.st_mtime_ns, st.st_size)
     if interrupt_out is not None and interrupt_ts is not None:
         interrupt_out.append(interrupt_ts)
     if queue_out is not None and queue is not None:
         queue_out.append(queue)
+    if after_reply_out is not None and after_reply:
+        after_reply_out.append(after_reply)
     if real_ts is None:
         return -1, stop_reason
     return int(time.time() - real_ts), stop_reason

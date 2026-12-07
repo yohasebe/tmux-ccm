@@ -15,7 +15,7 @@ See the [user guide](guide.md) for setup and everyday use. This reference covers
 | `PostToolUse` | BUSY | Tool execution completed — keeps BUSY held across post-permission gaps |
 | `PostToolUseFailure` | BUSY | Tool execution failed |
 | `SubagentStart` / `SubagentStop` | BUSY | Subagent execution start/end (parent agent still working) |
-| `PreCompact` / `PostCompact` | BUSY | Context compaction is busy work |
+| `PreCompact` / `PostCompact` | BUSY | Context compaction is busy work; the end of a manual one is logged apart, and the window returns to IDLE when the screen is idle and the transcript shows nothing after it but the summary |
 | `Stop` / `StopFailure` | clears BUSY | Claude finished responding (signal file deleted) |
 | `PermissionRequest` | PERMIT | Tool requires user permission |
 | `Notification` | PERMIT / clears signal | Permission prompt or MCP elicitation dialog shown / idle notification (matchers: `permission_prompt`, `elicitation_dialog`, `idle_prompt`) |
@@ -339,7 +339,8 @@ time is unreadable). An operation that is not a short ASCII word shows as
 when unreadable). A `compact` event in the event log carries `cp`, the side
 of the compaction and what started it when the hook reports it: `pre:manual`,
 `post:auto`, and so on, with `unknown` after the side (`post:unknown`) for
-anything else.
+anything else. The end of a manual compaction is logged as `compacted`
+(`post:manual`).
 
 Each line ends with what Claude Code itself publishes for the window's first
 non-ignored Claude session, `cli=<status>/<identity>@<pane>,<updated ms>`,

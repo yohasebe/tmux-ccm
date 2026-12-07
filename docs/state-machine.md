@@ -156,7 +156,7 @@ The legacy table is intentionally minimal: it exists only to produce a sensible 
 4. `hook_fresh_busy` — fresh BUSY hook (< 2 s) + recap-gap guard → BUSY
 5. `startup_transient_raw_busy` — raw=BUSY + young pid + no hook → IDLE (MCP loading window)
 6. `raw_busy_passthrough` — raw=BUSY → BUSY (no-hooks process-tree fallback)
-7. `jsonl_user_prompt_pending` — raw=IDLE + fresh `user_pending` JSONL → BUSY (pre-record thinking phase)
+7. `jsonl_user_prompt_pending` — raw=IDLE + fresh `user_pending` JSONL → BUSY (pre-record thinking phase), unless `compaction_settled`: the latest event the event-log path reads (main conversation, trailing phantom subagents dropped) is `compacted` and `jsonl_after_reply` is `summary` (`ccm_activity.compaction_settled`; false with the event log off). The fast path, whose raw is the stored state, so keeps an `IDLE` the full pass settled on until anything else is written, except while the BUSY signal the compaction's hooks wrote is fresh enough for `hook_fresh_busy`
 8. `raw_permit_passthrough` — raw=PERMIT → PERMIT (capture-pane modal footer fallback)
 9. `default` — final catch-all → trust raw state
 
@@ -178,10 +178,10 @@ A pure function over `(events, jsonl_stop_reason, jsonl_age, pid_present, claude
    **Stale-permit release.** A permit-class event can stay "latest" forever, because resolving a permission fires no hook at all (upstream gap, [#79651](https://github.com/anthropics/claude-code/issues/79651)) and an Esc-dismissed one fires no `Stop` either. Without this rule, a resolved permission would leave `⚠ PERMIT` on screen indefinitely.
 
    The rule does not endanger a menu still awaiting a selection: a live `AskUserQuestion` menu renders the footer `Enter to select · ↑/↓ to navigate · n to add notes · Esc to cancel`, which `PATTERN_PERMIT_FOOTER` matches through its structural `Enter to \S… · …Esc to \w+` branch, so a displayed menu resolves to `raw="PERMIT"` and is caught by the first bullet regardless of age. The `raw=="IDLE"` gate therefore selects exactly the resolved-but-unreported case. Both halves are pinned for the known footer shapes by `test_ask_user_question_menu_footer_is_a_permit_footer` and `test_idle_composer_is_not_a_permit_footer`.
-6. Latest event is start-class (`prompt` / `pretool` / `posttool` / `subagent` / `compact`):
+6. Latest event is start-class (`prompt` / `pretool` / `posttool` / `subagent` / `compact`, and `compacted` unless item 8 applies):
    - **Phantom-subagent shortcut** (`latest.type == "subagent"` AND `raw≠"PERMIT"`): Claude Code's upstream fires occasional spurious `subagent` events in idle periods; legitimate subagent invocations always come mid-conversation. Walk back through stacked phantom subagents to find the underlying rest marker, then resolve as if the phantom did not exist:
      - immediately-preceding non-subagent event is `notify_idle` → `IDLE` (Claude self-reported idle; the phantom does not invalidate that, even when raw briefly disagrees because `❯` is off-screen)
-     - immediately-preceding non-subagent event is `stop` with terminal `jsonl_stop_reason` → `IDLE` (turn ended; same logic as case 8 below)
+     - immediately-preceding non-subagent event is `stop` with terminal `jsonl_stop_reason` → `IDLE` (turn ended; same logic as case 9 below)
      - immediately-preceding non-subagent event is `stop` with mid-tool `jsonl_stop_reason` → `None` (tool may still be running; raw is authoritative — defer to legacy)
      - immediately-preceding non-subagent event is `session_end` → `None` (claude restarted; brief transient where raw is authoritative)
      - else → fall through to the next rules
@@ -199,12 +199,13 @@ A pure function over `(events, jsonl_stop_reason, jsonl_age, pid_present, claude
 
    **Stale-BUSY release.** A turn can end with no terminal evidence at all — no `Stop` hook and no terminal transcript record — so a start-class event stays "latest" and the session would hold `BUSY` for the whole 10-minute window. The release fires on the conjunction `raw="IDLE"` AND frozen JSONL — raw alone is not trusted, because spinner detection can break on upstream text changes. The window is short by design: it only prevents flicker, while the real safety net for a genuinely working session (e.g. a long silent build whose JSONL also freezes) is `IDLE_EXIT_TIMEOUT` requiring 600 s of sustained IDLE before auto-exit. The guard reads the JSONL age, falling back to the age of the newest event when the transcript is unreadable (or to the time since a subagent last acted, `agent_ts`, when that is more recent: a foreground agent working under the main conversation's unfinished call keeps it fresh), so a session whose transcript ccm cannot find (missing file, drifted slug rule, brand-new session) still has a release path. The release applies to start-class origins and to ambiguous Stop evidence (see below); a BUSY promoted from a permit event (auto-approved tool, which may legitimately run for minutes) is exempt from the short window and keeps the promotion's own long-tool semantics.
 7. Latest event is `notify_idle` → `IDLE`
-8. Latest event is `stop`:
+8. Latest event is `compacted` (the end of a manual `/compact`, which can finish without a `Stop`), `raw=="IDLE"`, and `jsonl_after_reply` is `summary`: the transcript's newest timed assistant record has a terminal stop reason of its own, and after it come a compaction summary and nothing else (no other user record, queued message taken up, interrupt note or untimed assistant record) → `IDLE`. Subagent events after the `compacted` are passed over for this check only (a real one runs inside a turn, whose prompt the transcript would show). This is checked before item 6; in every other case `compacted` reads as the start-class `compact`, phantom-subagent shortcut included, as item 6 describes it.
+9. Latest event is `stop`:
    - JSONL stop_reason terminal → `IDLE`
    - JSONL stop_reason `tool_use` or `user_pending` → `BUSY`; known progress is exempt from short stale release.
      An eligible `user` record appended after the latest terminal assistant record sets `user_pending`, including when both timestamps fall in the same second. Slash-command wrappers, prompt shell commands (`!cmd`) and the Esc interrupt note are not eligible.
    - Missing or other non-terminal stop reason → initially `BUSY`. If `raw="IDLE"`, the Stop has a valid timestamp older than `BUSY_STALE_RELEASE_SEC`, and the readable JSONL activity is also older than that window (or unavailable), return `None` and defer to legacy. The default window is 60 s, with strict `>` boundaries. A fresh Stop, fresh activity, unknown/future event timestamp, `raw="BUSY"`, or `raw="PERMIT"` prevents this release.
-9. Final A' override: if `raw=="PERMIT"` and candidate ≠ `"PERMIT"` → `"PERMIT"` (capture-pane footer match wins)
+10. Final A' override: if `raw=="PERMIT"` and candidate ≠ `"PERMIT"` → `"PERMIT"` (capture-pane footer match wins)
 
 ### External approval tool
 

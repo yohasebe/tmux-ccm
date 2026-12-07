@@ -796,6 +796,28 @@ _latest_type() {
     [[ "$output" == "false" ]]
 }
 
+@test "on-pre-tool-use.sh: the end of a manual compaction is compacted and BUSY" {
+    _run_hook on-pre-tool-use.sh \
+        '{"hook_event_name":"PostCompact","cwd":"/x/test-project","trigger":"manual"}'
+    run jq -r '.type + " " + .cp' "$EVENTS_FILE"
+    [[ "$output" == "compacted post:manual" ]]
+    run cat "${HOOK_DIR}/${KEY}"
+    [[ "$output" == *BUSY* ]]
+}
+
+@test "on-pre-tool-use.sh: other compaction sides keep compact and BUSY" {
+    _run_hook on-pre-tool-use.sh \
+        '{"hook_event_name":"PreCompact","cwd":"/x/test-project","trigger":"manual"}'
+    _run_hook on-pre-tool-use.sh \
+        '{"hook_event_name":"PostCompact","cwd":"/x/test-project","trigger":"auto"}'
+    _run_hook on-pre-tool-use.sh \
+        '{"hook_event_name":"PostCompact","cwd":"/x/test-project"}'
+    run jq -r '.type' "$EVENTS_FILE"
+    [[ "$output" == $'compact\ncompact\ncompact' ]]
+    run cat "${HOOK_DIR}/${KEY}"
+    [[ "$output" == *BUSY* ]]
+}
+
 @test "on-stop.sh: emits stop event and removes signal file" {
     # Pre-populate the signal file so we can observe the stop-path
     # delete behaviour alongside the event append.

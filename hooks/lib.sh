@@ -356,7 +356,7 @@ ccm_hook_event_name() {
 # Schema: {"ts": <unix_seconds>, "type": "<normalized>"[, "mode": "<permission_mode>"][, "bg": <count>][, "bgk": "<kinds>"][, "cp": "<pre|post>:<trigger>"]}
 #
 # `type` is restricted to the normalized vocabulary:
-#   prompt, pretool, posttool, subagent, compact, stop,
+#   prompt, pretool, posttool, subagent, compact, compacted, stop,
 #   permit_req, notify_permit, notify_idle, session_end,
 #   agent, agent_permit (written by earlier versions for a subagent's
 #     events, which are now kept in files of their own; still read)
@@ -366,7 +366,8 @@ ccm_hook_event_name() {
 # (extracted and sanitized by ccm_hook_init in the caller's scope).
 # `bg` rides along on a `stop` when Claude Code reported background
 # work still outstanding (background tasks and scheduled crons); it
-# is left out when there is none. `cp` rides along on a `compact`:
+# is left out when there is none. `cp` rides along on a `compact`
+# (and on `compacted`, the end of a manual compaction):
 # which side of the compaction it marks and what started it
 # (`pre:manual`, `post:auto`, ...).
 # Fields other than "type" are opaque to the detection layer —

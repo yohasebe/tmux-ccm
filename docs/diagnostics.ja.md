@@ -15,7 +15,7 @@
 | `PostToolUse` | BUSY | ツール実行完了 — permission 後のBUSYシグナルを維持 |
 | `PostToolUseFailure` | BUSY | ツール実行失敗 |
 | `SubagentStart` / `SubagentStop` | BUSY | サブエージェント実行中（親エージェントは作業継続中） |
-| `PreCompact` / `PostCompact` | BUSY | コンテキスト圧縮はビジー作業 |
+| `PreCompact` / `PostCompact` | BUSY | コンテキスト圧縮はビジー作業。手動の圧縮の終わりは別に記録し、画面が止まっていて transcript に要約のほか何もなければ IDLE に戻る |
 | `Stop` / `StopFailure` | BUSY信号クリア | Claude応答完了（信号ファイルを削除） |
 | `PermissionRequest` | PERMIT | ツールがユーザーの許可を要求 |
 | `Notification` | PERMIT / 信号クリア | 許可プロンプトまたは MCP elicitation ダイアログ表示 / アイドル通知（matcher: `permission_prompt`, `elicitation_dialog`, `idle_prompt`）|
@@ -327,7 +327,8 @@ trace は読み取り専用で、保存された unresolved の入力待ち履�
 `CCM_DEBUG_TRACE` の記録には、これらが `bg_shown`、`jsonl_interrupt_age`、`jsonl_queue_op`、
 `jsonl_queue_ts`（Unix 秒、読めないときは 0）として入ります。イベントログの `compact` には、
 圧縮の前後と、フックが伝えたときは始まり方を示す `cp` が付きます（`pre:manual`、`post:auto`
-など。それ以外は `post:unknown` のように前後のあとが `unknown`）。
+など。それ以外は `post:unknown` のように前後のあとが `unknown`）。手動の圧縮の終わりは
+`compacted`（`post:manual`）として記録されます。
 
 各行の末尾には、窓の中で最初に見つかった（無視していない）Claude のセッションについて
 Claude Code 自身が公開している状態 `cli=<状態>/<身元>@<ペイン>,<更新時刻 ms>` と、

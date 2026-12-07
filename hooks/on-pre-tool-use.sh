@@ -49,6 +49,10 @@ if [[ "$_event_type" == compact ]]; then
         2>/dev/null) || _trigger=unknown
     [[ "$_trigger" == manual || "$_trigger" == auto ]] || _trigger=unknown
     _compact="${_side}:${_trigger}"
+    # A manual /compact can finish without a Stop; its end is logged
+    # apart for detection to weigh against the transcript. An automatic
+    # one can end inside a turn that goes on.
+    [[ "$_compact" == post:manual ]] && _event_type="compacted"
 fi
 ccm_append_event "$HOOK_DIR" "$KEY" "$_event_type" "" "" "$_compact"
 

@@ -39,6 +39,7 @@ from typing import Optional, Tuple
 # fast-path functions are only called after the full module graph
 # has finished loading, so the deferred import is free in steady
 # state and only matters for fresh standalone imports.
+from ccm_activity import compaction_settled
 from ccm_constants import (
     BUSY_STALE_RELEASE_SEC,
     HOOK_FRESH_THRESHOLD,
@@ -153,6 +154,12 @@ class DetectionContext:
     # Seconds since the Esc-interrupt note when the transcript's stop
     # reason is `JSONL_INTERRUPTED`, else -1.
     jsonl_interrupt_age: int = -1
+    # `JSONL_AFTER_REPLY_SUMMARY` when a compaction's summary alone
+    # follows the transcript's newest, finished reply, else "".
+    jsonl_after_reply: str = ""
+    # That, with the end of a manual compaction as the latest event the
+    # event-log path reads (`ccm_activity.compaction_settled`).
+    compaction_settled: bool = False
     # The transcript's newest queue operation read and its time (unix
     # seconds, 0 when unreadable); "" and 0 when none was read.
     # Observed only.
@@ -222,6 +229,8 @@ class Rule:
     # valid (>= 0). Rejects phantom hooks fired by Claude Code's
     # recap housekeeping records.
     hook_after_real_activity_lt: Optional[int] = None
+    # When set, `ctx.compaction_settled` must equal this value.
+    compaction_settled: Optional[bool] = None
     # Session-lifecycle phase this rule belongs to. Must be one of
     # `PHASES` above, or None for genuine catch-all passthroughs.
     # Metadata only — not consulted by `matches()`.
@@ -261,6 +270,9 @@ class Rule:
                 return False
             if ctx.jsonl_last_stop_reason not in self.jsonl_last_stop_reason_in:
                 return False
+        if (self.compaction_settled is not None
+                and ctx.compaction_settled != self.compaction_settled):
+            return False
         if self.hook_after_real_activity_lt is not None:
             if ctx.hook_age < 0 or ctx.jsonl_age < 0:
                 return False
@@ -355,7 +367,12 @@ DETECTION_RULES: Tuple[Rule, ...] = (
         # childless working turn reads raw=BUSY on its own: thinking,
         # generation, and retry backoffs all show a ticking work
         # clock, and a ticking clock never reaches this rule.
+        # The summary of a manual compaction known to have ended is
+        # not a prompt: the fast path, whose raw is the stored state,
+        # keeps an IDLE the full pass settled on while nothing else
+        # follows.
         name="jsonl_user_prompt_pending",
+        compaction_settled=False,
         raw_in=("IDLE",),
         jsonl_last_stop_reason_in=(JSONL_USER_PENDING,),
         jsonl_age_lt=BUSY_STALE_RELEASE_SEC,
@@ -452,12 +469,23 @@ def build_fast_context(prev_state, project_dir,
                 hook_age = now - hook_ts
 
     jsonl_age, jsonl_last_stop_reason = -1, None
+    after_reply = []
     if project_dir:
         if session_id:
             jsonl_age, jsonl_last_stop_reason = (
-                ccm_jsonl.read_jsonl_tail_info_for_session(project_dir, session_id))
+                ccm_jsonl.read_jsonl_tail_info_for_session(
+                    project_dir, session_id, after_reply_out=after_reply))
         elif session_id is None:
             jsonl_age, jsonl_last_stop_reason = ccm_jsonl.read_jsonl_tail_info(project_dir)
+
+    # The event log is read only when the transcript could show a
+    # settled compaction, and not when it is switched off.
+    settled = False
+    if after_reply:
+        from ccm_detection import _event_log_enabled  # deferred: cycle
+        settled = _event_log_enabled() and compaction_settled(
+            ccm_signals.read_events_tail(project_dir, session_id=session_id),
+            after_reply[0])
 
     return DetectionContext(
         raw=raw,
@@ -467,6 +495,8 @@ def build_fast_context(prev_state, project_dir,
         prev_state=prev_state,
         jsonl_age=jsonl_age,
         jsonl_last_stop_reason=jsonl_last_stop_reason,
+        jsonl_after_reply=after_reply[0] if after_reply else "",
+        compaction_settled=settled,
         now=now,
     )
 

@@ -51,7 +51,7 @@ import ccm_core  # late-bound for tmux_cmd / find_process_age
 import ccm_jsonl
 import ccm_signals
 from ccm_activity import (background_work_reported, cli_status_candidate,
-                           derive_state_from_events)
+                           compaction_settled, derive_state_from_events)
 from ccm_constants import BUSY_STALE_RELEASE_SEC
 from ccm_pane_state import detect_window_raw, find_claude_pid, read_work_clock
 from ccm_rules import (
@@ -306,17 +306,19 @@ def build_detection_context(win_target, project_dir, prev_state,
     jsonl_activity = []
     jsonl_interrupt = []
     jsonl_queue = []
+    jsonl_after_reply = []
     if activity_session.parked:
         jsonl_age, jsonl_last_stop_reason = (
             ccm_jsonl.read_jsonl_tail_info_for_session(
                 activity_session.cwd or project_dir, session_id,
-                interrupt_out=jsonl_interrupt, queue_out=jsonl_queue)
+                interrupt_out=jsonl_interrupt, queue_out=jsonl_queue,
+                after_reply_out=jsonl_after_reply)
             if session_id else (-1, None))
     elif project_dir:
         jsonl_age, jsonl_last_stop_reason = ccm_jsonl.read_jsonl_tail_info(
             project_dir, claude_pid=claude_pid, session_info=session_info,
             activity_out=jsonl_activity, interrupt_out=jsonl_interrupt,
-            queue_out=jsonl_queue,
+            queue_out=jsonl_queue, after_reply_out=jsonl_after_reply,
         )
     else:
         jsonl_age, jsonl_last_stop_reason = -1, None
@@ -340,6 +342,7 @@ def build_detection_context(win_target, project_dir, prev_state,
     agent_ts = 0
     agent_permit_ts = 0
     background = False
+    events = ()
     if session_id and _event_log_enabled():
         agent_ts = ccm_signals.read_agent_activity(
             project_dir, session_id=session_id)
@@ -347,8 +350,9 @@ def build_detection_context(win_target, project_dir, prev_state,
             project_dir, session_id=session_id)
         if agent_permit is not None:
             agent_permit_ts = agent_permit[0]
+        events = ccm_signals.read_events_tail(project_dir, session_id=session_id)
         background = background_work_reported(
-            ccm_signals.read_events_tail(project_dir, session_id=session_id),
+            events,
             ccm_signals.read_stop_background(project_dir, session_id=session_id))
 
     external_wait = None
@@ -398,6 +402,9 @@ def build_detection_context(win_target, project_dir, prev_state,
         jsonl_interrupt_age=(now - int(jsonl_interrupt[0])) if jsonl_interrupt else -1,
         jsonl_queue_op=jsonl_queue[0][0] if jsonl_queue else "",
         jsonl_queue_ts=int(jsonl_queue[0][1] or 0) if jsonl_queue else 0,
+        jsonl_after_reply=jsonl_after_reply[0] if jsonl_after_reply else "",
+        compaction_settled=compaction_settled(
+            events, jsonl_after_reply[0] if jsonl_after_reply else ""),
     )
 
 
@@ -650,6 +657,7 @@ def _resolve_own_state(ctx: DetectionContext, project_dir: str,
             agent_ts=ctx.agent_ts,
             agent_permit_ts=ctx.agent_permit_ts,
             interrupt_age=ctx.jsonl_interrupt_age,
+            after_reply=ctx.jsonl_after_reply,
         )
 
     state = event_log_state if event_log_state is not None else legacy_state

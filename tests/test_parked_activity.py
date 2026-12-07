@@ -11,7 +11,7 @@ import ccm_core
 import ccm_detection
 import ccm_jsonl
 import ccm_rules
-from ccm_constants import JSONL_USER_PENDING
+from ccm_constants import JSONL_AFTER_REPLY_SUMMARY, JSONL_USER_PENDING
 from conftest import iso_ts
 
 SOURCE = '11111111-1111-4111-8111-111111111111'
@@ -175,14 +175,14 @@ def test_connected_window_has_no_launch_warning(pane, monkeypatch):
 def test_large_housekeeping_keeps_terminal(tmp_path, kind, size):
     path = write_lines(tmp_path / 'tail.jsonl', [record('user', ts=NOW - 110), record(),
                        {'type': kind, 'data': 'x' * size}])
-    assert ccm_jsonl._parse_jsonl_tail(str(path), 1, path.stat().st_size) == (NOW - 100, 'end_turn', None, None)
+    assert ccm_jsonl._parse_jsonl_tail(str(path), 1, path.stat().st_size) == (NOW - 100, 'end_turn', None, None, '')
 
 
 def test_large_new_prompt_is_not_skipped(tmp_path):
     prompt = record('user', ts=NOW)
     prompt['message']['content'] = 'x' * 170000
     path = write_lines(tmp_path / 'tail.jsonl', [record(), prompt])
-    assert ccm_jsonl._parse_jsonl_tail(str(path), 1, path.stat().st_size) == (NOW, JSONL_USER_PENDING, None, None)
+    assert ccm_jsonl._parse_jsonl_tail(str(path), 1, path.stat().st_size) == (NOW, JSONL_USER_PENDING, None, None, '')
 
 
 def test_reverse_read_budget_and_no_partial_record(tmp_path, monkeypatch):
@@ -214,9 +214,9 @@ def test_reverse_read_budget_and_no_partial_record(tmp_path, monkeypatch):
         return reader
     # `open` is the builtin; the module has no such attribute to replace.
     monkeypatch.setattr(ccm_jsonl, 'open', tracked, raising=False)
-    assert ccm_jsonl._parse_jsonl_tail(str(path), 1, path.stat().st_size) == (None, None, None, None)
+    assert ccm_jsonl._parse_jsonl_tail(str(path), 1, path.stat().st_size) == (None, None, None, None, '')
     assert opened[0].total == 1024 * 1024
-    assert ccm_jsonl._parse_jsonl_tail(str(path), 1, path.stat().st_size) == (None, None, None, None)
+    assert ccm_jsonl._parse_jsonl_tail(str(path), 1, path.stat().st_size) == (None, None, None, None, '')
     assert len(opened) == 1
 
 
@@ -255,7 +255,7 @@ def test_ambiguous_stop_preserves_recent_or_visible_work(event_age, jsonl_age, r
 def test_housekeeping_line_limit(tmp_path):
     path = write_lines(tmp_path / 'tail.jsonl', [record()] +
                        [{'type': 'cost-state'}] * 201)
-    assert ccm_jsonl._parse_jsonl_tail(str(path), 1, path.stat().st_size) == (None, None, None, None)
+    assert ccm_jsonl._parse_jsonl_tail(str(path), 1, path.stat().st_size) == (None, None, None, None, '')
 
 
 def test_fresh_assistant_stops_before_old_large_history(tmp_path, monkeypatch):
@@ -341,3 +341,208 @@ def test_an_open_subagent_request_reaches_the_context(pane):
     assert pane.context().agent_permit_ts == 0
     (pane.hooks / (TARGET + '.agent-permit.a1')).write_text(f'{NOW - 5} PERMIT Bash')
     assert pane.context().agent_permit_ts == NOW - 5
+
+
+# ─── The end of a manual compaction ───
+
+SUMMARY = {'type': 'user', 'isCompactSummary': True, 'timestamp': iso_ts(NOW - 2),
+           'message': {'content': 'This session is being continued.'}}
+DEQUEUE = {'type': 'queue-operation', 'operation': 'dequeue', 'timestamp': iso_ts(NOW - 1)}
+INTERRUPT = {'type': 'user', 'timestamp': iso_ts(NOW - 1),
+             'message': {'content': '[Request interrupted by user]'}}
+UNTIMED_END = {'type': 'assistant', 'message': {'stop_reason': 'end_turn', 'content': 'x'}}
+
+
+def _compacted_transcript(tmp_path, *after):
+    """The records a manual /compact leaves after a finished turn: the
+    boundary, the summary, and the command's own records."""
+    return write_lines(tmp_path / 'compact.jsonl', [
+        record('user', ts=NOW - 40),
+        record(ts=NOW - 35),
+        {'type': 'system', 'subtype': 'compact_boundary', 'timestamp': iso_ts(NOW - 2)},
+        SUMMARY,
+        {'type': 'user', 'isMeta': True, 'timestamp': iso_ts(NOW - 14),
+         'message': {'content': '<local-command-caveat>x</local-command-caveat>'}},
+        {'type': 'user', 'timestamp': iso_ts(NOW - 14),
+         'message': {'content': '<command-name>/compact</command-name>'}},
+        {'type': 'user', 'timestamp': iso_ts(NOW - 2),
+         'message': {'content': '<local-command-stdout>Compacted</local-command-stdout>'}},
+        *after,
+    ])
+
+
+def _parse(path):
+    return ccm_jsonl._parse_jsonl_tail(str(path), 1, path.stat().st_size)
+
+
+COMPACTED = [{'ts': NOW - 40, 'type': 'prompt'}, {'ts': NOW - 35, 'type': 'stop'},
+             {'ts': NOW - 14, 'type': 'compact'}, {'ts': NOW - 2, 'type': 'compacted'}]
+
+
+def _derive(events, parsed, raw='IDLE', now=NOW):
+    real_ts, stop, interrupt_ts, _, after = parsed
+    return ccm_activity.derive_state_from_events(
+        events, stop, True, 1000, raw=raw,
+        jsonl_age=now - real_ts if real_ts else -1, now=now,
+        interrupt_age=now - interrupt_ts if interrupt_ts else -1, after_reply=after)
+
+
+def _fast(monkeypatch, path, events, event_log='on'):
+    def read(d, sid, after_reply_out=None, **kw):
+        real_ts, stop, _, _, after = _parse(path)
+        if after_reply_out is not None and after:
+            after_reply_out.append(after)
+        return NOW - real_ts, stop
+    monkeypatch.setattr(ccm_jsonl, 'read_jsonl_tail_info_for_session', read)
+    monkeypatch.setattr('ccm_signals.read_hook_signal', lambda *a, **k: None)
+    monkeypatch.setattr('ccm_signals.read_events_tail', lambda *a, **k: tuple(events))
+    monkeypatch.setenv('CCM_USE_EVENT_LOG', event_log)
+    return ccm_rules.evaluate_fast('IDLE', '/p/q', now=NOW, session_id=TARGET)
+
+
+def test_manual_compaction_end_with_nothing_after_is_idle(tmp_path):
+    parsed = _parse(_compacted_transcript(tmp_path))
+    assert parsed[1] == JSONL_USER_PENDING
+    assert parsed[4] == JSONL_AFTER_REPLY_SUMMARY
+    assert _derive(COMPACTED, parsed) == 'IDLE'
+
+
+def test_manual_compaction_end_with_work_on_screen_stays_busy(tmp_path):
+    assert _derive(COMPACTED, _parse(_compacted_transcript(tmp_path)), raw='BUSY') == 'BUSY'
+
+
+@pytest.mark.parametrize('records', [
+    [record(ts=NOW - 100)],
+    [record(ts=NOW - 100), SUMMARY, record('user', ts=NOW - 1)],
+    [record(ts=NOW - 100), record('user', ts=NOW - 3), SUMMARY],
+    [record(ts=NOW - 100), SUMMARY, DEQUEUE],
+    [record(ts=NOW - 100), DEQUEUE, SUMMARY],
+    [record(ts=NOW - 100), SUMMARY, INTERRUPT],
+    [record(ts=NOW - 100), INTERRUPT, SUMMARY],
+    [record(ts=NOW - 100), SUMMARY, UNTIMED_END],
+    [record(stop='tool_use', ts=NOW - 100), SUMMARY],
+    [SUMMARY],
+], ids=['no-summary', 'prompt-after', 'prompt-before', 'dequeue-after', 'dequeue-before',
+        'interrupt-after', 'interrupt-before', 'untimed-reply-after', 'tool-use-reply',
+        'no-reply'])
+def test_summary_only_after_a_finished_reply(tmp_path, records):
+    assert _parse(write_lines(tmp_path / 'n.jsonl', records))[4] == ''
+
+
+# Anything else reads as the compaction did: BUSY, with the stale
+# release.
+
+@pytest.mark.parametrize('after', [
+    [DEQUEUE],
+    [DEQUEUE, record('user', ts=NOW - 1)],
+    [record('user', ts=NOW - 2)],
+], ids=['dequeue', 'dequeue-then-prompt', 'prompt-same-second'])
+def test_work_after_a_manual_compaction_reads_as_the_compaction(tmp_path, after):
+    path = _compacted_transcript(tmp_path, *after)
+    parsed = _parse(path)
+    assert parsed[4] == ''
+    as_compact = COMPACTED[:-1] + [{'ts': NOW - 2, 'type': 'compact'}]
+    assert _derive(COMPACTED, parsed) == _derive(as_compact, parsed) == 'BUSY'
+
+
+@pytest.mark.parametrize('event_age,jsonl_age,expected', [
+    (62, 62, None), (62, 30, 'BUSY'), (5, -1, 'BUSY'), (61, -1, None),
+], ids=['both-old', 'fresh-activity', 'fresh-event-no-transcript', 'old-event-no-transcript'])
+def test_unsettled_compaction_end_releases_like_the_compaction(event_age, jsonl_age, expected):
+    for kind in ('compacted', 'compact'):
+        assert ccm_activity.derive_state_from_events(
+            [{'ts': NOW - event_age, 'type': kind}],
+            JSONL_USER_PENDING if jsonl_age >= 0 else None, True, 1000,
+            raw='IDLE', jsonl_age=jsonl_age, now=NOW) == expected
+
+
+def test_automatic_compaction_summary_keeps_its_clock(tmp_path):
+    """Every compaction event but the end of a manual one is logged as
+    `compact`. Its summary is fresh activity: an old reply before it
+    does not release the window."""
+    parsed = _parse(write_lines(tmp_path / 'auto.jsonl', [record(ts=NOW - 101), SUMMARY]))
+    assert parsed[0] == NOW - 2
+    assert _derive([{'ts': NOW - 2, 'type': 'compact'}], parsed) == 'BUSY'
+
+
+def test_fast_path_keeps_a_settled_compaction_idle(tmp_path, monkeypatch):
+    """full → fast → a new prompt → fast."""
+    path = _compacted_transcript(tmp_path)
+    assert _derive(COMPACTED, _parse(path)) == 'IDLE'
+    assert _fast(monkeypatch, path, COMPACTED) == 'IDLE'
+    path = _compacted_transcript(tmp_path, record('user', ts=NOW - 1))
+    assert _fast(monkeypatch, path, COMPACTED) == 'BUSY'
+
+
+@pytest.mark.parametrize('events,event_log', [
+    ([{'ts': NOW - 2, 'type': 'compact'}], 'on'),
+    (COMPACTED, 'off'),
+    ([], 'on'),
+], ids=['automatic', 'event-log-off', 'no-events'])
+def test_summary_is_pending_without_a_known_manual_end(tmp_path, monkeypatch,
+                                                       events, event_log):
+    path = write_lines(tmp_path / 'auto.jsonl', [record(ts=NOW - 101), SUMMARY])
+    assert _fast(monkeypatch, path, events, event_log) == 'BUSY'
+
+
+def test_legacy_rule_passes_over_only_a_settled_summary():
+    def ctx(settled):
+        return ccm_rules.DetectionContext(
+            raw='IDLE', hook_state='', hook_ts=0, hook_age=-1, prev_state='IDLE',
+            jsonl_age=1, jsonl_last_stop_reason=JSONL_USER_PENDING,
+            jsonl_after_reply=JSONL_AFTER_REPLY_SUMMARY, compaction_settled=settled,
+            now=NOW)
+    assert ccm_rules.evaluate_rules(ctx(False))[1] == 'BUSY'
+    assert ccm_rules.evaluate_rules(ctx(True))[1] == 'IDLE'
+
+
+def test_subagent_after_compacted_is_a_phantom(tmp_path, monkeypatch):
+    """full → fast, and a real prompt after it is not passed over."""
+    path = _compacted_transcript(tmp_path)
+    events = COMPACTED + [{'ts': NOW - 1, 'type': 'subagent'}]
+    assert _derive(events, _parse(path)) == 'IDLE'
+    assert _fast(monkeypatch, path, events) == 'IDLE'
+    events = events + [{'ts': NOW - 1, 'type': 'prompt'}]
+    assert _fast(monkeypatch, path, events) == 'BUSY'
+
+
+@pytest.mark.parametrize('parked', [True, False])
+@pytest.mark.parametrize('event,after,settled,state', [
+    ('compacted', [], True, 'IDLE'),
+    ('compact', [], False, 'BUSY'),
+    ('compacted', [record('user', ts=NOW - 1)], False, 'BUSY'),
+], ids=['manual-end', 'automatic', 'prompt-after'])
+def test_context_carries_a_settled_compaction(pane, parked, event, after, settled, state):
+    if not parked:
+        del pane.info['parkedJobId']
+        pane.registration.write_text(json.dumps(pane.info))
+    sid = TARGET if parked else SOURCE
+    write_lines(pane.transcript_dir / (sid + '.jsonl'),
+                [record(ts=NOW - 100), SUMMARY, *after])
+    write_lines(pane.hooks / (sid + '.events.jsonl'), [{'type': event, 'ts': NOW - 2}])
+    (pane.hooks / TARGET).unlink()
+    ctx = pane.context()
+    assert ctx.session_id == sid
+    assert ctx.jsonl_after_reply == ('' if after else JSONL_AFTER_REPLY_SUMMARY)
+    assert ctx.compaction_settled is settled
+    assert ccm_detection.resolve_state_from_context(ctx, pane.project)[0] == state
+
+
+
+def test_subagent_after_an_unsettled_compaction_reads_as_after_compact():
+    """Subagent events are dropped only to find a settled compaction."""
+    for kind in ('compacted', 'compact'):
+        events = [{'ts': NOW - 10, 'type': kind}, {'ts': NOW - 1, 'type': 'subagent'}]
+        assert ccm_activity.derive_state_from_events(
+            events, 'end_turn', True, 1000, raw='IDLE', jsonl_age=5, now=NOW,
+            after_reply='') == 'BUSY'
+
+
+
+def test_classify_reads_an_iterator_once():
+    events = [{'ts': NOW - 1, 'type': 'prompt'}]
+    assert ccm_activity.classify_activity(
+        iter(events), JSONL_USER_PENDING, 1, 'IDLE', NOW,
+        after_reply=JSONL_AFTER_REPLY_SUMMARY)[0] == ccm_activity.classify_activity(
+        events, JSONL_USER_PENDING, 1, 'IDLE', NOW,
+        after_reply=JSONL_AFTER_REPLY_SUMMARY)[0]

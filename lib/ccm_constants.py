@@ -153,6 +153,9 @@ JSONL_USER_PENDING = "user_pending"
 # path in `ccm_activity` picks it up, instead of the session waiting
 # out BUSY_STALE_RELEASE_SEC with an idle screen.
 JSONL_INTERRUPTED = "interrupted"
+# What `ccm_jsonl._parse_jsonl_tail` reports when a compaction's
+# summary alone follows the transcript's newest, finished reply.
+JSONL_AFTER_REPLY_SUMMARY = "summary"
 # Anchored to the WHOLE record text, with the trailing clause left
 # open. Three spellings are known — "[Request interrupted by user]",
 # "[Request interrupted by user for tool use]" and a rare bare
