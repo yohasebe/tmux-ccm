@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **A window that is moved or renumbered keeps its own state**, name, dashboard row, preview and notifications, and idle auto-exit checks each window once.
 - **Removing, unregistering or resetting a window keeps the state and waiting permission requests of other Claude sessions in the same directory.**
 - **A permission dialog or question shows as PERMIT on Claude Code 2.1.339**, including one that waits while the input box holds an unsent message.
+- **A session whose folder trust prompt waited more than 10 seconds is tracked with its hooks.**
 
 ## [0.14.0] - 2026-11-26
 

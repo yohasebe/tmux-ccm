@@ -248,7 +248,7 @@ def build_detection_context(win_target, project_dir, prev_state,
     info = None
     if claude_pid is not None:
         # Pass `ps_lines` so `read_session_info` can verify the
-        # session_info file's `startedAt` against the live process's
+        # session_info file's recorded start against the live process's
         # etime — defends against pid recycling where a prior
         # claude session's json file lingers under the same pid.
         info = ccm_jsonl.read_session_info(claude_pid, ps_lines=ps_lines)

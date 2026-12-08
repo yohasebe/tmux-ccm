@@ -29,8 +29,10 @@ Claude Code uses the *literal* cwd at session start (no realpath
 resolution), so we must NOT resolve symlinks here.
 """
 
+import calendar
 import json
 import glob
+import math
 import os
 import re
 import time
@@ -112,11 +114,10 @@ CLAUDE_SESSIONS_DIR = os.path.expanduser("~/.claude/sessions")
 JSONL_CACHE_TTL = int(os.environ.get("CCM_JSONL_CACHE_TTL", "60"))
 
 # Drift tolerance (seconds) for the session_info staleness check.
-# Compares Claude Code's recorded startedAt against the live
+# Compares the start time the record names against the live
 # process's etime-derived start time. Anything beyond this means
 # the .json file is from a recycled pid's prior session.
-# 10 s comfortably covers normal clock drift, NTP corrections, and
-# the few-second gap between fork and Claude writing session_info.
+# 10 s comfortably covers normal clock drift and NTP corrections.
 _SESSION_INFO_AGE_DRIFT_SEC = int(
     os.environ.get("CCM_SESSION_INFO_AGE_DRIFT_SEC", "10")
 )
@@ -157,6 +158,43 @@ _jsonl_activity_cache: "OrderedDict[str, Tuple[Tuple[int, int], Tuple[Optional[i
 
 # ─── Session info file ───
 
+_LSTART_DAYS = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+_LSTART_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+
+
+def _parse_lstart_utc(token):
+    """Unix seconds for a `ps -o lstart=` time printed in the C locale
+    and UTC (`Wed Sep  9 13:23:47 2026`), or None for any other form."""
+    if not isinstance(token, str):
+        return None
+    parts = token.split()
+    if len(parts) != 5 or parts[1] not in _LSTART_MONTHS:
+        return None
+    try:
+        when = datetime.strptime(
+            f"{parts[4]}-{_LSTART_MONTHS.index(parts[1]) + 1}-{parts[2]} {parts[3]}",
+            "%Y-%m-%d %H:%M:%S")
+    except ValueError:
+        return None
+    if parts[0] != _LSTART_DAYS[when.weekday()]:
+        return None
+    return calendar.timegm(when.timetuple())
+
+
+def _recorded_process_start(data):
+    """Unix seconds at which the record says its process started:
+    `procStart` when it parses, else `startedAt`, else None."""
+    started = _parse_lstart_utc(data.get("procStart"))
+    if started is not None:
+        return started
+    started_at_ms = data.get("startedAt")
+    if isinstance(started_at_ms, int) or (
+            isinstance(started_at_ms, float) and math.isfinite(started_at_ms)):
+        return int(started_at_ms) // 1000
+    return None
+
+
 def read_session_info(claude_pid, ps_lines=None):
     """Read the Claude Code runtime session file for a pid.
 
@@ -166,9 +204,13 @@ def read_session_info(claude_pid, ps_lines=None):
     process to its session id and recorded cwd — no slug guessing,
     no symlink / worktree edge cases.
 
-    PID-reuse defence: when `ps_lines` is provided, the file's
-    `startedAt` (unix ms when Claude Code recorded its own start) is
-    cross-checked against the live process's etime-derived start.
+    PID-reuse defence: when `ps_lines` is provided, the start time
+    the file records is cross-checked against the live process's
+    etime-derived start: `procStart` (the process start, in the
+    `ps -o lstart=` form in UTC) when it can be read, else
+    `startedAt` (unix ms when Claude Code recorded its own start —
+    written only once a startup dialog such as the trust prompt is
+    answered, so it can trail the process by any amount).
     If they disagree by more than `_SESSION_INFO_AGE_DRIFT_SEC`
     seconds the file is considered stale (a previous Claude session
     whose pid was recycled to a new claude process before the file
@@ -190,16 +232,13 @@ def read_session_info(claude_pid, ps_lines=None):
     except (OSError, ValueError):
         return None
     if ps_lines is not None:
-        # Cross-check `startedAt` (unix ms Claude recorded at session
-        # start) against the live process's etime-derived start time.
         # Disagreement past the drift tolerance means the json file
         # is from a previous session whose pid got recycled.
-        started_at_ms = data.get("startedAt")
-        if isinstance(started_at_ms, (int, float)):
+        file_started_unix = _recorded_process_start(data)
+        if file_started_unix is not None:
             etime_seconds = ccm_core.find_process_age(claude_pid, ps_lines)
             if etime_seconds >= 0:
                 live_started_unix = int(time.time()) - etime_seconds
-                file_started_unix = int(started_at_ms) // 1000
                 if abs(live_started_unix - file_started_unix) > _SESSION_INFO_AGE_DRIFT_SEC:
                     return None
     return data

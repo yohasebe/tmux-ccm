@@ -780,6 +780,83 @@ class TestReadSessionInfo:
         info = ccm_jsonl.read_session_info("777", ps_lines=ps_lines)
         assert info is not None  # accepted because etime unknown
 
+    @staticmethod
+    def _lstart(unix):
+        """`unix` in the form `ps -o lstart=` prints in the C locale and UTC."""
+        t = time.gmtime(unix)
+        days = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+        months = ("Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+        return (f"{days[t.tm_wday]} {months[t.tm_mon - 1]} {t.tm_mday:2d} "
+                f"{t.tm_hour:02d}:{t.tm_min:02d}:{t.tm_sec:02d} {t.tm_year}")
+
+    def _write(self, path, pid, **fields):
+        body = {"pid": pid, "sessionId": "s", "cwd": str(path), **fields}
+        (path / f"{pid}.json").write_text(json.dumps(body))
+
+    def test_late_started_at_accepted_by_process_start(
+            self, tmp_path, monkeypatch):
+        """`startedAt` is written once the trust prompt is answered,
+        which can be long after the process started; the process start
+        the record also carries decides."""
+        monkeypatch.setattr(ccm_jsonl, "CLAUDE_SESSIONS_DIR", str(tmp_path))
+        now = int(time.time())
+        self._write(tmp_path, 555, procStart=self._lstart(now - 120),
+                    startedAt=(now - 30) * 1000)
+        ps_lines = ["555 99 555 claude 02:00"]
+        assert ccm_jsonl.read_session_info("555", ps_lines=ps_lines) is not None
+
+    def test_process_start_of_an_earlier_process_rejected(
+            self, tmp_path, monkeypatch):
+        monkeypatch.setattr(ccm_jsonl, "CLAUDE_SESSIONS_DIR", str(tmp_path))
+        now = int(time.time())
+        self._write(tmp_path, 555, procStart=self._lstart(now - 3600),
+                    startedAt=(now - 120) * 1000)
+        ps_lines = ["555 99 555 claude 02:00"]
+        assert ccm_jsonl.read_session_info("555", ps_lines=ps_lines) is None
+
+    @pytest.mark.parametrize("token", [
+        "", "not a time", "2026-09-09T13:23:47Z", 12,
+        "INVALID Jan  1 00:00:00 1970", "WRONG_DAY"])
+    def test_unreadable_process_start_falls_back_to_started_at(
+            self, tmp_path, monkeypatch, token):
+        monkeypatch.setattr(ccm_jsonl, "CLAUDE_SESSIONS_DIR", str(tmp_path))
+        now = int(time.time())
+        if token == "WRONG_DAY":
+            right = self._lstart(now - 3600)
+            days = ("Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun")
+            wrong = days[(days.index(right[:3]) + 1) % 7]
+            token = wrong + right[3:]
+        ps_lines = ["555 99 555 claude 02:00"]
+        self._write(tmp_path, 555, procStart=token, startedAt=(now - 120) * 1000)
+        assert ccm_jsonl.read_session_info("555", ps_lines=ps_lines) is not None
+        self._write(tmp_path, 555, procStart=token, startedAt=(now - 3600) * 1000)
+        assert ccm_jsonl.read_session_info("555", ps_lines=ps_lines) is None
+
+    def test_non_finite_started_at_is_not_a_start_time(
+            self, tmp_path, monkeypatch):
+        """`1e309` reads as infinity; with no start time to compare,
+        the record is accepted as when etime is unknown."""
+        monkeypatch.setattr(ccm_jsonl, "CLAUDE_SESSIONS_DIR", str(tmp_path))
+        (tmp_path / "555.json").write_text(
+            '{"pid":555,"sessionId":"s","startedAt":1e309}')
+        ps_lines = ["555 99 555 claude 02:00"]
+        assert ccm_jsonl.read_session_info("555", ps_lines=ps_lines) is not None
+        assert ccm_jsonl.read_session_info("555", ps_lines=[]) is not None
+
+    def test_huge_integer_started_at_is_compared_as_an_integer(
+            self, tmp_path, monkeypatch):
+        monkeypatch.setattr(ccm_jsonl, "CLAUDE_SESSIONS_DIR", str(tmp_path))
+        (tmp_path / "555.json").write_text(
+            '{"pid":555,"sessionId":"s","startedAt":1' + "0" * 309 + '}')
+        assert ccm_jsonl.read_session_info("555", ps_lines=[]) is not None
+        ps_lines = ["555 99 555 claude 02:00"]
+        assert ccm_jsonl.read_session_info("555", ps_lines=ps_lines) is None
+
+    @pytest.mark.parametrize("unix", [0, 1_000_000_000, 1_788_960_227])
+    def test_lstart_round_trip(self, unix):
+        assert ccm_jsonl._parse_lstart_utc(self._lstart(unix)) == unix
+
 
 class TestSlugCollision:
     """The slug turns every non-alphanumeric character into a dash,
