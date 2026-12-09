@@ -83,6 +83,35 @@ class TestClassifyPermitModal:
     def test_adjustment_prefix_does_not_match_prose_or_cross_lines(self, text):
         assert not ccm_constants.PATTERN_PERMIT_FOOTER.match(text)
 
+    @pytest.mark.parametrize("footer,category", [
+        ("enter to confirm · esc to cancel", "confirmation-modal"),
+        ("↑/↓ to navigate · enter to select · esc to cancel", "confirmation-modal"),
+        ("space to toggle · enter to confirm · esc to cancel", "confirmation-modal"),
+        ("esc to cancel · tab to amend", "permission-request"),
+        ("tab to amend · ctrl+e to explain · esc to cancel", "permission-request"),
+    ])
+    def test_lower_case_key_hints(self, footer, category):
+        assert ccm_constants.PATTERN_PERMIT_FOOTER.match(" " + footer)
+        assert ccm_constants.classify_permit_modal("Dialog\n " + footer)[0] == category
+
+    @pytest.mark.parametrize("text", [
+        "↑/↓ to navigate · enter to select · ←/→ to switch · esc to cancel",
+        "↑/↓ to navigate · s to use this session only · enter to save · esc to cancel",
+        "esc to close",
+        "use space to toggle · enter to confirm · esc to cancel",
+    ])
+    def test_lower_case_hints_keep_the_exclusions(self, text):
+        assert not ccm_constants.PATTERN_PERMIT_FOOTER.match(text)
+
+    @pytest.mark.parametrize("quoted", [
+        "The footer reads `tab to amend · esc to cancel`.",
+        "The footer reads `Esc to cancel · Tab to amend`.",
+        "esc to cancel\n· tab to amend",
+    ])
+    def test_quoted_permission_footer_does_not_classify_another_dialog(self, quoted):
+        text = quoted + "\nThis session is 5m old\n enter to confirm · esc to cancel"
+        assert ccm_constants.classify_permit_modal(text)[0] == "session-resume"
+
     def test_permissions_navigation_with_enter_is_not_permit(self):
         # Source-derived from 2.1.280; this focus state was not captured live.
         footer = "↑/↓ to navigate · Enter to select · ←/→ to switch · Esc to cancel"

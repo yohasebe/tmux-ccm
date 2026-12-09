@@ -246,6 +246,8 @@ select · Esc to cancel`, Claude Code 2.1.339) unless the line also has a
 bare `Esc to close`, and the `/permissions` navigation footer
 `←/→ to switch · ↓ to select · Esc to cancel` are not confirmation
 signals. The entire confirmation footer must fit on one captured line.
+The key names (`Enter`, `Esc`, `Tab`, `Space`) match in either case:
+Claude Code 2.1.341 writes them in lower case (`enter to confirm · esc to cancel`).
 
 Leading hints are intentionally registered one verified confirmation form
 at a time. `/autocompact` and `/effort` above were captured on 2.1.280;

@@ -514,21 +514,22 @@ _DENY_OPTION_LINE = (
 )
 
 # A permission dialog's footer: `Esc to cancel` and the amend key in
-# either order, with any hints between them.
+# either order, with any hints between them. The key names are read
+# in either case (`Esc to cancel`, `esc to cancel`).
 _AMEND_FOOTER = (
-    r"Esc to cancel\s*(?:·|\|)\s*(?:Tab to amend|ctrl\+e to explain)"
-    r"|(?:Tab to amend|ctrl\+e to explain)[ \t\xa0]*(?:·|\|)"
-    r"[^\n]*?\bEsc to \w+"
+    r"[Ee]sc to cancel[ \t\xa0]*(?:·|\|)[ \t\xa0]*(?:[Tt]ab to amend|ctrl\+e to explain)"
+    r"|(?:[Tt]ab to amend|ctrl\+e to explain)[ \t\xa0]*(?:·|\|)"
+    r"[^\n]*?\b[Ee]sc to \w+"
 )
 
 PATTERN_PERMIT_FOOTER = re.compile(
     r"^\s*(?:"
     + _AMEND_FOOTER +
-    r"|(?:(?:←/→ to adjust|Space to toggle)[ \t\xa0]*(?:·|\|)[ \t\xa0]*"
+    r"|(?:(?:←/→ to adjust|[Ss]pace to toggle)[ \t\xa0]*(?:·|\|)[ \t\xa0]*"
     # A list that starts with its arrows, unless it also switches
     # tabs: that is the /permissions panel, not a question.
     r"|↑/↓ to navigate[ \t\xa0]*(?:·|\|)[ \t\xa0]*(?![^\n]*\bto switch\b))?"
-    r"Enter to \S[^\n]*?[ \t\xa0]*(?:·|\|)[ \t\xa0]*[^\n]*?\bEsc to \w+"
+    r"[Ee]nter to \S[^\n]*?[ \t\xa0]*(?:·|\|)[ \t\xa0]*[^\n]*?\b[Ee]sc to \w+"
     r"|" + _DENY_OPTION_LINE +
     r")",
     re.MULTILINE,
@@ -574,7 +575,9 @@ PATTERN_PERMISSION_DIALOG = re.compile(
     # in this phrase is a quotation, not a live dialog, and must not
     # classify as one.
     r"|Do you want to allow Claude to[ \t\xa0]"
-    r"|" + _AMEND_FOOTER +
+    # The footer starts its row, as in PATTERN_PERMIT_FOOTER: a
+    # sentence that quotes it is not a dialog.
+    r"|(?m:^[ \t\xa0]*(?:" + _AMEND_FOOTER + r"))"
     # Footer-less permission dialogs (WebFetch / web-content,
     # subagent permission requests) ask "Do you want to allow
     # Claude to <fetch this content|run …|…>?" and carry the deny
