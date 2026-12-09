@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 320" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 280" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" role="img" aria-labelledby="title desc">
 <title id="title">ccm snapshots across logout</title>
 <desc id="desc">Carrying the workspace across logout. 1: ccm prepare-logout saves the _autosave checkpoint and protects it; it is also checked every 2 minutes. 2: the checkpoint holds windows, splits, folders and pane roles. 3: after login, ccm start _autosave brings the windows back as shells; with auto-start on, opening a window with ccm attach or the dashboard resumes Claude in its own pane.</desc>
 <style>
@@ -27,15 +27,15 @@
   <marker id="arrow" viewBox="0 0 11 9" markerWidth="11" markerHeight="9" refX="11" refY="4.5"
           orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L11,4.5 L0,9 z" class="marker"/></marker>
 </defs>
-<rect class="box-plain" x="20" y="96" width="250" height="104" rx="8"/><text class="t-title" x="145.0" y="129.0" text-anchor="middle" dominant-baseline="central">Before logout</text><text class="t-body" x="145.0" y="148.0" text-anchor="middle" dominant-baseline="central">saves and protects the checkpoint</text><text class="t-code" x="145.0" y="167.0" text-anchor="middle" dominant-baseline="central">ccm prepare-logout</text>
-<rect class="box-store" x="372" y="96" width="256" height="104" rx="8"/><text class="t-title" x="500.0" y="129.0" text-anchor="middle" dominant-baseline="central">_autosave</text><text class="t-body" x="500.0" y="148.0" text-anchor="middle" dominant-baseline="central">windows, splits, folders,</text><text class="t-body" x="500.0" y="167.0" text-anchor="middle" dominant-baseline="central">pane roles</text>
-<rect class="box-plain" x="730" y="96" width="250" height="104" rx="8"/><text class="t-title" x="855.0" y="129.0" text-anchor="middle" dominant-baseline="central">After login</text><text class="t-body" x="855.0" y="148.0" text-anchor="middle" dominant-baseline="central">windows return as shells</text><text class="t-code" x="855.0" y="167.0" text-anchor="middle" dominant-baseline="central">ccm start _autosave</text>
-<path class="edge" d="M270,148.0 H372" marker-end="url(#arrow)"/>
-<path class="edge" d="M628,148.0 H730" marker-end="url(#arrow)"/>
-<path class="edge" d="M450,96 V60 H550 V96" marker-end="url(#arrow)"/><text class="label" x="500" y="52" text-anchor="middle">checked every 2 minutes</text>
-<path class="edge" d="M855,200 V254 H700" marker-end="url(#arrow)"/>
-<rect class="box-ok" x="420" y="222" width="280" height="64" rx="8"/><text class="t-body" x="560.0" y="244.5" text-anchor="middle" dominant-baseline="central">with auto-start on, opening a</text><text class="t-body" x="560.0" y="263.5" text-anchor="middle" dominant-baseline="central">window resumes Claude in its pane</text>
-<circle class="step" cx="24" cy="100" r="11"/><text class="step-text" x="24" y="104.6" text-anchor="middle">1</text>
-<circle class="step" cx="376" cy="100" r="11"/><text class="step-text" x="376" y="104.6" text-anchor="middle">2</text>
-<circle class="step" cx="734" cy="100" r="11"/><text class="step-text" x="734" y="104.6" text-anchor="middle">3</text>
+<rect class="box-plain" x="20" y="86" width="232" height="79" rx="8"/><text class="t-title" x="136.0" y="106.5" text-anchor="middle" dominant-baseline="central">Before logout</text><text class="t-body" x="136.0" y="125.5" text-anchor="middle" dominant-baseline="central">saves and protects the checkpoint</text><text class="t-code" x="136.0" y="144.5" text-anchor="middle" dominant-baseline="central">ccm prepare-logout</text>
+<rect class="box-store" x="314" y="86" width="232" height="79" rx="8"/><text class="t-title" x="430.0" y="106.5" text-anchor="middle" dominant-baseline="central">_autosave</text><text class="t-body" x="430.0" y="125.5" text-anchor="middle" dominant-baseline="central">windows, splits, folders,</text><text class="t-body" x="430.0" y="144.5" text-anchor="middle" dominant-baseline="central">pane roles</text>
+<rect class="box-plain" x="608" y="86" width="232" height="79" rx="8"/><text class="t-title" x="724.0" y="106.5" text-anchor="middle" dominant-baseline="central">After login</text><text class="t-body" x="724.0" y="125.5" text-anchor="middle" dominant-baseline="central">windows return as shells</text><text class="t-code" x="724.0" y="144.5" text-anchor="middle" dominant-baseline="central">ccm start _autosave</text>
+<path class="edge" d="M252,125.5 H314" marker-end="url(#arrow)"/>
+<path class="edge" d="M546,125.5 H608" marker-end="url(#arrow)"/>
+<path class="edge" d="M380,86 V52 H480 V86" marker-end="url(#arrow)"/><text class="label" x="430.0" y="44" text-anchor="middle">checked every 2 minutes</text>
+<path class="edge" d="M724.0,165 V225.0 H548.0" marker-end="url(#arrow)"/>
+<rect class="box-ok" x="312.0" y="195" width="236" height="60" rx="8"/><text class="t-body" x="430.0" y="215.5" text-anchor="middle" dominant-baseline="central">with auto-start on, opening a</text><text class="t-body" x="430.0" y="234.5" text-anchor="middle" dominant-baseline="central">window resumes Claude in its pane</text>
+<circle class="step" cx="24" cy="90" r="11"/><text class="step-text" x="24" y="94.6" text-anchor="middle">1</text>
+<circle class="step" cx="318" cy="90" r="11"/><text class="step-text" x="318" y="94.6" text-anchor="middle">2</text>
+<circle class="step" cx="612" cy="90" r="11"/><text class="step-text" x="612" y="94.6" text-anchor="middle">3</text>
 </svg>

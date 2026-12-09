@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 430" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" role="img" aria-labelledby="title desc">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 900 380" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" role="img" aria-labelledby="title desc">
 <title id="title">ccm send</title>
 <desc id="desc">What ccm send does with a message, by the target's state. To an IDLE project with an empty input box it is typed in at once. To a BUSY or SHELL project, one with a dialog open, or one with a draft in its input box, it is queued and delivered once the project is IDLE with an empty input box, under a header naming the sender and the times. An IGNORED project refuses it.</desc>
 <style>
@@ -27,16 +27,16 @@
   <marker id="arrow" viewBox="0 0 11 9" markerWidth="11" markerHeight="9" refX="11" refY="4.5"
           orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L11,4.5 L0,9 z" class="marker"/></marker>
 </defs>
-<rect class="box-plain" x="20" y="172" width="230" height="96" rx="8"/><text class="t-title" x="135.0" y="191.5" text-anchor="middle" dominant-baseline="central">recipe-blog</text><text class="t-code" x="135.0" y="210.5" text-anchor="middle" dominant-baseline="central">ccm send api-server</text><text class="t-code" x="135.0" y="229.5" text-anchor="middle" dominant-baseline="central">"Review the</text><text class="t-code" x="135.0" y="248.5" text-anchor="middle" dominant-baseline="central">new endpoint"</text>
-<rect class="box-state" x="320" y="182" width="170" height="76" rx="8"/><text class="t-title" x="405.0" y="220.0" text-anchor="middle" dominant-baseline="central">api-server is…</text>
-<path class="edge" d="M250,220 H320" marker-end="url(#arrow)"/>
-<path class="edge" d="M490,220 C560,220 560,68 620,68 H720" marker-end="url(#arrow)"/><text class="label" x="708" y="59" text-anchor="end">IDLE, input box empty</text>
-<rect class="box-ok" x="720" y="30" width="300" height="76" rx="8"/><text class="t-title" x="870.0" y="58.5" text-anchor="middle" dominant-baseline="central">typed in now</text><text class="t-body" x="870.0" y="77.5" text-anchor="middle" dominant-baseline="central">the prompt starts a turn</text>
-<path class="edge" d="M490,220 C560,220 560,220 620,220 H720" marker-end="url(#arrow)"/><text class="label" x="708" y="211" text-anchor="end">BUSY · SHELL · a dialog open</text>
-<rect class="box-store" x="720" y="182" width="300" height="76" rx="8"/><text class="t-title" x="870.0" y="201.0" text-anchor="middle" dominant-baseline="central">queued in the spool</text><text class="t-body" x="870.0" y="220.0" text-anchor="middle" dominant-baseline="central">delivered once it is IDLE</text><text class="t-body" x="870.0" y="239.0" text-anchor="middle" dominant-baseline="central">with an empty input box</text>
-<path class="edge" d="M490,220 C560,220 560,372 620,372 H720" marker-end="url(#arrow)"/><text class="label" x="708" y="363" text-anchor="end">IGNORED</text>
-<rect class="box-no" x="720" y="334" width="300" height="76" rx="8"/><text class="t-title" x="870.0" y="362.5" text-anchor="middle" dominant-baseline="central">refused</text><text class="t-body" x="870.0" y="381.5" text-anchor="middle" dominant-baseline="central">no pane ccm may type into</text>
-<text class="label" x="708" y="240" text-anchor="end">or a draft in the input box</text>
-<text class="label" x="870" y="284" text-anchor="middle">with a header naming the sender:</text>
-<text class="label-code" x="870" y="304" text-anchor="middle">[from: recipe-blog · queued 14:03 · …]</text>
+<rect class="box-plain" x="20" y="141.0" width="178" height="98" rx="8"/><text class="t-title" x="109.0" y="161.5" text-anchor="middle" dominant-baseline="central">recipe-blog</text><text class="t-code" x="109.0" y="180.5" text-anchor="middle" dominant-baseline="central">ccm send api-server</text><text class="t-code" x="109.0" y="199.5" text-anchor="middle" dominant-baseline="central">"Review the</text><text class="t-code" x="109.0" y="218.5" text-anchor="middle" dominant-baseline="central">new endpoint"</text>
+<rect class="box-state" x="250" y="169.5" width="136" height="41" rx="8"/><text class="t-title" x="318.0" y="190.0" text-anchor="middle" dominant-baseline="central">api-server is…</text>
+<path class="edge" d="M198,190 H250" marker-end="url(#arrow)"/>
+<path class="edge" d="M386,190 C450,190 450,46 520,46 H640" marker-end="url(#arrow)"/><text class="label" x="628" y="37" text-anchor="end">IDLE, input box empty</text>
+<rect class="box-ok" x="640" y="16.0" width="240" height="60" rx="8"/><text class="t-title" x="760.0" y="36.5" text-anchor="middle" dominant-baseline="central">typed in now</text><text class="t-body" x="760.0" y="55.5" text-anchor="middle" dominant-baseline="central">the prompt starts a turn</text>
+<path class="edge" d="M386,190 C450,190 450,190 520,190 H640" marker-end="url(#arrow)"/><text class="label" x="628" y="181" text-anchor="end">BUSY · SHELL · a dialog open</text>
+<rect class="box-store" x="640" y="150.5" width="240" height="79" rx="8"/><text class="t-title" x="760.0" y="171.0" text-anchor="middle" dominant-baseline="central">queued in the spool</text><text class="t-body" x="760.0" y="190.0" text-anchor="middle" dominant-baseline="central">delivered once it is IDLE</text><text class="t-body" x="760.0" y="209.0" text-anchor="middle" dominant-baseline="central">with an empty input box</text>
+<path class="edge" d="M386,190 C450,190 450,334 520,334 H640" marker-end="url(#arrow)"/><text class="label" x="628" y="325" text-anchor="end">IGNORED</text>
+<rect class="box-no" x="640" y="304.0" width="240" height="60" rx="8"/><text class="t-title" x="760.0" y="324.5" text-anchor="middle" dominant-baseline="central">refused</text><text class="t-body" x="760.0" y="343.5" text-anchor="middle" dominant-baseline="central">no pane ccm may type into</text>
+<text class="label" x="628" y="210" text-anchor="end">or a draft in the input box</text>
+<text class="label" x="760.0" y="252" text-anchor="middle">with a header naming the sender:</text>
+<text class="label-code" x="760.0" y="272" text-anchor="middle">[from: recipe-blog · queued 14:03 · …]</text>
 </svg>
