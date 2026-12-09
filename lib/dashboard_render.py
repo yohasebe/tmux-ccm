@@ -781,20 +781,17 @@ class RenderMixin:
                 for proj in projects:
                     pieces = []  # widths for COL_DIR calc
                     elapsed_str = ""
-                    # `* elapsed` is the "recently completed" marker —
-                    # only meaningful when the project is currently
-                    # IDLE. `@ccm_completed_at` is written on
-                    # BUSY/PERMIT → IDLE transitions and is NOT cleared
-                    # on subsequent transitions, so a project that just
-                    # moved IDLE → BUSY (new prompt within
-                    # COMPLETED_AT_TIMEOUT) would otherwise render
-                    # `◉ BUSY * 5s` — confusing, since the * implies
-                    # "finished 5s ago" but the project is busy now.
-                    # Suppressing on non-IDLE keeps the marker honest.
-                    if proj.state == "IDLE" and proj.completed_at:
-                        age = now_ts - proj.completed_at
+                    # `* elapsed` is the "recently completed" marker,
+                    # drawn on IDLE rows only and timed from the
+                    # recorded completion (`completed_raw`), not from
+                    # `completed_at`, which also takes the window's
+                    # latest activity for ordering: output in an idle
+                    # window, or opening it, is not a finished turn.
+                    done = proj.completed_raw
+                    if proj.state == "IDLE" and done:
+                        age = now_ts - done
                         if 0 <= age < COMPLETED_AT_TIMEOUT:
-                            elapsed_str = format_elapsed(proj.completed_at) or ""
+                            elapsed_str = format_elapsed(done) or ""
                     suffix_str = signal_age_suffix(
                         proj.dir, proj.state,
                         session_id=proj.cached_session_id or "").strip()

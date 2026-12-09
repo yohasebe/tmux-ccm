@@ -542,7 +542,16 @@ ccm_write_signal() {
         # the hook under `set -e` (`refresh-client` exits 1 when no
         # client is attached, and Claude Code then reports the hook as
         # failed and skips the push below).
-        tmux set-option -wt "$win_target" @ccm_prev_state "$state" 2>/dev/null || true
+        # Any state but IDLE also drops the times an IDLE spell left
+        # (the completion and the auto-exit clock), in the same command
+        # list, as `_set_win_state` does on the Python side.
+        if [[ "$state" == "IDLE" ]]; then
+            tmux set-option -wt "$win_target" @ccm_prev_state "$state" 2>/dev/null || true
+        else
+            tmux set-option -wt "$win_target" @ccm_prev_state "$state" \; \
+                set-option -u -wt "$win_target" @ccm_completed_at \; \
+                set-option -u -wt "$win_target" @ccm_idle_since 2>/dev/null || true
+        fi
         # Update window name icon for instant status bar change
         if [[ -n "$project" ]]; then
             local icon

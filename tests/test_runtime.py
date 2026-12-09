@@ -364,7 +364,7 @@ class TestAutoExitIdle:
         base = self._build_tmux_side_effect("zsh", self.DEFAULT_PANES_LISTING)
 
         def tmux(*args):
-            if args[0] in ("send-keys", "set-option"):
+            if args[0] in ("send-keys", "set-option", "if-shell"):
                 sends.append(args)
             if args[:3] == ("display-message", "-p", "#{window_id}"):
                 return focused
@@ -427,6 +427,33 @@ class TestAutoExitIdle:
             ["@1\t%10\t1000\tzsh"])
         assert sends == []
         assert states == []
+
+    def test_an_unknown_idle_time_starts_its_own_clock(self):
+        # Neither a completion nor activity is known: the clock starts in
+        # its own option, so the window does not read as a finished turn.
+        sends, states = self._run_ids(
+            [f"s:1\tone\tIDLE\t\t\t{self.SESSION_ID}\t\t\t@1"],
+            ["@1\t%10\t1000\tzsh"])
+        starts = [c for c in sends if c[0] == "if-shell"]
+        assert starts == [("if-shell", "-F", "-t", "@1", ccm_runtime._START_IDLE_CLOCK,
+                           starts[0][5])]
+        assert starts[0][5].startswith("set-option -wt @1 @ccm_idle_since ")
+        assert not any("@ccm_completed_at" in c for c in sends)
+
+    def test_the_started_clock_counts_toward_the_timeout(self):
+        # Started long ago, still nothing else known: the window exits.
+        sends, states = self._run_ids(
+            [f"s:1\tone\tIDLE\t\t\t{self.SESSION_ID}\t\t\t@1\t1"],
+            ["@1\t%10\t1000\tzsh"])
+        assert [c[2] for c in sends if "/exit" in c] == ["%10"]
+        # The window goes to SHELL, which drops this expired clock.
+        assert states == [("@1", "SHELL")]
+
+    def test_the_started_clock_is_dropped_once_a_time_is_known(self):
+        sends, states = self._run_ids(
+            [f"s:1\tone\tIDLE\t1\t1\t{self.SESSION_ID}\t\t\t@1\t1"],
+            ["@1\t%10\t1000\tzsh"])
+        assert ("set-option", "-wut", "@1", "@ccm_idle_since") in sends
 
     def test_a_window_waiting_for_restore_is_left_alone(self):
         sends, ps, calls = self._run_windows([("1", "1")])

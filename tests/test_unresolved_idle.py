@@ -21,6 +21,10 @@ def polling(pane, monkeypatch):
     screen = {'raw': 'IDLE', 'clock': None, 'now': NOW}
 
     def tmux(*args):
+        if ';' in args:                 # a command list, run in turn
+            cut = args.index(';')
+            tmux(*args[:cut])
+            return tmux(*args[cut + 1:])
         if args[0] == 'show-option':
             return options.get(args[-1], '')
         if args[0] == 'set-option':

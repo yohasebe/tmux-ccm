@@ -188,11 +188,11 @@ class TestRenderSmoke:
         # PERMIT with completed_at — must NOT call format_elapsed
         d.projects = [
             ccm_core.Project("0:1", "1", "idle-recent", "/tmp/a",
-                             "IDLE", completed_at=recent),
+                             "IDLE", completed_at=recent, completed_raw=recent),
             ccm_core.Project("0:2", "2", "busy-stale-marker", "/tmp/b",
-                             "BUSY", completed_at=recent),
+                             "BUSY", completed_at=recent, completed_raw=recent),
             ccm_core.Project("0:3", "3", "permit-stale-marker", "/tmp/c",
-                             "PERMIT", completed_at=recent),
+                             "PERMIT", completed_at=recent, completed_raw=recent),
         ]
         d.render(_make_mock_stdscr())
 
@@ -201,6 +201,35 @@ class TestRenderSmoke:
             f"format_elapsed should be called exactly once (for the "
             f"IDLE project); got {len(calls['format_elapsed'])} calls"
         )
+
+    def test_completed_marker_counts_from_the_completion(self, monkeypatch):
+        """The marker says a turn finished: it counts from the recorded
+        completion, not from the later of completion and window
+        activity that orders the list. An idle window with recent
+        output but no recent completion shows no marker; one whose
+        completion is recent shows it, timed from that completion."""
+        _stub_dashboard_environment(monkeypatch)
+        calls = []
+        monkeypatch.setattr(
+            "dashboard_render.format_elapsed",
+            lambda ts: (calls.append(ts), "5s")[1],
+        )
+        import ccm_core
+        now = int(__import__("time").time())
+        d = Dashboard(initial_mode="dashboard")
+        d.projects = [
+            # activity 5 s ago, completion long ago
+            ccm_core.Project("0:1", "1", "active-not-done", "a", "IDLE",
+                             completed_at=now - 5, completed_raw=now - 3600),
+            # activity 5 s ago, no completion recorded (opened, not finished)
+            ccm_core.Project("0:2", "2", "opened", "b", "IDLE",
+                             completed_at=now - 5, completed_raw=None),
+            # completion 8 s ago, activity since
+            ccm_core.Project("0:3", "3", "done", "c", "IDLE",
+                             completed_at=now - 2, completed_raw=now - 8),
+        ]
+        d.render(_make_mock_stdscr())
+        assert calls == [now - 8]
 
     def test_elapsed_marker_does_not_perturb_path_column(self, monkeypatch):
         """Whether or not a project has the `* elapsed` marker, every
@@ -240,7 +269,8 @@ class TestRenderSmoke:
         ]
         projects_with_elapsed = [
             ccm_core.Project("0:1", "1", "alpha", "/tmp/a", "IDLE",
-                             completed_at=int(now) - 10),
+                             completed_at=int(now) - 10,
+                             completed_raw=int(now) - 10),
             ccm_core.Project("0:2", "2", "beta",  "/tmp/b", "IDLE"),
         ]
 

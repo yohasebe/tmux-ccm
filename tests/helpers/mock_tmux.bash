@@ -86,6 +86,22 @@ _mock_set_option() {
     fi
 }
 
+# A command list (`a \; b`): run each command in turn, as tmux does.
+for arg in "$@"; do
+    if [[ "$arg" == ";" ]]; then
+        segment=()
+        for arg in "$@"; do
+            if [[ "$arg" == ";" ]]; then
+                "$0" "${segment[@]}" || exit
+                segment=()
+            else
+                segment+=("$arg")
+            fi
+        done
+        exec "$0" "${segment[@]}"
+    fi
+done
+
 cmd="$1"
 shift
 # A test lists subcommands in `fail` (one per line) to make them exit

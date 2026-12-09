@@ -59,23 +59,19 @@ class TestFourStateModel:
         from BUSY to IDLE."""
         rule = ccm_rules.Rule(name="t", result="IDLE", action=ccm_rules.Action.DEFAULT)
         ctx = make_ctx(prev_state="BUSY")
-        with patch.object(ccm_detection, "_set_win_state"):
-            with patch.object(ccm_core, "tmux_cmd") as mock_tmux:
+        with patch.object(ccm_detection, "_set_win_state") as set_win:
+            with patch.object(ccm_core, "tmux_cmd"):
                 ccm_detection.apply_actions("0:1", "/tmp/proj", ctx, rule, "IDLE")
-        completed_calls = [c for c in mock_tmux.call_args_list
-                           if len(c[0]) > 3 and "@ccm_completed_at" in str(c[0])]
-        assert len(completed_calls) > 0
+        set_win.assert_called_once_with("0:1", "IDLE", completed_at=ctx.now)
 
     def test_completed_at_set_on_permit_to_idle(self):
         """PERMIT -> IDLE also sets the completion marker."""
         rule = ccm_rules.Rule(name="t", result="IDLE", action=ccm_rules.Action.DEFAULT)
         ctx = make_ctx(prev_state="PERMIT")
-        with patch.object(ccm_detection, "_set_win_state"):
-            with patch.object(ccm_core, "tmux_cmd") as mock_tmux:
+        with patch.object(ccm_detection, "_set_win_state") as set_win:
+            with patch.object(ccm_core, "tmux_cmd"):
                 ccm_detection.apply_actions("0:1", "/tmp/proj", ctx, rule, "IDLE")
-        completed_calls = [c for c in mock_tmux.call_args_list
-                           if len(c[0]) > 3 and "@ccm_completed_at" in str(c[0])]
-        assert len(completed_calls) > 0
+        set_win.assert_called_once_with("0:1", "IDLE", completed_at=ctx.now)
 
     def test_completed_at_not_set_on_idle_to_idle(self):
         """IDLE -> IDLE does NOT set the marker (no transition)."""

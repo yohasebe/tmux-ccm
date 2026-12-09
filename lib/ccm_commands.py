@@ -330,7 +330,7 @@ def cmd_unregister(name, window=None):
 
     # Remove all ccm tags.
     tags = ["automatic-rename", "@ccm_project", "@ccm_dir", "@ccm_orig_name",
-            "@ccm_prev_state", "@ccm_completed_at",
+            "@ccm_prev_state", "@ccm_completed_at", "@ccm_idle_since",
             "@ccm_state_icon", "@ccm_state_color",
             "@ccm_shell_history", "@ccm_permit_where", "@ccm_session_id"]
     cmds = [("set-option", "-wt", win_target, "-u", tag) for tag in tags]
@@ -674,6 +674,7 @@ _RESET_WINDOW_OPTIONS = (
     "@ccm_prev_state",
     "@ccm_session_id",
     "@ccm_completed_at",
+    "@ccm_idle_since",
     "@ccm_shell_history",
     "@ccm_bg_active",
     "@ccm_permit_where",
@@ -688,7 +689,7 @@ def cmd_reset(name):
       - notify marker, git-branch and port caches under `$TMPDIR`
       - per-window tmux options that cache resolved state
         (`@ccm_prev_state`, `@ccm_session_id`, `@ccm_completed_at`,
-        `@ccm_shell_history`, `@ccm_bg_active`)
+        `@ccm_idle_since`, `@ccm_shell_history`, `@ccm_bg_active`)
 
     Does NOT touch:
       - the conversation JSONL (`~/.claude/projects/<slug>/...`)

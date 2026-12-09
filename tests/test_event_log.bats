@@ -299,6 +299,36 @@ _own_pane() { _ccm_hook_from_pane() { [[ "$1" == "${OWN_PANE_PID:-}" ]]; }; }
     [[ "$output" == "BUSY" ]]
 }
 
+@test "write_signal: leaving IDLE drops the times the IDLE spell left" {
+    _setup_push_stub
+    printf '@1\t/x/test-project\ttest-project\tIDLE\t\n' > "${MOCK_STATE_DIR}/windows"
+    printf '%%5\t@1\t500\n' > "${MOCK_STATE_DIR}/panes"
+    tmux set-option -wt @1 @ccm_completed_at 100
+    tmux set-option -wt @1 @ccm_idle_since 100
+    _own_pane; OWN_PANE_PID=500
+    TMUX_PANE=%5 ccm_write_signal "$HOOK_DIR" "$KEY" "SHELL" "/x/test-project"
+    _wait_for_stub_log
+    run mock_get_option "@1" "@ccm_idle_since"
+    [[ -z "$output" ]]
+    run mock_get_option "@1" "@ccm_completed_at"
+    [[ -z "$output" ]]
+}
+
+@test "write_signal: staying IDLE keeps the times" {
+    _setup_push_stub
+    printf '@1\t/x/test-project\ttest-project\tIDLE\t\n' > "${MOCK_STATE_DIR}/windows"
+    printf '%%5\t@1\t500\n' > "${MOCK_STATE_DIR}/panes"
+    tmux set-option -wt @1 @ccm_completed_at 100
+    tmux set-option -wt @1 @ccm_idle_since 100
+    _own_pane; OWN_PANE_PID=500
+    TMUX_PANE=%5 ccm_write_signal "$HOOK_DIR" "$KEY" "IDLE" "/x/test-project"
+    sleep 0.5
+    run mock_get_option "@1" "@ccm_idle_since"
+    [[ "$output" == "100" ]]
+    run mock_get_option "@1" "@ccm_completed_at"
+    [[ "$output" == "100" ]]
+}
+
 @test "write_signal: a process that only inherited the window's pane reaches no window" {
     _setup_push_stub
     printf '@1\t/x/test-project\ttest-project\tIDLE\t\n' > "${MOCK_STATE_DIR}/windows"

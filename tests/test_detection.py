@@ -251,44 +251,25 @@ class TestApplyActions:
         ctx = make_ctx(prev_state="BUSY", now=12345)
         state, set_win, mock_tmux = self._run(rule, ctx, project_dir=project_dir)
         assert state == "IDLE"
-        completed_calls = [c for c in mock_tmux.call_args_list
-                           if len(c[0]) > 3 and "@ccm_completed_at" in str(c[0])]
-        assert len(completed_calls) > 0
+        set_win.assert_called_once_with("0:1", "IDLE", completed_at=12345)
 
-    def test_completed_at_cleared_on_idle_to_busy(self, project_dir):
-        """When the project leaves IDLE, the stored @ccm_completed_at is
-        cleared with `set-option -wut`. Display already filters by
-        state, but clearing the stored value defends against a fresh
-        IDLE re-entry that didn't go through BUSY/PERMIT (e.g. claude
-        crash + restart) reviving a stale '* 5s' marker.
-        """
-        rule = ccm_rules.Rule(name="t", result="BUSY", action=ccm_rules.Action.DEFAULT)
-        ctx = make_ctx(prev_state="IDLE", now=12345)
-        state, _set_win, mock_tmux = self._run(rule, ctx, project_dir=project_dir)
-        assert state == "BUSY"
-        clear_calls = [
-            c for c in mock_tmux.call_args_list
-            if c[0][:2] == ("set-option", "-wut")
-            and "@ccm_completed_at" in c[0]
-        ]
-        assert len(clear_calls) == 1, (
-            f"Expected one `set-option -wut @ccm_completed_at` call on "
-            f"IDLE→BUSY transition, got {len(clear_calls)}"
-        )
+    def test_completed_at_not_set_on_shell_to_idle(self, project_dir):
+        """A session starting is not a finished turn."""
+        rule = ccm_rules.Rule(name="t", result="IDLE", action=ccm_rules.Action.DEFAULT)
+        ctx = make_ctx(prev_state="SHELL", now=12345)
+        state, set_win, _ = self._run(rule, ctx, project_dir=project_dir)
+        assert state == "IDLE"
+        set_win.assert_called_once_with("0:1", "IDLE")
 
-    def test_completed_at_cleared_on_idle_to_shell(self, project_dir):
-        """The clear also fires on IDLE→SHELL (claude crashed).
-        """
-        rule = ccm_rules.Rule(name="t", result="SHELL", action=ccm_rules.Action.DEFAULT)
-        ctx = make_ctx(prev_state="IDLE", raw="SHELL", now=12345)
-        state, _set_win, mock_tmux = self._run(rule, ctx, project_dir=project_dir)
-        assert state == "SHELL"
-        clear_calls = [
-            c for c in mock_tmux.call_args_list
-            if c[0][:2] == ("set-option", "-wut")
-            and "@ccm_completed_at" in c[0]
-        ]
-        assert len(clear_calls) == 1
+    def test_leaving_idle_writes_the_new_state(self, project_dir):
+        """Leaving IDLE goes through `_set_win_state`, which drops the
+        times the IDLE spell left (see the tests of it below)."""
+        for result in ("BUSY", "SHELL"):
+            rule = ccm_rules.Rule(name="t", result=result, action=ccm_rules.Action.DEFAULT)
+            ctx = make_ctx(prev_state="IDLE", raw=result, now=12345)
+            state, set_win, _ = self._run(rule, ctx, project_dir=project_dir)
+            assert state == result
+            set_win.assert_called_once_with("0:1", result)
 
     # --- work-clock persistence ---
 

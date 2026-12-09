@@ -62,9 +62,25 @@ from ccm_rules import (
 )
 
 
-def _set_win_state(win_target, state):
-    """Write @ccm_prev_state to the window."""
-    ccm_core.tmux_cmd("set-option", "-wt", win_target, "@ccm_prev_state", state)
+# The times an IDLE spell leaves on its window: the completion that
+# began it and the auto-exit clock. Any other state drops them.
+IDLE_TIMES = ("@ccm_completed_at", "@ccm_idle_since")
+
+
+def _set_win_state(win_target, state, completed_at=None):
+    """Write @ccm_prev_state to the window, in one tmux command list
+    with the times that go with it, so nothing lands between them: any
+    state but IDLE drops `IDLE_TIMES`, so the next IDLE spell starts
+    from neither; IDLE reached by a finished turn records
+    `completed_at` with it."""
+    args = ["set-option", "-wt", win_target, "@ccm_prev_state", state]
+    if state != "IDLE":
+        for option in IDLE_TIMES:
+            args += [";", "set-option", "-u", "-wt", win_target, option]
+    elif completed_at is not None:
+        args += [";", "set-option", "-wt", win_target,
+                 "@ccm_completed_at", str(completed_at)]
+    ccm_core.tmux_cmd(*args)
 
 
 UNRESOLVED_IDLE_OPTION = "@ccm_unresolved_idle"
@@ -492,25 +508,14 @@ def apply_actions(win_target, project_dir, ctx: DetectionContext, rule: Rule,
     # subprocess per window would dominate the slow path, and in the
     # steady state most writes are no-ops, so a subprocess is paid only
     # when a state actually transitions.
+    # BUSY/PERMIT → IDLE is a finished turn: its time is written with
+    # the state, for the dashboard's `* elapsed` marker (shown for
+    # COMPLETED_AT_TIMEOUT seconds). SHELL → IDLE is not.
     if state != ctx.prev_state:
-        _set_win_state(win_target, state)
-
-    # Set @ccm_completed_at when transitioning from BUSY/PERMIT to IDLE.
-    # This is a display-layer marker — the `* elapsed` indicator
-    # shows for COMPLETED_AT_TIMEOUT seconds after the transition.
-    if state == "IDLE" and ctx.prev_state in ("BUSY", "PERMIT"):
-        ccm_core.tmux_cmd("set-option", "-wt", win_target, "@ccm_completed_at", str(ctx.now))
-    elif state != "IDLE" and ctx.prev_state == "IDLE":
-        # Clear `@ccm_completed_at` when the project leaves IDLE.
-        # The display layer already suppresses the marker for
-        # non-IDLE states, but we also clear the stored value so
-        # that an unusual sequence — e.g. IDLE → SHELL → IDLE
-        # without going through BUSY (claude crash + restart) —
-        # cannot resurrect a stale "* 5s" from the previous session
-        # when the project returns to IDLE. Fires at most once per
-        # transition, so the perf cost is one tmux subprocess on
-        # IDLE→non-IDLE edges only.
-        ccm_core.tmux_cmd("set-option", "-wut", win_target, "@ccm_completed_at")
+        if state == "IDLE" and ctx.prev_state in ("BUSY", "PERMIT"):
+            _set_win_state(win_target, state, completed_at=ctx.now)
+        else:
+            _set_win_state(win_target, state)
 
     # Background-activity affordance. State captures "whose turn
     # it is" (BUSY = claude is responding, IDLE = user has the

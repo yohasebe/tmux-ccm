@@ -304,6 +304,19 @@ def auto_exit_log_count() -> int:
         return 0
 
 
+def _unknown(fmt):
+    """A tmux condition: `fmt` expands to nothing or 0."""
+    return f"#{{||:#{{==:{fmt},}},#{{==:{fmt},0}}}}"
+
+
+# The window is still IDLE, and its completion, its activity and its own
+# clock are all unknown: what the caller read before asking.
+_START_IDLE_CLOCK = (
+    "#{&&:#{==:#{@ccm_prev_state},IDLE},"
+    f"#{{&&:{_unknown('#{@ccm_completed_at}')},"
+    f"#{{&&:{_unknown('#{window_activity}')},{_unknown('#{@ccm_idle_since}')}}}}}}}")
+
+
 def auto_exit_idle(projects):
     """Send `/exit` to ccm windows that have been IDLE longer than the
     configured timeout (`@ccm-idle-timeout` minutes; default
@@ -315,7 +328,9 @@ def auto_exit_idle(projects):
     window most recently transitioned to IDLE) and `window_activity`
     (tmux's own touch on send-keys / resize / focus). The wider
     signal protects against false reset on a window the user
-    interacted with but which never re-entered BUSY."""
+    interacted with but which never re-entered BUSY. When neither is
+    known, the clock starts in `@ccm_idle_since`, dropped again once
+    either is."""
     idle_timeout_str = ccm_core.tmux_cmd(
         "show-option", "-gqv", "@ccm-idle-timeout"
     )
@@ -351,6 +366,7 @@ def auto_exit_idle(projects):
         "list-windows", "-a", "-F",
         "#{session_name}:#{window_index}\t#{@ccm_project}\t#{@ccm_prev_state}\t#{@ccm_completed_at}\t#{window_activity}\t#{@ccm_session_id}"
         f"\t#{{{ccm_roles.PENDING_OPTION}}}\t#{{@ccm_bg_active}}\t#{{window_id}}"
+        "\t#{@ccm_idle_since}"
     )
     if not activity_raw:
         return
@@ -390,10 +406,11 @@ def auto_exit_idle(projects):
 
     for line in activity_raw.split("\n"):
         parts = line.split("\t")
-        while len(parts) < 9:
+        while len(parts) < 10:
             parts.append("")
         (_, project, prev_state, completed_at_str, win_activity_str,
-         session_id, restore_pending, bg_active, window_id) = parts[:9]
+         session_id, restore_pending, bg_active, window_id,
+         idle_since_str) = parts[:10]
 
         if (not project or prev_state != "IDLE" or not window_id
                 or window_id in looked_at):
@@ -423,11 +440,24 @@ def auto_exit_idle(projects):
 
         idle_since = max(completed_at, win_activity)
 
+        # Neither time is known: start the idle clock in an option of
+        # its own. `@ccm_completed_at` says a turn finished, and the
+        # dashboard shows it as such.
         if idle_since == 0:
-            ccm_core.tmux_cmd(
-                "set-option", "-wt", window_id, "@ccm_completed_at", str(now)
-            )
-            continue
+            try:
+                idle_since = int(idle_since_str or 0)
+            except ValueError:
+                idle_since = 0
+            if idle_since == 0:
+                # Decided by the server when it writes: the listing
+                # above may be stale by now (a hook that ended the
+                # session, a turn that completed).
+                ccm_core.tmux_cmd(
+                    "if-shell", "-F", "-t", window_id, _START_IDLE_CLOCK,
+                    f"set-option -wt {window_id} @ccm_idle_since {now}")
+                continue
+        elif idle_since_str:
+            ccm_core.tmux_cmd("set-option", "-wut", window_id, "@ccm_idle_since")
 
         idle_duration = now - idle_since
         if idle_duration >= idle_timeout:
