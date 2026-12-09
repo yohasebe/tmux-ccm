@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1040 430" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" role="img" aria-labelledby="title desc">
+<title id="title">ccm send</title>
+<desc id="desc">What ccm send does with a message, by the target's state. To an IDLE project with an empty input box it is typed in at once. To a BUSY or SHELL project, one with a dialog open, or one with a draft in its input box, it is queued and delivered once the project is IDLE with an empty input box, under a header naming the sender and the times. An IGNORED project refuses it.</desc>
+<style>
+  .box-state  { fill: #ede9fe; stroke: #7c3aed; stroke-width: 1.75; }
+  .box-plain  { fill: #dbeafe; stroke: #2563eb; stroke-width: 1.75; }
+  .box-store  { fill: #e0e7ff; stroke: #4f46e5; stroke-width: 1.75; }
+  .box-ok     { fill: #dcfce7; stroke: #16a34a; stroke-width: 1.75; }
+  .box-no     { fill: #fee2e2; stroke: #dc2626; stroke-width: 1.75; }
+  .t-title    { fill: #1e1b4b; font-size: 15px; font-weight: 700; }
+  .t-body     { fill: #312e81; font-size: 13px; }
+  .t-code     { fill: #1e3a8a; font-size: 12.5px; font-family: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace; }
+  .edge       { stroke: #94a3b8; stroke-width: 1.6; fill: none; }
+  .marker     { fill: #94a3b8; }
+  .label      { fill: #475569; font-size: 12.5px; }
+  .label-code { fill: #475569; font-size: 12px; font-family: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace; }
+  .step       { fill: #3f6fb5; }
+  .step-text  { fill: #ffffff; font-size: 13px; font-weight: 700; }
+  @media (prefers-color-scheme: dark) {
+    .edge   { stroke: #cbd5e1; }
+    .marker { fill: #cbd5e1; }
+    .label, .label-code { fill: #cbd5e1; }
+  }
+</style>
+<defs>
+  <marker id="arrow" viewBox="0 0 11 9" markerWidth="11" markerHeight="9" refX="11" refY="4.5"
+          orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L11,4.5 L0,9 z" class="marker"/></marker>
+</defs>
+<rect class="box-plain" x="20" y="172" width="230" height="96" rx="8"/><text class="t-title" x="135.0" y="191.5" text-anchor="middle" dominant-baseline="central">recipe-blog</text><text class="t-code" x="135.0" y="210.5" text-anchor="middle" dominant-baseline="central">ccm send api-server</text><text class="t-code" x="135.0" y="229.5" text-anchor="middle" dominant-baseline="central">"Review the</text><text class="t-code" x="135.0" y="248.5" text-anchor="middle" dominant-baseline="central">new endpoint"</text>
+<rect class="box-state" x="320" y="182" width="170" height="76" rx="8"/><text class="t-title" x="405.0" y="220.0" text-anchor="middle" dominant-baseline="central">api-server is…</text>
+<path class="edge" d="M250,220 H320" marker-end="url(#arrow)"/>
+<path class="edge" d="M490,220 C560,220 560,68 620,68 H720" marker-end="url(#arrow)"/><text class="label" x="708" y="59" text-anchor="end">IDLE, input box empty</text>
+<rect class="box-ok" x="720" y="30" width="300" height="76" rx="8"/><text class="t-title" x="870.0" y="58.5" text-anchor="middle" dominant-baseline="central">typed in now</text><text class="t-body" x="870.0" y="77.5" text-anchor="middle" dominant-baseline="central">the prompt starts a turn</text>
+<path class="edge" d="M490,220 C560,220 560,220 620,220 H720" marker-end="url(#arrow)"/><text class="label" x="708" y="211" text-anchor="end">BUSY · SHELL · a dialog open</text>
+<rect class="box-store" x="720" y="182" width="300" height="76" rx="8"/><text class="t-title" x="870.0" y="201.0" text-anchor="middle" dominant-baseline="central">queued in the spool</text><text class="t-body" x="870.0" y="220.0" text-anchor="middle" dominant-baseline="central">delivered once it is IDLE</text><text class="t-body" x="870.0" y="239.0" text-anchor="middle" dominant-baseline="central">with an empty input box</text>
+<path class="edge" d="M490,220 C560,220 560,372 620,372 H720" marker-end="url(#arrow)"/><text class="label" x="708" y="363" text-anchor="end">IGNORED</text>
+<rect class="box-no" x="720" y="334" width="300" height="76" rx="8"/><text class="t-title" x="870.0" y="362.5" text-anchor="middle" dominant-baseline="central">refused</text><text class="t-body" x="870.0" y="381.5" text-anchor="middle" dominant-baseline="central">no pane ccm may type into</text>
+<text class="label" x="708" y="240" text-anchor="end">or a draft in the input box</text>
+<text class="label" x="870" y="284" text-anchor="middle">with a header naming the sender:</text>
+<text class="label-code" x="870" y="304" text-anchor="middle">[from: recipe-blog · queued 14:03 · …]</text>
+</svg>

@@ -24,9 +24,13 @@ One **project** = one **folder** = one **tmux window**. A window holds any numbe
 
 ![ccm mental model: a tmux session contains windows (each window = one project = one folder), every window holds Claude Code plus other panes, Claude Code state aggregates back to the window, and ccm switches between windows with prefix + Tab](assets/mental-model.svg)
 
-**Dashboard** (`prefix + Tab`) with the mode-2 status bar visible at the bottom:
+**Dashboard** (`prefix + Tab`), with the [preview panel](#dashboard-preview-panel) turned on: every project with its state, the selected project's screen beside it, and the keys below.
 
-![ccm dashboard](assets/dashboard.png)
+![ccm dashboard: four projects with their Claude Code state (api-server waits for permission, recipe-blog and todo-react are busy, weather-cli is idle), and a preview of api-server's permission dialog](assets/dashboard.svg)
+
+**When a project needs you**, its entry in the status bar turns to ⚠ and a desktop notification names it. `prefix + Tab` opens the dashboard with that project on top; select it and press `Enter` to reach the waiting dialog:
+
+![From a waiting project to its dialog: the status bar marks api-server, a notification names it, the dashboard lists it first, and selecting it and pressing Enter opens its window with the permission dialog](assets/attention.svg)
 
 ## Features
 
@@ -242,9 +246,11 @@ set -g @ccm-status-line 2     # default
 
 Mode 2 is the default. Mode 0 is the most conservative choice if you want to leave your existing tmux theme untouched.
 
-Mode 1 replaces tmux's window list entirely, so windows ccm does not manage
-disappear from it. Choose mode 0 or 2 if you keep ordinary tmux work in the
-same session — both leave the window list alone.
+![The status bar in modes 0, 1 and 2 with the same four projects](assets/statusbar.svg)
+
+Modes 1 and 2 hide tmux's window list and show ccm's projects instead, so
+windows ccm does not manage do not appear in the bar. Choose mode 0 if you keep
+ordinary tmux work in the same session — it leaves the window list alone.
 
 #### Showing only running sessions
 
@@ -256,9 +262,8 @@ host a Claude session:
 set -g @ccm-status-line-hide-shell on
 ```
 
-`IDLE` projects stay visible — the session is alive and waiting, and that is
-where the `* elapsed` marker appears when a turn finishes. Only `SHELL` is
-hidden. Note that idle sessions auto-exit after `CCM_IDLE_EXIT_TIMEOUT`, so a
+`IDLE` projects stay visible — the session is alive and waiting for you.
+Only `SHELL` is hidden. Note that idle sessions auto-exit after `CCM_IDLE_EXIT_TIMEOUT`, so a
 project you leave alone will drop off the bar once its session ends; it
 returns when you attach and Claude restarts. The dashboard and `ccm status`
 always list every project.
@@ -304,18 +309,17 @@ Click the icon to open the dashboard for full details.
 Replaces the standard tmux window list with ccm-style colored entries showing project name and status icon. Your existing status-right (clock, etc.) is preserved.
 
 ```
- 2:weather-cli ●   3:recipe-blog ◉   4:todo-react ◉   5:api-server ⚠
+ weather-cli:● │ todo-react:◉ │ recipe-blog [2]:◉ │ api-server:⚠ │ 14:32
 ```
 
 #### Mode 2 — Dedicated status line
 
-Adds one or more tmux status lines below the main bar. Shows all projects including idle ones, with git branch and port details when available. The main status bar is not modified. (See the dashboard screenshot above — the bottom rows show mode 2 in action.)
+Adds one or more tmux status lines below the main bar. Shows all projects including idle ones, with git branch and port details when available. The main bar keeps its left and right segments; its window list is hidden.
 
 ```
- ... your normal status row, untouched ...                       14:32
- ────────────────────────────────────────────────────────────────────── (gutter)
- 5:api-server (main) ⚠ PERMIT  ·  3:recipe-blog (main) ◉ BUSY
-   ·  4:todo-react ◉ BUSY  ·  2:weather-cli ● IDLE * 20s
+ [demo]  (window list hidden)                                                  14:32
+ ───────────────────────────────────────────────────────────────────────── (gutter)
+ 5:api-server (main):⚠  ·  3:recipe-blog (drafts) [2]:◉  ·  4:todo-react:◉  ·  2:weather-cli (main):●
 ```
 
 | State | Icon | Color |
@@ -323,7 +327,6 @@ Adds one or more tmux status lines below the main bar. Shows all projects includ
 | PERMIT | `⚠` | Yellow |
 | BUSY | `◉` | Orange |
 | IDLE | `●` | Blue |
-| IDLE (recently completed) | `* <elapsed>` after the project name | Green |
 | SHELL | `■` | Dark gray |
 
 Lines auto-expand based on terminal width and project count.
@@ -421,12 +424,14 @@ ccm clear-notifications           Remove ccm notifications from macOS Notificati
 
 ### Status Icons
 
+![How a project moves between states: SHELL, IDLE, BUSY and PERMIT, with what moves it from one to the next](assets/states.svg)
+
 | Icon | State | Description |
 |------|-------|-------------|
 | ⚠ | PERMIT | Waiting for user permission |
 | ◉ | BUSY | Claude is processing |
 | ● | IDLE | Waiting for input |
-| `* <elapsed>` | IDLE (recently completed) | Transient marker (asterisk green, time dim) shown for 30 s after BUSY/PERMIT → IDLE |
+| `* <elapsed>` | IDLE (recently completed) | Transient marker (asterisk green, time dim) shown on the dashboard for 30 s after BUSY/PERMIT → IDLE |
 | `(bg)` | IDLE | Claude waits for your input, but work it started is still running (a background agent or command, a scheduled loop, a leftover process). Drawn in BUSY's colour beside Claude's state, ahead of any sidekick badge; auto-exit leaves the window alone. On the dashboard and in `ccm status`, `(bg 9h)` says about how long the oldest recorded task has run, and the dashboard preview lists each one |
 | `[N]` | (any state, multi-pane window) | Pane count marker (brackets dim, digit cyan) when a window has more than one pane |
 | `⊘` | (any state) | Hidden-pane marker (dim): the window has a pane excluded from ccm via `CCM_IGNORE` |
@@ -592,7 +597,7 @@ tmux switch-client -t oss      # Standard tmux session switching
 
 - Projects are tmux windows tagged with `@ccm_project` and `@ccm_dir`
 - Claude Code state is detected via hook signals + process tree inspection (with prompt pattern matching as supplement)
-- Completion marker (`* <elapsed>`) is shown for 30s after BUSY/PERMIT → IDLE transitions
+- Completion marker (`* <elapsed>`) is shown on the dashboard for 30s after BUSY/PERMIT → IDLE transitions
 - Works with any tmux theme — ccm auto-detects theme changes to status-right
 
 ## Uninstall

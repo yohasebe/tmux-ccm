@@ -1,0 +1,266 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 956 498" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="14" role="img" aria-labelledby="title desc">
+<title id="title">ccm dashboard</title>
+<desc id="desc">The ccm dashboard popup. On the left, four projects with their Claude Code state: api-server waits for permission, recipe-blog and todo-react are busy, weather-cli is idle and finished 20 seconds ago. On the right, a preview of the selected project&#x27;s screen, showing the permission dialog. At the bottom, the keys.</desc>
+<clipPath id="f46x30"><rect x="46" y="30" width="864.0" height="442.0" rx="6"/></clipPath>
+<g clip-path="url(#f46x30)"><rect x="46" y="30" width="864.0" height="442.0" fill="#1b1e28"/>
+<text x="74.8 83.2 91.6 100.0" y="55.7" fill="#6c6c6c">demo</text>
+<text x="116.8" y="55.7" fill="#6c6c6c">—</text>
+<text x="133.6" y="55.7" fill="#6c6c6c">4</text>
+<text x="150.4 158.8 167.2 175.6 184.0 192.4 200.8 209.2 217.6 226.0" y="55.7" fill="#6c6c6c">project(s)</text>
+<path d="M473.8,42.0V61.0" stroke="#6c6c6c" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<text x="494.8 503.2" y="55.7" fill="#7b7f89">20</text>
+<text x="520.0" y="55.7" fill="#8fbf7f">+</text>
+<text x="528.4 536.8 545.2 553.6" y="55.7" fill="#c08fd6">from</text>
+<text x="570.4 578.8 587.2 595.6 604.0 612.4 620.8" y="55.7" fill="#c9ced8">fastapi</text>
+<text x="637.6 646.0 654.4 662.8 671.2 679.6" y="55.7" fill="#c08fd6">import</text>
+<text x="696.4 704.8 713.2 721.6 730.0 738.4 746.8 755.2 763.6 772.0 780.4 788.8 797.2" y="55.7" fill="#c9ced8">HTTPException</text>
+<path d="M473.8,61.0V80.0" stroke="#6c6c6c" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<text x="494.8 503.2" y="74.7" fill="#7b7f89">21</text>
+<text x="520.0" y="74.7" fill="#8fbf7f">+</text>
+<path d="M76.4,85.5L82.4,89.5L76.4,93.5z" fill="#6c6c6c"/>
+<text x="91.6 100.0" y="93.7" fill="#6c6c6c">#5</text>
+<path d="M121.00000000000001,84.3L126.40000000000002,93.9H115.60000000000001z" fill="none" stroke="#e5c07b" stroke-width="1.2" stroke-linejoin="round"/><path d="M121.00000000000001,87.7V90.7" stroke="#e5c07b" stroke-width="1.2"/><circle cx="121.00000000000001" cy="92.4" r="0.7" fill="#e5c07b"/>
+<text x="133.6 142.0 150.4 158.8 167.2 175.6" y="93.7" fill="#e5c07b">PERMIT</text>
+<text x="192.4 200.8 209.2 217.6 226.0 234.4 242.8 251.2 259.6 268.0" y="93.7" fill="#c9ced8" font-weight="700">api-server</text>
+<text x="284.8" y="93.7" fill="#6c6c6c">(</text>
+<text x="293.2 301.6 310.0 318.4" y="93.7" fill="#5fb8c2">main</text>
+<text x="326.8" y="93.7" fill="#6c6c6c">)</text>
+<path d="M473.8,80.0V99.0" stroke="#6c6c6c" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<text x="494.8 503.2" y="93.7" fill="#7b7f89">22</text>
+<text x="520.0" y="93.7" fill="#8fbf7f">+</text>
+<text x="528.4 536.8 545.2 553.6 562.0 570.4 578.8 587.2 595.6" y="93.7" fill="#c9ced8">@app.get(</text>
+<text x="604.0 612.4 620.8 629.2 637.6 646.0 654.4 662.8 671.2" y="93.7" fill="#e5c07b">&quot;/{code}&quot;</text>
+<text x="679.6" y="93.7" fill="#c9ced8">)</text>
+<text x="91.6 100.0" y="112.7" fill="#6c6c6c">#3</text>
+<circle cx="121.00000000000001" cy="108.5" r="3.9" fill="none" stroke="#ffaf87" stroke-width="1.2"/><circle cx="121.00000000000001" cy="108.5" r="1.9" fill="#ffaf87"/>
+<text x="133.6 142.0 150.4 158.8" y="112.7" fill="#ffaf87">BUSY</text>
+<text x="192.4 200.8 209.2 217.6 226.0 234.4 242.8 251.2 259.6 268.0 276.4" y="112.7" fill="#c9ced8" font-weight="700">recipe-blog</text>
+<text x="293.2" y="112.7" fill="#6c6c6c">[</text>
+<text x="301.6" y="112.7" fill="#5fb8c2">2</text>
+<text x="310.0" y="112.7" fill="#6c6c6c">]</text>
+<text x="326.8" y="112.7" fill="#6c6c6c">(</text>
+<text x="335.2 343.6 352.0 360.4 368.8 377.2" y="112.7" fill="#5fb8c2">drafts</text>
+<text x="385.6" y="112.7" fill="#6c6c6c">)</text>
+<path d="M473.8,99.0V118.0" stroke="#6c6c6c" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<text x="494.8 503.2" y="112.7" fill="#7b7f89">23</text>
+<text x="520.0" y="112.7" fill="#8fbf7f">+</text>
+<text x="528.4 536.8 545.2" y="112.7" fill="#c08fd6">def</text>
+<text x="562.0 570.4 578.8 587.2 595.6 604.0 612.4 620.8 629.2 637.6 646.0 654.4 662.8 671.2" y="112.7" fill="#c9ced8">redirect(code:</text>
+<text x="688.0 696.4 704.8" y="112.7" fill="#5fb8c2">str</text>
+<text x="713.2" y="112.7" fill="#c9ced8">,</text>
+<text x="730.0 738.4 746.8" y="112.7" fill="#c9ced8">db:</text>
+<text x="763.6 772.0 780.4 788.8 797.2 805.6 814.0 822.4 830.8" y="112.7" fill="#c9ced8">Session):</text>
+<text x="91.6 100.0" y="131.7" fill="#6c6c6c">#4</text>
+<circle cx="121.00000000000001" cy="127.5" r="3.9" fill="none" stroke="#ffaf87" stroke-width="1.2"/><circle cx="121.00000000000001" cy="127.5" r="1.9" fill="#ffaf87"/>
+<text x="133.6 142.0 150.4 158.8" y="131.7" fill="#ffaf87">BUSY</text>
+<text x="192.4 200.8 209.2 217.6 226.0 234.4 242.8 251.2 259.6 268.0" y="131.7" fill="#c9ced8" font-weight="700">todo-react</text>
+<path d="M473.8,118.0V137.0" stroke="#6c6c6c" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<text x="494.8 503.2" y="131.7" fill="#7b7f89">24</text>
+<text x="520.0" y="131.7" fill="#8fbf7f">+</text>
+<text x="562.0 570.4 578.8 587.2" y="131.7" fill="#c9ced8">link</text>
+<text x="604.0" y="131.7" fill="#c9ced8">=</text>
+<text x="620.8 629.2 637.6 646.0 654.4 662.8 671.2 679.6 688.0 696.4 704.8 713.2" y="131.7" fill="#c9ced8">db.get(Link,</text>
+<text x="730.0 738.4 746.8 755.2 763.6" y="131.7" fill="#c9ced8">code)</text>
+<text x="91.6 100.0" y="150.7" fill="#6c6c6c">#2</text>
+<circle cx="121.00000000000001" cy="146.5" r="3.6" fill="#5f87d7"/>
+<text x="133.6 142.0 150.4 158.8" y="150.7" fill="#5f87d7">IDLE</text>
+<text x="192.4 200.8 209.2 217.6 226.0 234.4 242.8 251.2 259.6 268.0 276.4" y="150.7" fill="#c9ced8" font-weight="700">weather-cli</text>
+<text x="293.2" y="150.7" fill="#6c6c6c">(</text>
+<text x="301.6 310.0 318.4 326.8" y="150.7" fill="#5fb8c2">main</text>
+<text x="335.2" y="150.7" fill="#6c6c6c">)</text>
+<text x="419.2" y="150.7" fill="#8fbf7f">*</text>
+<text x="436.0 444.4 452.8" y="150.7" fill="#6c6c6c">20s</text>
+<path d="M473.8,137.0V156.0" stroke="#6c6c6c" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<text x="494.8 503.2" y="150.7" fill="#7b7f89">25</text>
+<text x="520.0" y="150.7" fill="#8fbf7f">+</text>
+<text x="562.0 570.4" y="150.7" fill="#c08fd6">if</text>
+<text x="587.2 595.6 604.0 612.4" y="150.7" fill="#c9ced8">link</text>
+<text x="629.2 637.6" y="150.7" fill="#c08fd6">is</text>
+<text x="654.4 662.8 671.2 679.6" y="150.7" fill="#5fb8c2">None</text>
+<text x="688.0" y="150.7" fill="#c9ced8">:</text>
+<path d="M473.8,156.0V175.0" stroke="#6c6c6c" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<text x="494.8 503.2" y="169.7" fill="#7b7f89">26</text>
+<text x="520.0" y="169.7" fill="#8fbf7f">+</text>
+<text x="595.6 604.0 612.4 620.8 629.2" y="169.7" fill="#c08fd6">raise</text>
+<text x="646.0 654.4 662.8 671.2 679.6 688.0 696.4 704.8 713.2 721.6 730.0 738.4 746.8 755.2" y="169.7" fill="#c9ced8">HTTPException(</text>
+<text x="763.6 772.0 780.4" y="169.7" fill="#5fb8c2">404</text>
+<text x="788.8" y="169.7" fill="#c9ced8">)</text>
+<path d="M473.8,175.0V194.0" stroke="#6c6c6c" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<text x="494.8 503.2" y="188.7" fill="#7b7f89">27</text>
+<text x="520.0" y="188.7" fill="#8fbf7f">+</text>
+<text x="562.0 570.4 578.8 587.2 595.6 604.0 612.4 620.8 629.2" y="188.7" fill="#c9ced8">link.hits</text>
+<text x="646.0 654.4" y="188.7" fill="#c9ced8">+=</text>
+<text x="671.2" y="188.7" fill="#5fb8c2">1</text>
+<path d="M473.8,194.0V213.0" stroke="#6c6c6c" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<text x="494.8 503.2" y="207.7" fill="#7b7f89">28</text>
+<text x="520.0" y="207.7" fill="#8fbf7f">+</text>
+<text x="562.0 570.4 578.8 587.2 595.6 604.0 612.4 620.8 629.2 637.6 646.0" y="207.7" fill="#c9ced8">db.commit()</text>
+<path d="M473.8,213.0V232.0" stroke="#6c6c6c" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<text x="494.8 503.2" y="226.7" fill="#7b7f89">29</text>
+<text x="520.0" y="226.7" fill="#8fbf7f">+</text>
+<text x="562.0 570.4 578.8 587.2 595.6 604.0" y="226.7" fill="#c08fd6">return</text>
+<text x="620.8 629.2 637.6 646.0 654.4 662.8 671.2 679.6 688.0 696.4 704.8 713.2 721.6 730.0 738.4 746.8 755.2 763.6 772.0 780.4 788.8 797.2 805.6 814.0 822.4 830.8 839.2 847.6 856.0 864.4" y="226.7" fill="#c9ced8">RedirectResponse(url=link.url)</text>
+<path d="M473.8,232.0V251.0" stroke="#6c6c6c" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M487.40000000000003,241.5H492.3" stroke="#7b7f89" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M495.8,241.5H500.7" stroke="#7b7f89" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M504.20000000000005,241.5H509.1" stroke="#7b7f89" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M512.6,241.5H517.5" stroke="#7b7f89" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M521.0,241.5H525.9" stroke="#7b7f89" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M529.4000000000001,241.5H534.3000000000001" stroke="#7b7f89" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M537.8,241.5H542.6999999999999" stroke="#7b7f89" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M546.2,241.5H551.1" stroke="#7b7f89" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M554.6,241.5H559.5" stroke="#7b7f89" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M563.0,241.5H567.9" stroke="#7b7f89" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M571.4,241.5H576.3" stroke="#7b7f89" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M579.8000000000001,241.5H584.7" stroke="#7b7f89" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M588.2,241.5H593.1" stroke="#7b7f89" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M596.6,241.5H601.5" stroke="#7b7f89" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M605.0,241.5H609.9" stroke="#7b7f89" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M613.4,241.5H618.3" stroke="#7b7f89" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M621.8000000000001,241.5H626.7" stroke="#7b7f89" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M630.2,241.5H635.1" stroke="#7b7f89" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M638.6,241.5H643.5" stroke="#7b7f89" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M647.0,241.5H651.9" stroke="#7b7f89" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M655.4,241.5H660.3" stroke="#7b7f89" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M663.8000000000001,241.5H668.7" stroke="#7b7f89" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M672.2,241.5H677.1" stroke="#7b7f89" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M680.6,241.5H685.5" stroke="#7b7f89" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M689.0,241.5H693.9" stroke="#7b7f89" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M697.4,241.5H702.3" stroke="#7b7f89" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M705.8000000000001,241.5H710.7" stroke="#7b7f89" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M714.2,241.5H719.1" stroke="#7b7f89" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M722.6,241.5H727.5" stroke="#7b7f89" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M731.0,241.5H735.9" stroke="#7b7f89" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M739.4,241.5H744.3" stroke="#7b7f89" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M747.8000000000001,241.5H752.7" stroke="#7b7f89" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M756.2,241.5H761.1" stroke="#7b7f89" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M764.6,241.5H769.5" stroke="#7b7f89" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M773.0,241.5H777.9" stroke="#7b7f89" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M781.4,241.5H786.3" stroke="#7b7f89" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M789.8000000000001,241.5H794.7" stroke="#7b7f89" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M798.2,241.5H803.1" stroke="#7b7f89" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M806.6,241.5H811.5" stroke="#7b7f89" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M815.0,241.5H819.9" stroke="#7b7f89" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M823.4,241.5H828.3" stroke="#7b7f89" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M831.8000000000001,241.5H836.7" stroke="#7b7f89" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M840.2,241.5H845.1" stroke="#7b7f89" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M848.6,241.5H853.5" stroke="#7b7f89" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M857.0,241.5H861.9" stroke="#7b7f89" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M865.4000000000001,241.5H870.3000000000001" stroke="#7b7f89" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M473.8,251.0V270.0" stroke="#6c6c6c" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<text x="494.8 503.2" y="264.7" fill="#c9ced8">Do</text>
+<text x="520.0 528.4 536.8" y="264.7" fill="#c9ced8">you</text>
+<text x="553.6 562.0 570.4 578.8" y="264.7" fill="#c9ced8">want</text>
+<text x="595.6 604.0" y="264.7" fill="#c9ced8">to</text>
+<text x="620.8 629.2 637.6 646.0 654.4 662.8 671.2 679.6 688.0" y="264.7" fill="#c9ced8">overwrite</text>
+<text x="704.8 713.2 721.6 730.0 738.4 746.8 755.2" y="264.7" fill="#c9ced8" font-weight="700">main.py</text>
+<text x="763.6" y="264.7" fill="#c9ced8">?</text>
+<path d="M473.8,270.0V289.0" stroke="#6c6c6c" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M497.0,275.9L501.0,279.5L497.0,283.1" stroke="#5fb8c2" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="511.6 520.0" y="283.7" fill="#5fb8c2">1.</text>
+<text x="536.8 545.2 553.6" y="283.7" fill="#5fb8c2">Yes</text>
+<path d="M473.8,289.0V308.0" stroke="#6c6c6c" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<text x="511.6 520.0" y="302.7" fill="#c9ced8">2.</text>
+<text x="536.8 545.2 553.6 562.0" y="302.7" fill="#c9ced8">Yes,</text>
+<text x="578.8 587.2 595.6 604.0 612.4" y="302.7" fill="#c9ced8">allow</text>
+<text x="629.2 637.6 646.0" y="302.7" fill="#c9ced8">all</text>
+<text x="662.8 671.2 679.6 688.0 696.4" y="302.7" fill="#c9ced8">edits</text>
+<text x="713.2 721.6 730.0 738.4 746.8 755.2" y="302.7" fill="#c9ced8">during</text>
+<text x="772.0 780.4 788.8 797.2" y="302.7" fill="#c9ced8">this</text>
+<text x="814.0 822.4 830.8 839.2 847.6 856.0 864.4" y="302.7" fill="#c9ced8">session</text>
+<path d="M473.8,308.0V327.0" stroke="#6c6c6c" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<text x="511.6 520.0" y="321.7" fill="#c9ced8">3.</text>
+<text x="536.8 545.2" y="321.7" fill="#c9ced8">No</text>
+<path d="M473.8,327.0V346.0" stroke="#6c6c6c" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<text x="74.8" y="359.7" fill="#6c6c6c">[</text>
+<path d="M87.4,360.0V351.0M84.60000000000001,353.8L87.4,351.0L90.2,353.8" stroke="#5fb8c2" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M95.8,351.0V360.0M93.0,357.2L95.8,360.0L98.6,357.2" stroke="#5fb8c2" stroke-width="1.3" fill="none" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="100.0 108.4 116.8" y="359.7" fill="#5fb8c2" font-weight="700">/jk</text>
+<text x="125.2" y="359.7" fill="#6c6c6c">]</text>
+<text x="142.0 150.4 158.8 167.2 175.6 184.0" y="359.7" fill="#6c6c6c">select</text>
+<text x="209.2" y="359.7" fill="#6c6c6c">[</text>
+<text x="217.6 226.0 234.4 242.8 251.2" y="359.7" fill="#5fb8c2" font-weight="700">Enter</text>
+<text x="259.6" y="359.7" fill="#6c6c6c">]</text>
+<text x="276.4 284.8 293.2 301.6 310.0 318.4" y="359.7" fill="#6c6c6c">attach</text>
+<text x="343.6" y="359.7" fill="#6c6c6c">[</text>
+<text x="352.0" y="359.7" fill="#5fb8c2" font-weight="700">/</text>
+<text x="360.4" y="359.7" fill="#6c6c6c">]</text>
+<text x="377.2 385.6 394.0 402.4 410.8 419.2" y="359.7" fill="#6c6c6c">search</text>
+<path d="M473.8,346.0V365.0" stroke="#6c6c6c" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<text x="494.8 503.2 511.6" y="359.7" fill="#7b7f89">Esc</text>
+<text x="528.4 536.8" y="359.7" fill="#7b7f89">to</text>
+<text x="553.6 562.0 570.4 578.8 587.2 595.6" y="359.7" fill="#7b7f89">cancel</text>
+<circle cx="616.6" cy="355.5" r="1.2" fill="#7b7f89"/>
+<text x="629.2 637.6 646.0" y="359.7" fill="#7b7f89">Tab</text>
+<text x="662.8 671.2" y="359.7" fill="#7b7f89">to</text>
+<text x="688.0 696.4 704.8 713.2 721.6" y="359.7" fill="#7b7f89">amend</text>
+<text x="74.8" y="378.7" fill="#6c6c6c">[</text>
+<text x="83.2" y="378.7" fill="#5fb8c2" font-weight="700">p</text>
+<text x="91.6 100.0 108.4 116.8 125.2 133.6 142.0" y="378.7" fill="#6c6c6c">]review</text>
+<text x="167.2" y="378.7" fill="#6c6c6c">[</text>
+<text x="175.6" y="378.7" fill="#5fb8c2" font-weight="700">a</text>
+<text x="184.0 192.4 200.8" y="378.7" fill="#6c6c6c">]dd</text>
+<text x="226.0 234.4 242.8" y="378.7" fill="#6c6c6c">re[</text>
+<text x="251.2" y="378.7" fill="#5fb8c2" font-weight="700">g</text>
+<text x="259.6 268.0 276.4 284.8 293.2 301.6" y="378.7" fill="#6c6c6c">]ister</text>
+<text x="326.8 335.2 343.6" y="378.7" fill="#6c6c6c">re[</text>
+<text x="352.0" y="378.7" fill="#5fb8c2" font-weight="700">n</text>
+<text x="360.4 368.8 377.2 385.6" y="378.7" fill="#6c6c6c">]ame</text>
+<path d="M473.8,365.0V384.0" stroke="#6c6c6c" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<text x="74.8" y="397.7" fill="#6c6c6c">[</text>
+<text x="83.2" y="397.7" fill="#5fb8c2" font-weight="700">r</text>
+<text x="91.6 100.0 108.4 116.8 125.2 133.6 142.0" y="397.7" fill="#6c6c6c">]emove…</text>
+<text x="167.2" y="397.7" fill="#6c6c6c">[</text>
+<text x="175.6" y="397.7" fill="#5fb8c2" font-weight="700">i</text>
+<text x="184.0 192.4 200.8 209.2 217.6 226.0" y="397.7" fill="#6c6c6c">]gnore</text>
+<text x="251.2 259.6" y="397.7" fill="#6c6c6c">e[</text>
+<text x="268.0" y="397.7" fill="#5fb8c2" font-weight="700">x</text>
+<text x="276.4 284.8 293.2" y="397.7" fill="#6c6c6c">]it</text>
+<text x="310.0 318.4 326.8" y="397.7" fill="#6c6c6c">all</text>
+<text x="352.0" y="397.7" fill="#6c6c6c">[</text>
+<text x="360.4" y="397.7" fill="#5fb8c2" font-weight="700">s</text>
+<text x="368.8 377.2 385.6 394.0" y="397.7" fill="#6c6c6c">]ave</text>
+<path d="M473.8,384.0V403.0" stroke="#6c6c6c" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<text x="74.8" y="416.7" fill="#6c6c6c">[</text>
+<text x="83.2" y="416.7" fill="#5fb8c2" font-weight="700">t</text>
+<text x="91.6 100.0 108.4 116.8" y="416.7" fill="#6c6c6c">]ree</text>
+<text x="142.0" y="416.7" fill="#6c6c6c">[</text>
+<text x="150.4" y="416.7" fill="#5fb8c2" font-weight="700">b</text>
+<text x="158.8 167.2" y="416.7" fill="#6c6c6c">]g</text>
+<text x="184.0 192.4 200.8 209.2 217.6 226.0 234.4 242.8" y="416.7" fill="#6c6c6c">sessions</text>
+<text x="268.0" y="416.7" fill="#6c6c6c">[</text>
+<text x="276.4" y="416.7" fill="#5fb8c2" font-weight="700">w</text>
+<text x="284.8 293.2 301.6 310.0 318.4" y="416.7" fill="#6c6c6c">]atch</text>
+<text x="335.2 343.6 352.0 360.4 368.8 377.2 385.6 394.0 402.4" y="416.7" fill="#6c6c6c">sidekicks</text>
+<path d="M473.8,403.0V422.0" stroke="#6c6c6c" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<text x="74.8" y="435.7" fill="#6c6c6c">[</text>
+<text x="83.2 91.6 100.0" y="435.7" fill="#5fb8c2" font-weight="700">?/m</text>
+<text x="108.4" y="435.7" fill="#6c6c6c">]</text>
+<text x="125.2 133.6 142.0 150.4 158.8 167.2 175.6" y="435.7" fill="#6c6c6c">actions</text>
+<text x="192.4" y="435.7" fill="#6c6c6c">&amp;</text>
+<text x="209.2 217.6 226.0 234.4 242.8 251.2 259.6 268.0" y="435.7" fill="#6c6c6c">settings</text>
+<text x="293.2" y="435.7" fill="#6c6c6c">[</text>
+<text x="301.6" y="435.7" fill="#5fb8c2" font-weight="700">q</text>
+<text x="310.0" y="435.7" fill="#6c6c6c">]</text>
+<text x="326.8 335.2 343.6 352.0" y="435.7" fill="#6c6c6c">quit</text>
+<path d="M473.8,422.0V441.0" stroke="#6c6c6c" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<text x="74.8 83.2 91.6 100.0" y="454.7" fill="#6c6c6c">Last</text>
+<text x="116.8 125.2 133.6 142.0 150.4 158.8" y="454.7" fill="#6c6c6c">saved:</text>
+<text x="175.6 184.0 192.4 200.8 209.2 217.6 226.0 234.4" y="454.7" fill="#6c6c6c">16:57:55</text>
+<text x="259.6 268.0 276.4 284.8 293.2 301.6" y="454.7" fill="#5fb8c2">Hooks:</text>
+<text x="318.4 326.8" y="454.7" fill="#5fb8c2">ON</text>
+</g>
+<rect x="46" y="30" width="864.0" height="442.0" rx="6" fill="none" stroke="#8fa8d8" stroke-width="1.2"/>
+<rect x="64" y="20" width="146.4" height="20" fill="#1b1e28"/>
+<rect x="70.0" y="20.5" width="16.8" height="19" fill="#E89B9B"/>
+<text x="74.60000000000001" y="34.6" fill="#1b1e28" font-weight="700">c</text>
+<rect x="86.8" y="20.5" width="16.8" height="19" fill="#E8C76A"/>
+<text x="91.4" y="34.6" fill="#1b1e28" font-weight="700">c</text>
+<rect x="103.6" y="20.5" width="16.8" height="19" fill="#86C99B"/>
+<text x="108.2" y="34.6" fill="#1b1e28" font-weight="700">m</text>
+<text x="128.8" y="34.6" fill="#c9ced8" textLength="75.60000000000001" lengthAdjust="spacingAndGlyphs">Dashboard</text>
+<path d="M22,118.0L70.8,118.0" stroke="#7aa7e0" stroke-width="1.2" fill="none"/><circle cx="70.8" cy="118.0" r="2.4" fill="#7aa7e0"/><circle cx="22" cy="118.0" r="11" fill="#3f6fb5"/><text x="22" y="122.6" text-anchor="middle" fill="#ffffff" font-weight="700" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="13">1</text>
+<path d="M934.0,279.5L830.8000000000001,279.5" stroke="#7aa7e0" stroke-width="1.2" fill="none"/><circle cx="830.8000000000001" cy="279.5" r="2.4" fill="#7aa7e0"/><circle cx="934.0" cy="279.5" r="11" fill="#3f6fb5"/><text x="934.0" y="284.1" text-anchor="middle" fill="#ffffff" font-weight="700" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="13">2</text>
+<path d="M22,393.5L70.8,393.5" stroke="#7aa7e0" stroke-width="1.2" fill="none"/><circle cx="70.8" cy="393.5" r="2.4" fill="#7aa7e0"/><circle cx="22" cy="393.5" r="11" fill="#3f6fb5"/><text x="22" y="398.1" text-anchor="middle" fill="#ffffff" font-weight="700" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" font-size="13">3</text>
+</svg>

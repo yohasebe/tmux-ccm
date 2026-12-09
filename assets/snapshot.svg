@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 320" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif" role="img" aria-labelledby="title desc">
+<title id="title">ccm snapshots across logout</title>
+<desc id="desc">Carrying the workspace across logout. 1: ccm prepare-logout saves the _autosave checkpoint and protects it; it is also checked every 2 minutes. 2: the checkpoint holds windows, splits, folders and pane roles. 3: after login, ccm start _autosave brings the windows back as shells; with auto-start on, opening a window with ccm attach or the dashboard resumes Claude in its own pane.</desc>
+<style>
+  .box-state  { fill: #ede9fe; stroke: #7c3aed; stroke-width: 1.75; }
+  .box-plain  { fill: #dbeafe; stroke: #2563eb; stroke-width: 1.75; }
+  .box-store  { fill: #e0e7ff; stroke: #4f46e5; stroke-width: 1.75; }
+  .box-ok     { fill: #dcfce7; stroke: #16a34a; stroke-width: 1.75; }
+  .box-no     { fill: #fee2e2; stroke: #dc2626; stroke-width: 1.75; }
+  .t-title    { fill: #1e1b4b; font-size: 15px; font-weight: 700; }
+  .t-body     { fill: #312e81; font-size: 13px; }
+  .t-code     { fill: #1e3a8a; font-size: 12.5px; font-family: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace; }
+  .edge       { stroke: #94a3b8; stroke-width: 1.6; fill: none; }
+  .marker     { fill: #94a3b8; }
+  .label      { fill: #475569; font-size: 12.5px; }
+  .label-code { fill: #475569; font-size: 12px; font-family: ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace; }
+  .step       { fill: #3f6fb5; }
+  .step-text  { fill: #ffffff; font-size: 13px; font-weight: 700; }
+  @media (prefers-color-scheme: dark) {
+    .edge   { stroke: #cbd5e1; }
+    .marker { fill: #cbd5e1; }
+    .label, .label-code { fill: #cbd5e1; }
+  }
+</style>
+<defs>
+  <marker id="arrow" viewBox="0 0 11 9" markerWidth="11" markerHeight="9" refX="11" refY="4.5"
+          orient="auto" markerUnits="userSpaceOnUse"><path d="M0,0 L11,4.5 L0,9 z" class="marker"/></marker>
+</defs>
+<rect class="box-plain" x="20" y="96" width="250" height="104" rx="8"/><text class="t-title" x="145.0" y="129.0" text-anchor="middle" dominant-baseline="central">Before logout</text><text class="t-body" x="145.0" y="148.0" text-anchor="middle" dominant-baseline="central">saves and protects the checkpoint</text><text class="t-code" x="145.0" y="167.0" text-anchor="middle" dominant-baseline="central">ccm prepare-logout</text>
+<rect class="box-store" x="372" y="96" width="256" height="104" rx="8"/><text class="t-title" x="500.0" y="129.0" text-anchor="middle" dominant-baseline="central">_autosave</text><text class="t-body" x="500.0" y="148.0" text-anchor="middle" dominant-baseline="central">windows, splits, folders,</text><text class="t-body" x="500.0" y="167.0" text-anchor="middle" dominant-baseline="central">pane roles</text>
+<rect class="box-plain" x="730" y="96" width="250" height="104" rx="8"/><text class="t-title" x="855.0" y="129.0" text-anchor="middle" dominant-baseline="central">After login</text><text class="t-body" x="855.0" y="148.0" text-anchor="middle" dominant-baseline="central">windows return as shells</text><text class="t-code" x="855.0" y="167.0" text-anchor="middle" dominant-baseline="central">ccm start _autosave</text>
+<path class="edge" d="M270,148.0 H372" marker-end="url(#arrow)"/>
+<path class="edge" d="M628,148.0 H730" marker-end="url(#arrow)"/>
+<path class="edge" d="M450,96 V60 H550 V96" marker-end="url(#arrow)"/><text class="label" x="500" y="52" text-anchor="middle">checked every 2 minutes</text>
+<path class="edge" d="M855,200 V254 H700" marker-end="url(#arrow)"/>
+<rect class="box-ok" x="420" y="222" width="280" height="64" rx="8"/><text class="t-body" x="560.0" y="244.5" text-anchor="middle" dominant-baseline="central">with auto-start on, opening a</text><text class="t-body" x="560.0" y="263.5" text-anchor="middle" dominant-baseline="central">window resumes Claude in its pane</text>
+<circle class="step" cx="24" cy="100" r="11"/><text class="step-text" x="24" y="104.6" text-anchor="middle">1</text>
+<circle class="step" cx="376" cy="100" r="11"/><text class="step-text" x="376" y="104.6" text-anchor="middle">2</text>
+<circle class="step" cx="734" cy="100" r="11"/><text class="step-text" x="734" y="104.6" text-anchor="middle">3</text>
+</svg>

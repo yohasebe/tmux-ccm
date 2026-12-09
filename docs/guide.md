@@ -253,6 +253,8 @@ Both can also be changed from the dashboard menu (`Dashboard display`, and `Clos
 
 With docking on, `prefix + Tab` (and `@ccm-key-dashboard-noprefix`) opens the dashboard as a full-width pane in the current window instead of a popup, so it stays in view while you work in the panes beside it. The option is read on every key press; no reload is needed.
 
+![The dashboard docked at the top of the window, with a coloured line along its lower edge and the Claude Code pane below it](../assets/dock.svg)
+
 - The same key closes it. Pressed in another window, it brings the pane there.
 - Switching windows by any means moves the pane to the window you switch to. The window it leaves gets its previous layout back.
 - Opening a project from the dashboard keeps it open and it moves along with you, unless `@ccm-dashboard-dock-close-on-open` is on. `q` or `Esc` closes it.
@@ -265,17 +267,7 @@ With docking on, `prefix + Tab` (and `@ccm-key-dashboard-noprefix`) opens the da
 
 Open with `prefix + T`. Shows the full tmux hierarchy:
 
-> ```
-> work ◀
->   ◉ my-project (main*) ~/code/my-project ◀
->   ● another-project (feature-x) ~/code/another-project
->   ⚠ api-server (main) [:8080] ~/code/api-server
->   ■ bash ~/home
-> other-session
->   ■ bash ~/home
->
-> [↑↓/jk] select  [Enter] attach  [q/Esc] quit
-> ```
+![The tree view: sessions, windows and panes; ccm projects carry their state icon and branch, and windows ccm does not manage are listed too](../assets/tree.svg)
 
 - `◀` marks your current session/window
 - Only windows (not sessions or panes) are selectable
@@ -330,9 +322,11 @@ ccm send demo --no-enter "TODO: "
 
 ### State policy
 
+![What ccm send does by the target's state: typed in at once when IDLE with an empty input box; queued when BUSY or SHELL, with a dialog open, or with a draft in the input box, and delivered once it is IDLE with an empty input box; refused when IGNORED](../assets/send.svg)
+
 | Target state | Default | `--now` | `--force` | `--start` |
 |---|---|---|---|---|
-| **IDLE** | Send immediately | Send immediately | — | — |
+| **IDLE** | Send immediately if the input box is empty; queued while it holds a draft | Send immediately if the input box is empty; refused while it holds a draft | — | — |
 | **BUSY** | Queued for later delivery | Refused | Sent now into the input buffer (mixes with the current turn) | — |
 | **SHELL** (Claude not running) | Queued — delivered once Claude is running and idle | Refused | — | Launches Claude, polls for IDLE and a ready, empty input box (`CCM_START_WAIT_SEC` polling deadline, default 10s), then sends |
 | **PERMIT** (permission dialog open) | Queued — delivered after the dialog is resolved | **Refused** | Still queued — a dialog is never typed into, even with `--force` | — |
@@ -499,7 +493,7 @@ Turning the option off stops new marks at once, but what was set up while it was
 
 When Claude Code finishes processing, ccm:
 1. Records a completion timestamp (the project transitions to IDLE)
-2. Shows `* <elapsed>` after the project name in the dashboard, status bar, and `ccm status` as a "recently completed" marker (asterisk green, time dim)
+2. Shows `* <elapsed>` after the project name on the dashboard as a "recently completed" marker (asterisk green, time dim)
 3. Sends a desktop notification (if configured)
 
 The `* <elapsed>` marker clears when:
@@ -509,7 +503,7 @@ The `* <elapsed>` marker clears when:
 
 ## Status Bar Modes
 
-Configure with `set -g @ccm-status-line` in your `~/.tmux.conf`. See the [README Status Bar section](../README.md#status-bar) for configuration details and screenshots.
+Configure with `set -g @ccm-status-line` in your `~/.tmux.conf`. See the [README Status Bar section](../README.md#status-bar) for configuration details and figures.
 
 ### Narrowing and placing the list
 
@@ -520,8 +514,7 @@ off by default and documented with examples in the
 `@ccm-status-line-hide-shell on` drops SHELL projects, leaving only windows
 that host a Claude session. On a machine with many registered projects most of
 them are SHELL most of the time, and the one needing attention is easy to
-miss. IDLE stays: the session is alive and waiting, and that is where the
-`* elapsed` marker appears when a turn finishes.
+miss. IDLE stays: the session is alive and waiting for you.
 
 Worth knowing: idle sessions auto-exit after `CCM_IDLE_EXIT_TIMEOUT`, so a
 project you leave alone drops off the bar when its session ends, and returns
@@ -553,7 +546,7 @@ Priority order: `⚠` PERMIT (yellow) > `◉` BUSY (orange) > `≡` all idle (gr
 Replaces the standard tmux window list with ccm-style colored entries. Your existing status-right is preserved.
 
 > ```
-> myapp:● | sideproject:◉ | docs:● | 21:30 12-25
+> weather-cli:● │ todo-react:◉ │ recipe-blog [2]:◉ │ api-server:⚠ │ 21:30 12-25
 > ```
 
 - Best for: users who want colored project status in the main bar
@@ -561,11 +554,11 @@ Replaces the standard tmux window list with ccm-style colored entries. Your exis
 
 ### Mode 2 — Dedicated line
 
-Adds a second status bar line below the main bar, showing all projects including idle ones with git branch and port details.
+Adds a second status bar line below the main bar, showing all projects including idle ones with git branch and port details. The main bar's window list is hidden.
 
 > ```
-> Main bar:  0:bash  1:my-project  2:api-server     21/03  07:30:00
-> ccm line:  my-project:◉(main*) | another-project:●(dev) | api-server:⚠(main)[:8080]
+> Main bar:  [demo]  (window list hidden)                          21/03  07:30:00
+> ccm line:  5:api-server (main):⚠  ·  3:recipe-blog (drafts) [2]:◉  ·  4:todo-react:◉  ·  2:weather-cli (main):●
 > ```
 
 | Icon | State | Color |
@@ -573,16 +566,16 @@ Adds a second status bar line below the main bar, showing all projects including
 | `⚠` | PERMIT | Yellow |
 | `◉` | BUSY | Orange |
 | `●` | IDLE | Blue |
-| `* <elapsed>` (after project name) | IDLE (recently completed) | Asterisk green, time dim |
 | `■` | SHELL | Dark gray |
 
-- The `* <elapsed>` marker appears for 30 seconds after completion, then clears (project remains `●` IDLE)
 - Best for: users who want full visibility without losing their status-right
 - Trade-off: uses one extra screen line (auto-expands to more if needed)
 
 ## Snapshots
 
 To carry windows, splits, working directories and pane roles across logout:
+
+![Carrying the workspace across logout: ccm prepare-logout protects the _autosave checkpoint, ccm start _autosave brings the windows back, and with auto-start on, opening a window with ccm attach or the dashboard resumes Claude](../assets/snapshot.svg)
 
 1. Before logout, run `ccm prepare-logout`. If projects are PERMIT or BUSY, review their names and confirm with `y` and Enter to save.
 2. After login, open tmux and run `ccm start _autosave`. Windows and panes return as inactive shells.

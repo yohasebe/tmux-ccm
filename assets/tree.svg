@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 688.8 296" font-family="ui-monospace, 'SF Mono', SFMono-Regular, Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="14" role="img" aria-labelledby="title desc">
+<title id="title">ccm tree view</title>
+<desc id="desc">The tree view: every tmux session, window and pane. ccm projects carry their state icon, branch and port; recipe-blog has two panes, listed under it; the current session and window are marked with ◀. Windows ccm does not manage are listed too.</desc>
+<clipPath id="f30x26"><rect x="30" y="26" width="628.8000000000001" height="252.0" rx="6"/></clipPath>
+<g clip-path="url(#f30x26)"><rect x="30" y="26" width="628.8000000000001" height="252.0" fill="#1b1e28"/>
+<text x="58.8 67.2 75.6 84.0" y="51.7" fill="#6c6c6c">Tree</text>
+<text x="100.8 109.2 117.6 126.0" y="51.7" fill="#6c6c6c">View</text>
+<text x="151.2 159.6 168.0 176.4 184.8 193.2 201.6 210.0 218.4 226.8 235.2 243.6 252.0" y="51.7" fill="#6c6c6c">(d=dashboard,</text>
+<text x="268.8 277.2 285.6 294.0 302.4 310.8 319.2" y="51.7" fill="#6c6c6c">q=quit)</text>
+<path d="M63.0,57.0V76.0M63.0,66.5H67.2" stroke="#c9ced8" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M67.2,66.5H75.60000000000001" stroke="#c9ced8" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M75.6,66.5H84.0" stroke="#c9ced8" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<text x="92.4 100.8 109.2 117.6" y="70.7" fill="#c9ced8" font-weight="700">demo</text>
+<text x="134.4" y="70.7" fill="#c9ced8" font-weight="700">◀</text>
+<path d="M63.0,76.0V95.0" stroke="#5f87d7" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M96.60000000000001,76.0V95.0M96.60000000000001,85.5H100.80000000000001" stroke="#5f87d7" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M100.80000000000001,85.5H109.20000000000002" stroke="#5f87d7" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M109.2,85.5H117.60000000000001" stroke="#5f87d7" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<circle cx="130.2" cy="85.5" r="3.6" fill="#5f87d7"/>
+<text x="142.8 151.2 159.6 168.0 176.4 184.8 193.2 201.6 210.0 218.4 226.8" y="89.7" fill="#5f87d7">weather-cli</text>
+<text x="243.6 252.0 260.4 268.8 277.2 285.6" y="89.7" fill="#5f87d7">(main)</text>
+<text x="302.4 310.8 319.2 327.6 336.0 344.4 352.8 361.2 369.6 378.0 386.4 394.8 403.2 411.6 420.0 428.4 436.8 445.2" y="89.7" fill="#5f87d7">~/code/weather-cli</text>
+<path d="M63.0,95.0V114.0" stroke="#ffaf87" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M96.60000000000001,95.0V114.0M96.60000000000001,104.5H100.80000000000001" stroke="#ffaf87" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M100.80000000000001,104.5H109.20000000000002" stroke="#ffaf87" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M109.2,104.5H117.60000000000001" stroke="#ffaf87" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<circle cx="130.2" cy="104.5" r="3.9" fill="none" stroke="#ffaf87" stroke-width="1.2"/><circle cx="130.2" cy="104.5" r="1.9" fill="#ffaf87"/>
+<text x="142.8 151.2 159.6 168.0 176.4 184.8 193.2 201.6 210.0 218.4 226.8" y="108.7" fill="#ffaf87">recipe-blog</text>
+<text x="243.6 252.0 260.4 268.8 277.2 285.6 294.0 302.4" y="108.7" fill="#ffaf87">(drafts)</text>
+<text x="319.2 327.6 336.0 344.4 352.8 361.2 369.6 378.0 386.4 394.8 403.2 411.6 420.0 428.4 436.8 445.2 453.6 462.0" y="108.7" fill="#ffaf87">~/code/recipe-blog</text>
+<text x="478.8" y="108.7" fill="#ffaf87">◀</text>
+<path d="M63.0,114.0V133.0" stroke="#6c6c6c" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M96.60000000000001,114.0V133.0" stroke="#6c6c6c" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M130.2,114.0V133.0M130.2,123.5H134.4" stroke="#6c6c6c" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M134.4,123.5H142.8" stroke="#6c6c6c" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M142.8,123.5H151.20000000000002" stroke="#6c6c6c" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<text x="159.6 168.0 176.4" y="127.7" fill="#6c6c6c">%31</text>
+<text x="193.2 201.6 210.0 218.4 226.8 235.2 243.6" y="127.7" fill="#6c6c6c">(96x38)</text>
+<text x="260.4 268.8 277.2 285.6 294.0 302.4 310.8 319.2 327.6 336.0 344.4 352.8 361.2 369.6 378.0 386.4 394.8 403.2" y="127.7" fill="#6c6c6c">~/code/recipe-blog</text>
+<path d="M63.0,133.0V152.0" stroke="#6c6c6c" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M96.60000000000001,133.0V152.0" stroke="#6c6c6c" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M130.2,133.0V142.5H134.4" stroke="#6c6c6c" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M134.4,142.5H142.8" stroke="#6c6c6c" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M142.8,142.5H151.20000000000002" stroke="#6c6c6c" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<text x="159.6 168.0 176.4" y="146.7" fill="#6c6c6c">%32</text>
+<text x="193.2 201.6 210.0 218.4 226.8 235.2 243.6" y="146.7" fill="#6c6c6c">(96x12)</text>
+<text x="260.4 268.8 277.2 285.6 294.0 302.4 310.8 319.2 327.6 336.0 344.4 352.8 361.2 369.6 378.0 386.4 394.8 403.2" y="146.7" fill="#6c6c6c">~/code/recipe-blog</text>
+<path d="M63.0,152.0V171.0" stroke="#ffaf87" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M96.60000000000001,152.0V171.0M96.60000000000001,161.5H100.80000000000001" stroke="#ffaf87" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M100.80000000000001,161.5H109.20000000000002" stroke="#ffaf87" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M109.2,161.5H117.60000000000001" stroke="#ffaf87" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<circle cx="130.2" cy="161.5" r="3.9" fill="none" stroke="#ffaf87" stroke-width="1.2"/><circle cx="130.2" cy="161.5" r="1.9" fill="#ffaf87"/>
+<text x="142.8 151.2 159.6 168.0 176.4 184.8 193.2 201.6 210.0 218.4" y="165.7" fill="#ffaf87">todo-react</text>
+<text x="235.2 243.6 252.0 260.4 268.8 277.2 285.6 294.0 302.4 310.8 319.2 327.6 336.0 344.4 352.8 361.2 369.6" y="165.7" fill="#ffaf87">~/code/todo-react</text>
+<path d="M43.6,176.5L49.6,180.5L43.6,184.5z" fill="#c9ced8"/>
+<path d="M63.0,171.0V190.0" stroke="#e5c07b" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M96.60000000000001,171.0V190.0M96.60000000000001,180.5H100.80000000000001" stroke="#e5c07b" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M100.80000000000001,180.5H109.20000000000002" stroke="#e5c07b" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M109.2,180.5H117.60000000000001" stroke="#e5c07b" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M130.2,175.3L135.6,184.9H124.79999999999998z" fill="none" stroke="#e5c07b" stroke-width="1.2" stroke-linejoin="round"/><path d="M130.2,178.7V181.7" stroke="#e5c07b" stroke-width="1.2"/><circle cx="130.2" cy="183.4" r="0.7" fill="#e5c07b"/>
+<text x="142.8 151.2 159.6 168.0 176.4 184.8 193.2 201.6 210.0 218.4" y="184.7" fill="#e5c07b" font-weight="700">api-server</text>
+<text x="235.2 243.6 252.0 260.4 268.8 277.2" y="184.7" fill="#e5c07b" font-weight="700">(main)</text>
+<text x="294.0 302.4 310.8 319.2 327.6 336.0 344.4 352.8 361.2 369.6 378.0 386.4 394.8 403.2 411.6 420.0 428.4" y="184.7" fill="#e5c07b" font-weight="700">~/code/api-server</text>
+<path d="M63.0,190.0V209.0" stroke="#6c6c6c" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M96.60000000000001,190.0V199.5H100.80000000000001" stroke="#6c6c6c" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M100.80000000000001,199.5H109.20000000000002" stroke="#6c6c6c" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M109.2,199.5H117.60000000000001" stroke="#6c6c6c" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<text x="126.0 134.4 142.8" y="203.7" fill="#6c6c6c">zsh</text>
+<text x="159.6 168.0 176.4 184.8 193.2 201.6 210.0" y="203.7" fill="#6c6c6c">~/notes</text>
+<path d="M63.0,209.0V218.5H67.2" stroke="#c9ced8" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M67.2,218.5H75.60000000000001" stroke="#c9ced8" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M75.6,218.5H84.0" stroke="#c9ced8" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<text x="92.4 100.8 109.2 117.6 126.0 134.4 142.8" y="222.7" fill="#c9ced8" font-weight="700">scratch</text>
+<path d="M96.60000000000001,228.0V237.5H100.80000000000001" stroke="#6c6c6c" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M100.80000000000001,237.5H109.20000000000002" stroke="#6c6c6c" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<path d="M109.2,237.5H117.60000000000001" stroke="#6c6c6c" stroke-width="1.2" fill="none" stroke-linecap="square"/>
+<text x="126.0 134.4 142.8" y="241.7" fill="#6c6c6c">zsh</text>
+<text x="159.6" y="241.7" fill="#6c6c6c">~</text>
+</g>
+<rect x="30" y="26" width="628.8000000000001" height="252.0" rx="6" fill="none" stroke="#8fa8d8" stroke-width="1.2"/>
+<rect x="48" y="16" width="104.4" height="20" fill="#1b1e28"/>
+<rect x="54.0" y="16.5" width="16.8" height="19" fill="#E89B9B"/>
+<text x="58.6" y="30.6" fill="#1b1e28" font-weight="700">c</text>
+<rect x="70.8" y="16.5" width="16.8" height="19" fill="#E8C76A"/>
+<text x="75.4" y="30.6" fill="#1b1e28" font-weight="700">c</text>
+<rect x="87.6" y="16.5" width="16.8" height="19" fill="#86C99B"/>
+<text x="92.2" y="30.6" fill="#1b1e28" font-weight="700">m</text>
+<text x="112.80000000000001" y="30.6" fill="#c9ced8" textLength="33.6" lengthAdjust="spacingAndGlyphs">Tree</text>
+</svg>

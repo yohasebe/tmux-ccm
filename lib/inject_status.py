@@ -364,10 +364,7 @@ def hide_shell_enabled():
     need attention get lost among them.
 
     SHELL is the only state hidden. IDLE looks inactive but is not: the
-    session is alive, waiting for you, and it carries the `* elapsed`
-    marker that says a turn just finished — the single most useful
-    thing the bar shows. Dropping it would hide the moment the user
-    most wants to see.
+    session is alive and waiting for you.
     """
     return tmux_cmd(
         "show-option", "-gqv", "@ccm-status-line-hide-shell") in (
