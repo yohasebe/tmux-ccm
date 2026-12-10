@@ -2058,7 +2058,7 @@ def _handle_stop(args):
     same mechanism as capture / send / errors) lets cmd_stop see
     the flag itself."""
     if len(args.rest) > 1:
-        ccm_die("Usage: ccm stop [--all|<name>]")
+        ccm_die("Usage: ccm stop <name>|--all")
     ccm_commands.cmd_stop(args.rest[0] if args.rest else "")
 
 

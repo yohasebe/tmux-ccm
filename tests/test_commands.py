@@ -1607,7 +1607,7 @@ class TestCmdAttach:
 # ─── cmd_capture ───
 
 class TestCmdCapture:
-    """`ccm capture [--copy] <name|#id|window_index>` dumps the
+    """`ccm capture [--copy] <name|window_index>` dumps the
     visible pane content or pipes it to the clipboard."""
 
     def _stub_capture(self, monkeypatch, *, find_window="2",

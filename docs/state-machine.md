@@ -27,7 +27,7 @@ When choosing between adding a new state, a new rule, or a new suffix, ask the p
 | `DOWN` | `○` | No pane process at all (window deleted while ccm was running). |
 | `IDLE` | `●` | Claude is running and waiting for the next user input (`❯` prompt visible). |
 | `BUSY` | `◉` | Claude is processing — thinking, streaming a response, running a tool, or paused mid-turn for a tool result. Any state where the ball is on Claude's side. |
-| `PERMIT` | `⚠` | A permission dialog or confirmation modal is on screen waiting for the user. `ccm send` always refuses, even with `--force`. |
+| `PERMIT` | `⚠` | A permission dialog or confirmation modal is on screen waiting for the user. `ccm send` never types into it, even with `--force`: the message is queued and delivered once the window is IDLE with an empty input box, or refused with `--now`. A PERMIT that comes only from a subagent's request follows the IDLE or BUSY rule for the main screen instead ([guide](guide.md#sending-prompts-between-projects)). |
 | `IGNORED` | `⊘` | Every pane hosting `claude` is excluded via `@ccm_ignore` and no visible pane hosts one. Not a rung of the ladder — a visibility verdict: ccm cannot answer. `ccm send` always refuses (never queued, never auto-started) and points at `ccm unignore`. |
 
 `STATE_PRIORITY` (used for dashboard sorting and status-bar collapsed indicator): `PERMIT < BUSY < IDLE < SHELL < DOWN`. Smaller number = higher priority.
@@ -57,8 +57,9 @@ parenthesised elapsed time (or a retry countdown). When a narrow pane drops the
 elapsed time in favour of the thinking hint (`(deep in thought)`), there is no
 clock to persist: the spinner glyph is what still moves, but it cycles on a fixed
 two-second period that a poll interval can sit on, so movement is looked for
-within one pass instead — the pane is captured again half a second later and a
-changed glyph marks the turn as running (`_spinner_moves`). A frozen frame, or
+within one pass instead — the pane is captured up to two more times, half a
+second apart by default, and a changed glyph marks the turn as running
+(`_spinner_moves`). A frozen frame, or
 the fixed `●` of reduced motion, never changes and earns nothing. The detection
 pipeline persists observations; direct pane checks read without refreshing them.
 
@@ -72,7 +73,7 @@ Inactive panes also drive the `(bg)` UI affordance (state=IDLE with raw=BUSY: th
 
 ## Detection backbones
 
-The event-log path (`derive_state_from_events`) is the primary detection mechanism. The legacy `DETECTION_RULES` table is the safety net for cases where the event log is empty / malformed / in a post-`session_end` transient — the dispatcher commits the event-log state when derive returns non-`None`, and falls back to legacy otherwise. `CCM_USE_EVENT_LOG=off` is a diagnostic kill-switch that disables the event-log read entirely; the unset default and any other value resolve to the auto dispatch. One exception short-circuits the dispatch itself: raw=IGNORED never reaches the event-log read — the verdict is about visibility, not activity, and the log belongs to sessions ccm chose not to watch (derive would read their absence from the visible process tree as `pid_present=False` and answer SHELL, overriding the verdict).
+The event-log path (`derive_state_from_events`) is the primary detection mechanism. The legacy `DETECTION_RULES` table is the safety net for cases where the event log is empty / malformed / in a post-`session_end` transient — the dispatcher commits the event-log state when derive returns non-`None`, and falls back to legacy otherwise. `CCM_USE_EVENT_LOG=off` (or `0` / `no` / `false` / empty, in any case) is a diagnostic kill-switch that skips the event-log derivation; the check for a session whose turn is unresolved and an external approval tool's report still apply. The unset default and any other value resolve to the auto dispatch. One exception short-circuits the dispatch itself: raw=IGNORED never reaches the event-log read — the verdict is about visibility, not activity, and the log belongs to sessions ccm chose not to watch (derive would read their absence from the visible process tree as `pid_present=False` and answer SHELL, overriding the verdict).
 
 ### Activity session identity and transcript bounds
 
@@ -162,7 +163,7 @@ The legacy table is intentionally minimal: it exists only to produce a sensible 
 
 ### Event-log backbone — `derive_state_from_events`
 
-A pure function over `(events, jsonl_stop_reason, jsonl_age, pid_present, claude_pid_age, raw, now, agent_ts, agent_permit_ts)`. Decision tree:
+A pure function over `(events, jsonl_stop_reason, jsonl_age, pid_present, claude_pid_age, raw, now, agent_ts, agent_permit_ts, interrupt_age, after_reply)`. Decision tree:
 
 1. `pid_present=False` → `SHELL` (process tree authoritative)
 2. Subagent events are set aside first. A subagent's hooks fire under the main conversation's session id, and a background agent keeps working after the main turn has ended, so its events say nothing about whether the conversation is the user's to answer. The hooks keep a subagent's events out of the event log and the signal file, which describe the main conversation, in files only subagent hooks write: `<session_id>.agent-activity` (the time of the newest tool or lifecycle event of any subagent, `agent_ts`) and one `<session_id>.agent-permit.<agent_id>` per subagent whose permission request or denial waits for an answer (its signal line). The same agent's next event (a tool event, `SubagentStart` / `SubagentStop`) removes its file, and `SessionEnd` removes what is left; nothing the main conversation or another agent does answers it, because a background agent's request waits on its own while the main conversation goes on. The request carries no tool id, so an agent that starts another tool while one waits closes the waiting one early. The main conversation's state is decided from its own events first, without the request; the newest waiting request's time (`agent_permit_ts`) then makes the result `PERMIT` (`_agent_request_waiting`) unless the main conversation's latest event is `session_end`, or `raw=="IDLE"` and the request is older than `PERMIT_MAX_TIMEOUT`. Past that limit the main conversation's own state stands, so a stale request cannot hide a newer main request. `read_hook_signal` reports a waiting request as PERMIT unless the main conversation's own signal is a PERMIT. Only finished request files are read (an agent part and nothing after it, not the `.<pid>` of a write in progress), newest first by modification time, opening at most `AGENT_PERMIT_MAX_READS`. A long run of subagent events or requests therefore cannot push the main conversation's last event out of the tail, and cannot overwrite or clear its signal. Logs written by earlier versions hold `agent` (dropped) and `agent_permit` (kept only while no `agent` follows it) lines; the earlier single `<session_id>.agent-permit` file is not read.
@@ -191,7 +192,7 @@ A pure function over `(events, jsonl_stop_reason, jsonl_age, pid_present, claude
 
    **Esc-interrupt release.** The Stale-BUSY release below is an *aging* guard: it infers "the turn ended" from an ABSENCE (no `Stop` hook, frozen transcript), and an absence has to be aged before it can be trusted. An Esc interrupt can leave positive evidence as well: Claude Code writes a `user` record whose text is `[Request interrupted by user]` or `[Request interrupted by user for tool use]`.
 
-   `ccm_jsonl` recognises it and reports the synthetic terminal `JSONL_INTERRUPTED`, which joins `TERMINAL_STOP_REASONS` — so the existing "terminal stop_reason fresher than the event → IDLE" bullet above covers Esc, with no interrupt-specific branch anywhere in the decision tree. An interrupted session releases in about a second instead of waiting out `BUSY_STALE_RELEASE_SEC`.
+   `ccm_jsonl` recognises it and reports the synthetic terminal `JSONL_INTERRUPTED`, which joins `TERMINAL_STOP_REASONS` — so the existing "terminal stop_reason fresher than the event → IDLE" bullet above covers Esc. The one thing specific to it is which timestamp is compared: on an idle screen the age of the interrupt note itself (`interrupt_age`) stands for the record that ended the turn, since a tool result and its `PostToolUse` hook can share a second. An interrupted session releases in about a second instead of waiting out `BUSY_STALE_RELEASE_SEC`.
 
    Three properties of the record make it dangerous read naively, all pinned by tests. The phrase must be matched against the **whole** record text, never as a substring — Claude's note is the entire content of its record, so a substring test also fires on any message discussing interrupts, releasing a working session to IDLE. The other two: it is *newer* than the assistant turn it cut short (so counting it as activity resets the aging clock to the moment of the interrupt — restarting the very wait the guard is trying to end), and its `type` is `user` (so it would promote to `user_pending`, "the user just submitted a prompt", pinning BUSY for the full 10-minute window). It is therefore excluded from the activity age and from the prompt-pending promotion, and only counts when nothing newer follows it. On an idle screen, a start-class event can be compared with the note's own timestamp, taken only from the session's own transcript and only when the note is one of the three known spellings exactly and the record's whole content. A later real activity record, even without a usable timestamp, or a later `queue-operation` dequeue suppresses that timestamp. The activity age still uses the last real activity record.
 
@@ -213,15 +214,14 @@ A tool that holds a subagent's permission request outside the terminal can repor
 
 ## Invariants
 
-These are tested by `TestPipelineInvariants` and `TestDeriveInvariants`:
+These are tested by `TestPipelineInvariants` and `TestDeriveInvariants`. Each names the function it holds for; the state ccm commits can differ where the two paths meet (the event-log state wins when there is one, and an external approval tool's report is laid over the result).
 
-- Every legacy `evaluate_rules` call returns a state in `{SHELL, DOWN, BUSY, IDLE, PERMIT, IGNORED}`.
-- raw=SHELL always resolves to SHELL.
-- raw=DOWN always resolves to DOWN.
-- raw=IGNORED always resolves to IGNORED (even against a fresh BUSY hook).
+- Legacy `evaluate_rules`: every call returns a state in `{SHELL, DOWN, BUSY, IDLE, PERMIT, IGNORED}`.
+- Legacy `evaluate_rules`: raw=SHELL resolves to SHELL, and raw=DOWN to DOWN.
+- Legacy `evaluate_rules` and the dispatcher: raw=IGNORED resolves to IGNORED (even against a fresh BUSY hook).
 - `derive_state_from_events` returns either `None` or a state in `{SHELL, BUSY, IDLE, PERMIT}` — never IGNORED, which it is never asked to judge (the dispatcher short-circuits it).
-- `pid_present=False` always resolves derive to `SHELL`.
-- `raw=="PERMIT"` always pulls derive to `PERMIT` (or `None`, never `BUSY` / `IDLE`).
+- `derive_state_from_events`: `pid_present=False` resolves to `SHELL`.
+- `derive_state_from_events`, with a live pid: `raw=="PERMIT"` pulls the result to `PERMIT` (or `None`, never `BUSY` / `IDLE`).
 
 ## Key discriminators (and why they exist)
 
@@ -249,24 +249,16 @@ signals. The entire confirmation footer must fit on one captured line.
 The key names (`Enter`, `Esc`, `Tab`, `Space`) match in either case:
 Claude Code 2.1.341 writes them in lower case (`enter to confirm · esc to cancel`).
 
-Leading hints are intentionally registered one verified confirmation form
-at a time. `/autocompact` and `/effort` above were captured on 2.1.280;
-`/fast` is source-derived and its available account-dependent view has not
-been captured. The `/permissions` navigation form
-`↑/↓ to navigate · Enter to select · ←/→ to switch · Esc to cancel`
-(source-derived, not captured) also stays outside PERMIT: the presence of
-Enter anywhere among hints does not make a panel a confirmation dialog.
-A new leading hint such as `Tab to switch` remains undetected until the
-confirmation form is captured and registered. Capture new forms before
-adding them to the list and test navigation exclusions alongside them.
+Leading hints are registered one confirmation form at a time
+(`/autocompact`, `/effort`, `/fast`). The `/permissions` navigation form
+`↑/↓ to navigate · Enter to select · ←/→ to switch · Esc to cancel` stays
+outside PERMIT: the presence of Enter anywhere among hints does not make a
+panel a confirmation dialog. A leading hint that is not registered, such as
+`Tab to switch`, is not detected. Capture new forms before adding them to
+the list and test navigation exclusions alongside them.
 
-The `/model` Enter-first footer, bare Esc hints in empty `/skills` and
-disabled `/hooks`, and the unavailable `/fast` view retain their existing
-classification. Opus 5.5 model labels do not require a detection list.
-Prompt cleanup
-remains Claude Code's responsibility: the existing hold-notice detector
-recognizes the U+200B cleanup notice. The PermissionRequest change for
-agent-type hooks does not change ccm's command-type registrations.
+The `/model` footer that starts with an Enter hint is a confirmation.
+The bare Esc hints of an empty `/skills` and a disabled `/hooks` are not.
 
 The capture-pane footer (`Esc to cancel · Tab to amend` for permission dialogs, or `Tab to amend · … · Esc to cancel` with other hints between; `Send or clear your message to answer · ctrl+s to stash` just above the composer (a blank row or a right-aligned hint may sit between), right below the dialog's last numbered option, for a permission dialog or question that waits while the composer holds an unsent message; rows inside the composer are typed text and never count as a footer; `Enter to confirm · Esc to <verb>` for confirmation modals, with intermediate `· <action key>` segments tolerated for forms like the v2.1.144 `/model` picker's `Enter to confirm · d to set as default for new sessions · Esc to cancel`; and, for footer-less permission dialogs such as WebFetch prompts or the Claude-in-Chrome site dialog, the deny option itself — an optionally cursor-prefixed numbered line starting with a negative word and ending in the inline `(esc)`, matched by shape because the label wording differs per dialog) is the most physical signal we have — the modal is literally on screen waiting for a keypress. This signal trumps all event-log and hook-based derivations. raw=BUSY does **not** get the same precedence: a leftover dev server or other child process would then read as BUSY.
 
@@ -336,14 +328,14 @@ The asterisk renders green to draw attention to the just-completed transition; t
 
 ## Time-window heuristics
 
-Tunable thresholds with empirically-chosen defaults:
+Tunable thresholds and their defaults:
 
 | Constant | Default | Purpose |
 |---|---|---|
 | `HOOK_FRESH_THRESHOLD` | 2 s | legacy `hook_fresh_busy` rule's "hook just fired" gate |
 | `JSONL_HOOK_GAP_TOLERANCE` | 60 s | recap-phantom guard + Esc-release / silent-completion freshness window in derive |
 | `BUSY_HOOK_JSONL_WINDOW` | 600 s | combined-stale fallback in derive (event AND jsonl both stale → defer to legacy) |
-| `BUSY_STALE_RELEASE_SEC` | 60 s | stale-BUSY release in `map_activity_to_state` (BUSY candidate + `raw="IDLE"` + frozen JSONL → defer to legacy). A flicker-prevention window, not an estimate of the longest silent tool — the safety net against killing a working session is `IDLE_EXIT_TIMEOUT` (600 s of sustained IDLE), so 600→60 only moves the worst-case kill threshold for a silent tool from 1200 s to 660 s of silence. Separate knob via `CCM_BUSY_STALE_RELEASE_SEC` |
+| `BUSY_STALE_RELEASE_SEC` | 60 s | stale-BUSY release in `map_activity_to_state` (BUSY candidate + `raw="IDLE"` + frozen JSONL → defer to legacy). A flicker-prevention window, not an estimate of the longest silent tool — the safety net against ending a working session is `IDLE_EXIT_TIMEOUT` (600 s of sustained IDLE). Separate knob via `CCM_BUSY_STALE_RELEASE_SEC` |
 | `PERMIT_MAX_TIMEOUT` | 600 s | stale-permit release in derive (permit-latest + `raw="IDLE"` + frozen JSONL → defer to legacy). Separate knob from the BUSY window so the PERMIT axis can be tuned alone (`CCM_PERMIT_MAX_TIMEOUT`) |
 | `STARTUP_GRACE_SEC` | 60 s | startup transient pid-age window (legacy `startup_transient_raw_busy`) |
 | `SLIVER_HEIGHT_THRESHOLD` | 4 rows | minimum pane height to participate in window aggregation |

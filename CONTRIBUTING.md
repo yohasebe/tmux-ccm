@@ -15,15 +15,17 @@ Test prerequisites:
 # Python test dependencies (hypothesis runs the state-invariant tests)
 python3 -m pip install pytest hypothesis
 
-# bash — bats-core for shell-side tests
-brew install bats-core   # or: apt-get install bats
+# bash — bats-core for shell-side tests, which run a real jq. tmux is
+# mocked almost everywhere; the few tests that start a server of their
+# own are skipped without it
+brew install bats-core jq tmux   # or: apt-get install bats jq tmux
 ```
 
 ## Keeping local detail out
 
 The repository carries the tool, its tests and its documentation. Paths, addresses and the names of whatever else you happen to have open belong to your machine, not to it — in the diff and in the commit message alike.
 
-Local git hooks enforce this; they are not part of the repository, so install them once per clone from your own copy. Nothing about your environment is written down here.
+If you keep local git hooks that check for such detail, they stay yours: none is part of the repository. The check below is the one the repository carries.
 
 Every tracked file must also match a line of `scripts/tracked_paths.allow`, and every line there must match a tracked file. TPM installs ccm by cloning the repository, so whatever is tracked is shipped. CI checks this first:
 
@@ -93,7 +95,7 @@ time checks separate from ordering checks.
 ## Documentation
 
 - `README.md` (English) and `README.ja.md` (Japanese) must stay in sync — same structure, same content.
-- `docs/guide.md` (English) and `docs/guide.ja.md` (Japanese) likewise.
+- `docs/guide.md` (English) and `docs/guide.ja.md` (Japanese) likewise, and so `docs/diagnostics.md` and `docs/diagnostics.ja.md`.
 - Add an entry to `CHANGELOG.md` under `[Unreleased]` for any user-visible change.
 
 ## Claude Code release tracking
@@ -124,10 +126,10 @@ footer forms and detection limits.
 
 These are not user-facing — they exist for screenshots, debugging, and test instrumentation. Do not document them in user-facing READMEs:
 
-- **`@ccm-mock-state`** (tmux option) / **`CCM_MOCK_STATE=1`** (env var) — forces fast-path detection that reads only `@ccm_prev_state`. Useful for screenshots where you want a stable BUSY/PERMIT/IDLE icon mix without running real Claude Code sessions. Skips ps/capture-pane entirely.
+- **`@ccm-mock-state`** (tmux option) / **`CCM_MOCK_STATE=1`** (env var) — forces fast-path detection, which leaves out the full detection pass (no ps, no capture-pane). Useful for screenshots where you want a stable BUSY/PERMIT/IDLE icon mix without running real Claude Code sessions.
 - **`CCM_DEBUG_TRACE=<path>`** — JSONL trace of every slow-path detection scan. Set via `tmux set-environment -g`, not shell `export`, so the tmux-spawned subprocesses see it.
-- **`CCM_TRACE_ONLY_DIFF=1`** — restricts the above to scans where the legacy and event-log derivations disagree. Lets long-running traces stay small.
-- **`CCM_USE_EVENT_LOG=off`** — diagnostic kill-switch for the event-log path; forces legacy `DETECTION_RULES` only.
+- **`CCM_TRACE_ONLY_DIFF=1`** — restricts the above to scans where the state ccm settled on differs from the event-log derivation. Lets long-running traces stay small.
+- **`CCM_USE_EVENT_LOG=off`** — diagnostic kill-switch that skips the event-log derivation. The check for a session whose turn is unresolved and an approval tool's report still apply.
 
 ## Pull requests
 
@@ -139,7 +141,7 @@ These are not user-facing — they exist for screenshots, debugging, and test in
 
 Useful information to include:
 
-- ccm version (`git log -1 --oneline`)
+- ccm version (`ccm version`)
 - Claude Code version (`claude --version`)
 - tmux version (`tmux -V`)
 - macOS / Linux distribution

@@ -391,7 +391,7 @@ ccm status                        Show projects with status, permission mode, br
 ccm status --json [name|self]     Window and sidekick states as JSON, for agents and scripts
 ccm tree                          Show session/window/pane hierarchy
 ccm ports                         Show listening ports per project
-ccm capture [--copy] <name|#id>   Capture pane content (--copy: clipboard)
+ccm capture [--copy] <name|index> Capture pane content (--copy: clipboard)
 ccm dashboard [--search]          Open interactive dashboard in this terminal (the key opens it in a popup)
 ccm search                        Open the dashboard in live-filter search mode
 ccm menu                          Interactive menu (for keybinding)
@@ -401,7 +401,7 @@ ccm prepare-logout [-y|--cancel]   Save, protect or unseal a checkpoint
 ccm finish-restore [-y]            End an incomplete restore with what is restored
 ccm start <snapshot>              Restore from snapshot
 ccm exit <name> [-y]              Exit Claude; keep window and sidekicks
-ccm stop [--all|name]             Close project window (--all saves _autosave first, then closes this
+ccm stop <name>|--all             Close project window (--all saves _autosave first, then closes this
                                   session's project windows; nothing closes unless a snapshot holds them)
 ccm send <name> <msg> [flags]     Send a prompt to another project's Claude session
                                   flags: --file --stdin --no-enter --now --force --start -y --

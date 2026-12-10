@@ -397,7 +397,7 @@ ccm status                        全プロジェクト状態表示（permission
 ccm status --json [name|self]     窓と相棒の状態を JSON で出力（エージェント・スクリプト向け）
 ccm tree                          セッション/ウィンドウ/ペインの階層表示
 ccm ports                         プロジェクトごとのリスニングポート表示
-ccm capture [--copy] <name|#id>   ペイン内容をキャプチャ（--copy: クリップボード）
+ccm capture [--copy] <name|index> ペイン内容をキャプチャ（--copy: クリップボード）
 ccm dashboard [--search]          インタラクティブダッシュボードを開く
 ccm search                        ダッシュボードをライブフィルタ検索モードで開く
 ccm menu                          インタラクティブメニュー
@@ -407,7 +407,7 @@ ccm prepare-logout [-y|--cancel]   保存点の保存・保護・解除
 ccm finish-restore [-y]            未完了の復元を、戻った分で終える
 ccm start <snapshot>              スナップショットから復元
 ccm exit <name> [-y]              Claude を終了（窓とサイドキックは保持）
-ccm stop [--all|name]             プロジェクトの窓を閉じる（--all は先に _autosave を保存し、このセッションの
+ccm stop <name>|--all             プロジェクトの窓を閉じる（--all は先に _autosave を保存し、このセッションの
                                   プロジェクトの窓を閉じる。保存点がその窓を含まなければ何も閉じない）
 ccm send <name> <msg> [flags]     他プロジェクトのClaude Codeセッションにプロンプト送信
                                   flags: --file --stdin --no-enter --now --force --start -y --

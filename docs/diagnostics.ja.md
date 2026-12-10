@@ -6,7 +6,7 @@
 
 ### Claude Codeフック（推奨）
 
-`ccm setup-hooks` は `~/.claude/settings.json` に以下のフックを追加します。
+`ccm setup-hooks` は Claude Code の `settings.json`（`~/.claude/settings.json`。`CLAUDE_CONFIG_DIR` に絶対パスが設定されていればその下）に以下のフックを追加します。
 
 | フック | 信号 | 検出内容 |
 |--------|------|----------|
@@ -14,7 +14,7 @@
 | `PreToolUse` | BUSY | ツール実行開始（マルチターンの検出ギャップを解消） |
 | `PostToolUse` | BUSY | ツール実行完了 — permission 後のBUSYシグナルを維持 |
 | `PostToolUseFailure` | BUSY | ツール実行失敗 |
-| `SubagentStart` / `SubagentStop` | BUSY | サブエージェント実行中（親エージェントは作業継続中） |
+| `SubagentStart` / `SubagentStop` | BUSY | サブエージェントの開始・終了（メインの会話から届いたイベントの場合）。サブエージェント自身から届いたイベントは別に記録され、メインの会話の BUSY シグナルは書かない |
 | `PreCompact` / `PostCompact` | BUSY | コンテキスト圧縮はビジー作業。手動の圧縮の終わりは別に記録し、画面が止まっていて transcript に要約のほか何もなければ IDLE に戻る |
 | `Stop` / `StopFailure` | BUSY信号クリア | Claude応答完了（信号ファイルを削除） |
 | `PermissionRequest` | PERMIT | ツールがユーザーの許可を要求 |
@@ -27,7 +27,7 @@
 
 `ccm doctor` は対処が必要な項目・検査できなかった項目・次の操作を表示します。完了した検査で問題が見つからなければ総括を1行だけ表示します。正常な検査結果、版、パス、全プロジェクト、session ID、Codex の結び付け、ログ件数は `ccm doctor --verbose` で確認できます。どちらも同じ検査を行い、診断記録を保持します。
 
-ccm が `~/.claude/settings.json` で編集するのは自分のフックのエントリだけです。ccm のフックとは、コマンドが ccm のフックスクリプトへのパスそのもので、そのディレクトリがこの ccm の `hooks/` であるものです（symlink 経由の表記や、大文字小文字を区別しないファイルシステム上での大文字小文字違いの表記も含みます）。他ツールのフックは、ccm のフックと同じ matcher エントリにあるものも含めてそのまま残します。ccm のスクリプトと名前が同じそれ以外のフックも、移動・削除した ccm のものを含めてすべて残します。設定だけからは他ツールのフックと区別できないためです。`ccm setup-hooks`、`ccm remove-hooks`、`ccm doctor --verbose` がそれらの名前を挙げるので（doctor --verbose はディレクトリごとの登録件数も示します）、古い ccm の残りだと分かっているものだけを手で削除してください。`ccm doctor` は、設定を読み取れて、この ccm の `hooks/` にあるフックが 1 つもないと分かった場合、インストール済みとは表示せずにその旨を示します。すべてのイベントが登録されているかまでは確認しません。
+ccm がその `settings.json` で編集するのは自分のフックのエントリだけです。ccm のフックとは、コマンドが ccm のフックスクリプトへのパスそのもので、そのディレクトリがこの ccm の `hooks/` であるものです（symlink 経由の表記や、大文字小文字を区別しないファイルシステム上での大文字小文字違いの表記も含みます）。他ツールのフックは、ccm のフックと同じ matcher エントリにあるものも含めてそのまま残します。ccm のスクリプトと名前が同じそれ以外のフックも、移動・削除した ccm のものを含めてすべて残します。設定だけからは他ツールのフックと区別できないためです。`ccm setup-hooks`、`ccm remove-hooks`、`ccm doctor --verbose` がそれらの名前を挙げるので（doctor --verbose はディレクトリごとの登録件数も示します）、古い ccm の残りだと分かっているものだけを手で削除してください。`ccm doctor` は、設定を読み取れて、この ccm の `hooks/` にあるフックが 1 つもないと分かった場合、インストール済みとは表示せずにその旨を示します。すべてのイベントが登録されているかまでは確認しません。
 
 ### 各状態の検出方法
 
@@ -59,13 +59,13 @@ hand-off の起動警告は SHELL ウィンドウだけが対象で、すでに�
 |------|----------|------|
 | **SHELL** | プロセスチェック | ウィンドウの子プロセスに `claude` が見つからない |
 | **IGNORED** | ペインオプション + プロセスチェック | `claude` をホストするペインが全て `@ccm_ignore` で除外され、可視ペインのどれもホストしていない状態 — ccm は意図的にその Claude を見ていないため、SHELL/DOWN（「Claude は起動していない」）は根拠のない主張になる。PERMIT > BUSY > IDLE > SHELL の梯子の段ではなく、SHELL/DOWN の主張に先立って判定される可視性の結論。`⊘`（dim）で表示。`ccm send` は拒否され `ccm unignore` を案内。auto-exit は反応しない（IDLE にのみ作用） |
-| **BUSY** | event-log + JSONL stop_reason | 主経路: BUSY 系フック (`UserPromptSubmit`、`PreToolUse`、`PostToolUse`、`SubagentStart`/`Stop`、`PreCompact`/`PostCompact`) が追記する per-session event log (`hooks/<sessionId>.events.jsonl`、Claude Code の session UUID でキー)。`derive_state_from_events` が tail を純関数で評価し、最新エントリが start-class なら BUSY を返す。フック沈黙時は JSONL `stop_reason` で橋渡し: 直近の `tool_use` ならツールターン境界の Stop を超えて BUSY を維持、`end_turn` / `max_tokens` / `stop_sequence` が最新 event より新しければ数秒以内に IDLE へ release。Claude Code housekeeping レコード（`system/away_summary`、`turn_duration`、`attachment/task_reminder`、`permission-mode`、`file-history-snapshot`、`last-prompt`）は JSONL 活動から除外され、recap や起動時 housekeeping が偽の活動として検出されない |
-| **IDLE** | event-log + capture-pane | event log の最新エントリが end-class（`stop` / `notify_idle` / `notify_permit` 解消後）で、入力プロンプト `❯ ` が表示されており、PERMIT フッターにマッチしない状態。フックなし時は legacy fallback がプロセスツリー + プロンプト可視性のみで判定 |
-| **PERMIT** | フック + capture-pane フォールバック | 主経路: `PermissionRequest` / `PermissionDenied` / `Notification`（permission_prompt）フック。フォールバック: モーダルフッター（permission ダイアログの `Esc to cancel · Tab to amend` または `Tab to amend · … · Esc to cancel`、未送信のメッセージを待つダイアログが入力欄の上に出す `Send or clear your message to answer · ctrl+s to stash`、confirmation modal の `Enter to confirm · Esc to <verb>` — v2.1.144 の `/model` 形式 `Enter to confirm · d to set as default for new sessions · Esc to cancel` のような中間 `· <action key>` セグメントも許容）をペインから直接検出 — フックが途中で停止したセッションでも捕捉可能 Enter より前の調整・切替ヒントは、確認できた確認ダイアログの形を列挙して対応する方式です。`/autocompact`・`/effort` の `←/→ to adjust` と `/fast` の `Space to toggle` に対応します。前2つは2.1.280で実測し、利用可能な `/fast` の形はバンドル由来で実画面は未取得です。未登録の先頭ヒントは検出できないという限界があります。`Enter to select` を含む形も含め、`/permissions` のナビゲーション用フッターは PERMIT に含めません。対応形式と検証範囲は[状態機械の仕様](state-machine.md)を参照してください。 |
+| **BUSY** | event-log + JSONL stop_reason | 主経路: メインの会話の BUSY 系フック (`UserPromptSubmit`、`PreToolUse`、`PostToolUse`、`SubagentStart`/`Stop`、`PreCompact`/`PostCompact`) が追記する per-session event log (`hooks/<sessionId>.events.jsonl`、Claude Code の session UUID でキー)。サブエージェント自身のイベントは別の記録に入る。`derive_state_from_events` が tail を純関数で評価し、最新エントリが start-class なら BUSY を返す。フック沈黙時は JSONL `stop_reason` で橋渡し: 直近の `tool_use` ならツールターン境界の Stop を超えて BUSY を維持、`end_turn` / `max_tokens` / `stop_sequence` が最新 event より新しければ数秒以内に IDLE へ release。Claude Code housekeeping レコード（`system/away_summary`、`turn_duration`、`attachment/task_reminder`、`permission-mode`、`file-history-snapshot`、`last-prompt`）は JSONL 活動から除外され、recap や起動時 housekeeping が偽の活動として検出されない |
+| **IDLE** | event-log + capture-pane | event log の最新エントリが end-class（`stop` / `notify_idle` / `notify_permit` 解消後）で、入力プロンプト `❯ ` が表示されており、PERMIT フッターにマッチしない状態。フックなし時は legacy fallback がプロセスツリー、画面の表示、セッションログ（プロンプトの新しい記録は BUSY と読む）で判定 |
+| **PERMIT** | フック + capture-pane フォールバック | 主経路: `PermissionRequest` / `PermissionDenied` / `Notification`（permission_prompt）フックと、端末の外の承認ツールが報告する待機中の要求（[state-machine.md](state-machine.md) 参照）。フォールバック: モーダルフッター（permission ダイアログの `Esc to cancel · Tab to amend` または `Tab to amend · … · Esc to cancel`、未送信のメッセージを待つダイアログが入力欄の上に出す `Send or clear your message to answer · ctrl+s to stash`、confirmation modal の `Enter to confirm · Esc to <verb>` — v2.1.144 の `/model` 形式 `Enter to confirm · d to set as default for new sessions · Esc to cancel` のような中間 `· <action key>` セグメントも許容）をペインから直接検出 — フックが途中で停止したセッションでも捕捉可能 Enter より前の調整・切替ヒントは、確認できた確認ダイアログの形を列挙して対応する方式です。`/autocompact`・`/effort` の `←/→ to adjust` と `/fast` の `Space to toggle` に対応します。この一覧にない先頭ヒントは認識しません。`Enter to select` を含む形も含め、`/permissions` のナビゲーション用フッターは PERMIT に含めません。対応形式は[状態機械の仕様](state-machine.md)を参照してください。 |
 | **完了（`* elapsed`）** | 表示レイヤー | 一時的マーカー: BUSY/PERMIT → IDLE遷移後に30秒間表示、その後クリア。アスタリスクは緑（直近の完了に視線を誘導）、経過時間は dim |
 | **マルチペイン（`[N]`）** | ウィンドウ検査 | tmux ペインを 2 つ以上含むウィンドウに対し、全レンダラー（dashboard / status bar / `ccm status`）でプロジェクト名直後に表示。角括弧 dim、数字 cyan。集約状態が非アクティブペインのものである可能性をユーザーが認識できるようにする。詳細（sliver 保護と PERMIT 自動フォーカス）は[Agent Teamsとの併用](guide.ja.md#agent-teamsとの併用)を参照 |
-| **Permission mode（`{mode}`）** | Hook payload | Claude Code が hook payload に付与する `permission_mode` field 由来の表示専用バッジ。最新値を `ccm status` の MODE 列と、ダッシュボードのプロジェクト名直後の `{mode}` バッジ（`{accept}` / `{plan}` / `{auto}` / `{dontAsk}` / `{bypass}`）として表示。日常デフォルトの `manual` はダッシュボードでは非表示。`{bypass}` は警告色。ダイアログを自動解決するモードでは PERMIT がそもそも発生しないため、その沈黙を検出不具合と誤診しないためのバッジ。状態検出はこの値を一切参照しない |
-| **無視（`⊘`）** | ペインオプション | ウィンドウに `CCM_IGNORE` されたペイン（ccm が意図的に追跡しないセッション）があるとき、ダッシュボード / `ccm status` の行に dim `⊘` を表示（[別モデルをサイドキックとして使う](guide.ja.md#別モデルをサイドキックとして使うccm_ignore)参照）。存在するが未追跡、という印であって状態ではない |
+| **Permission mode（`{mode}`）** | Hook payload | Claude Code が hook payload に付与する `permission_mode` field 由来の表示専用バッジ。最新値を `ccm status` の MODE 列と、ダッシュボードのプロジェクト名直後の `{mode}` バッジ（`{accept}` / `{plan}` / `{auto}` / `{dontAsk}` / `{bypass}`）として表示。日常デフォルトの `manual` はダッシュボードでは非表示。`{bypass}` は警告色。ダイアログを自分で解決するモードではダイアログがほとんど出ないので、その理由が分かるようにするバッジ。状態検出はこの値を一切参照しない |
+| **無視（`⊘`）** | ペインオプション | ウィンドウに `CCM_IGNORE` されたペイン（ccm が意図的に追跡しないセッション）があるとき、ダッシュボード / `ccm status` の行に `⊘` を表示（通常は dim、そのセッションが許可待ちの間は警告色。[別モデルをサイドキックとして使う](guide.ja.md#別モデルをサイドキックとして使うccm_ignore)参照）。存在するが未追跡、という印であって状態ではない |
 
 ## トラブルシューティング
 
@@ -119,7 +119,7 @@ set -g @ccm-hook-silence on
 ccm errors
 ```
 
-各行は捕捉された例外（タイムスタンプ、スコープ、トレースバック付き）です。空（`No silent-caught errors logged.`）であれば検出サイクルは正常です。エントリが蓄積している場合、最新のトレースバックが失敗箇所を示します。`ccm errors --clear` でアクティブログとローテートされた `errors.log.1` の両方を削除できます。
+各行は捕捉された例外（タイムスタンプ、スコープ、トレースバック付き）です。`No silent-caught errors logged.` は、表示できる記録がないという意味です。フリーズを調べるときは、`ccm debug trace` が表示する状態とダッシュボードの表示を比べてください。trace は独自のループで状態を計算するので、定期スキャンが動いているかどうかは分かりません。`CCM_DEBUG_TRACE` のファイルに新しい記録があれば、いずれかのフル検出が動いたと分かります。どのコマンドが動かしたかは、記録からは分かりません。エントリが蓄積している場合、最新のトレースバックが失敗箇所を示します。`ccm errors --clear` でアクティブログとローテートされた `errors.log.1` の両方を削除できます。
 
 ## agent view（バックグラウンドセッション）との併用
 
@@ -130,7 +130,7 @@ ccm errors
 - `~/.claude/daemon/roster.json` — 現在アクティブなワーカー（pid / sessionId / cwd / cliVersion / dispatch メタデータ）。idle 1 時間程度で `settled (done)` となり roster から外れるため、ccm が表示する範囲は `claude agents` 自身が表示するものと一致します。
 - `~/.claude/jobs/<short>/state.json` — セッションごとのライブ状態（`working` / `blocked` / `done` / `failed` / `stopped`。以前のリリースの `needs_input` / `idle` も引き続き読みます）、blocked 時の要求内容（`needs`）、tempo、進行中タスク数、自動生成された name。
 
-ファイル欠落・JSON 破損・daemon 未起動はすべて「アクティブなバックグラウンドセッションなし」として安全に解決されるため、agent view の不在がダッシュボードを壊すことはありません。
+roster が無い・読めない場合は「バックグラウンドセッションなし」と読みます。個々のセッションの状態ファイルが無くても、dispatch 済みであれば、そのセッションは読み取れた値で一覧に出ます。agent view の不在がダッシュボードを壊すことはありません。
 
 ## 環境変数
 
@@ -148,21 +148,21 @@ ccmはいくつかのチューニング用環境変数を公開しています�
 | `CCM_BUSY_STALE_RELEASE_SEC` | `60`（秒） | stale BUSY の解放: Esc でツール実行を中断したセッション（`Stop` フックが発火せず、セッションログが `tool_use` で凍結し、画面はアイドルなプロンプト）が BUSY のまま残る時間。ちらつき防止の窓であり、ログが凍結する実稼働セッション（長時間の無言 build 等）を誤って殺さない安全網は `CCM_IDLE_EXIT_TIMEOUT`（10分の IDLE 持続が必要）側にある |
 | `CCM_SPINNER_STALE_RELEASE_SEC` | `30`（秒） | スピナーの経過時間フッターが静止したまま「稼働中」と信じられ続ける時間。生きたフッターは毎秒 tick するが、凍結フレーム（描画後にハングしたセッション）、トランスクリプト中の引用、そして Claude Code のアニメーション低減設定下のフッターは静止しており、この窓を超えるとウィンドウを BUSY に保つ主張を降ろす — raw の BUSY には他に解放経路がないため重要 |
 | `CCM_THINKING_HINT_RESAMPLE_SEC` | `0.5`（秒） | ペインのスピナーフッターが思考ヒントだけを出して経過時間を出していないとき（狭いペインでの長い思考中）、ccm が追加で 2 回撮り直すキャプチャの間隔。Claude Code はスピナーの記号を 2 秒周期の cos 関数で回すので、0.5 秒離れた 2 枚が同じフレームになることはあり得るが、0.5 秒後と 1 秒後の両方が最初と一致することはなく、そのために 2 回撮る。1 回の検出の中で記号が動いたことがそのターンを稼働中と見なす根拠になる（検出の周期は 2 秒の整数倍になり得るので、検出をまたいだ比較では同じ位相ばかりを読んでしまう。この間隔を 2 秒の倍数にしても同じことが起きる）。凍結したフレームや、Claude Code のアニメーション低減設定で描かれる固定の `●` は動かないので、そのペインは idle と読まれる |
-| `CCM_IDLE_EXIT_TIMEOUT` | `600`（秒） | Claude Code セッションが IDLE 状態でいられる最大時間（`x` 一括終了の対象となる閾値、自動終了のトリガー） |
+| `CCM_IDLE_EXIT_TIMEOUT` | `600`（秒） | Claude Code セッションが IDLE のまま、自動終了されるまでの時間。tmux オプション `@ccm-idle-timeout`（分）が優先される。ダッシュボードの `x`（一括終了）は確認を伴う別の操作で、この時間を待たない。一覧に IDLE・BUSY・PERMIT と表示されたプロジェクトの Claude の終了を試みる。ウィンドウとサイドキックは残る |
 | `CCM_IDLE_PROMPT_GUARD_SEC` | `60`（秒） | `on-notification.sh` の idle_prompt ガード。idle_prompt は 10〜60 秒以上遅れて届く（anthropics/claude-code#5186）ため、この秒数より新しい BUSY シグナルは通知の生成「後」に開始された作業によるものである可能性があり、削除すると稼働中セッションが IDLE に落ちる（auto-exit の kill path にも乗る）。ガードより新しいシグナルは保持し、古いものは従来通り削除する。`0` で opt-out して旧挙動（常に削除）に戻る |
 | `CCM_IGNORE` | 未設定 | チューニング値ではなく起動時フラグ: `CCM_IGNORE=1 claude` で ccm が完全に無視するセッションを起動（[別モデルをサイドキックとして使う](guide.ja.md#別モデルをサイドキックとして使うccm_ignore)参照）。稼働中のセッションは `ccm ignore` / `ccm unignore` でトグル |
 | `CCM_STARTUP_GRACE_SEC` | `60`（秒） | legacy `startup_transient_raw_busy` ルールが hook signal 未着の raw=BUSY を IDLE に降格させる claude プロセス年齢の窓。`claude --continue` 起動時の MCP ロード (通常 10-30 秒) をカバー |
-| `CCM_SLIVER_HEIGHT_THRESHOLD` | `4`（行） | ウィンドウの状態集約に参加する tmux ペインの最小高さ。これより小さいペインは Claude の `❯` プロンプトを描画できず、capture-pane 検出が「子プロセスあり + プロンプト不可視」で BUSY と誤判定するため除外する。Agent Teams で意図的に小さいペインを使っており除外したくない場合は上げる、フィルタを完全無効化したい場合は 1 まで下げる |
+| `CCM_SLIVER_HEIGHT_THRESHOLD` | `4`（行） | ウィンドウの状態集約に参加する tmux ペインの最小高さ。これより小さいペインは Claude の `❯` プロンプトを描画できず、capture-pane 検出が「子プロセスあり + プロンプト不可視」で BUSY と誤判定するため除外する。Agent Teams で意図的に小さいペインを使っており除外したくない場合は下げる（1 にするとフィルタは無効）。もっと高いペインまで除外したい場合は上げる |
 | `CCM_HOOK_CMD_TIMEOUT` | `5`（秒） | Claude Code が ccm の各フック呼び出しに与えるタイムアウト。`ccm setup-hooks` がフックのエントリに書き込む。このフィールドの単位は**秒**（Claude Code 自身の既定は 60）。以前の ccm はミリ秒のつもりで `5000` を書いており、Claude Code はこれを 5000 秒と読んでいた。既存のインストールに対して `ccm setup-hooks` を実行すると、ccm 自身のフックコマンドの timeout だけをこの値に揃え、それ以外は変更しない（同じ matcher エントリにある他ツールのフックもそのまま）。古い値のままのインストールは `ccm doctor` が名指しする。ここに設定した値はそのまま書き込まれるので、ミリ秒で設定していた場合は実行前に秒へ直すか解除すること |
 | `CCM_SPOOL_TTL_SEC` | `3600`（秒） | `ccm send` がキューした（store-and-forward）メッセージが配送可能でいられる時間。TTL を超えると配送の代わりに `expired/` に移され、`ccm status` / `ccm doctor` に表示される — 遅れて届いた陳腐な指示は文脈から外れた実行になるため。[スプール](guide.ja.md#スプールstore-and-forward)参照 |
-| `CCM_START_WAIT_SEC` | `10`（秒） | `ccm send --start` が SHELL 状態のターゲットに `claude --continue` を送った後、IDLE に到達するまでポーリングする最大秒数。実際の 2 ケースに合わせた値: 通常の resume は 1-5 秒で IDLE に到達、長いセッションの auto-`/compact` は 10-60 秒以上 BUSY が続く (どのみち送信は届かない) → 10 秒で refuse する方が操作者に早く制御を返せる。インタラクティブ実行時は 1 秒ごとに進捗を表示するので待ち時間が可視化される。環境的にもっと必要なら上げる |
+| `CCM_START_WAIT_SEC` | `10`（秒） | `ccm send --start` が SHELL 状態のターゲットに `claude --continue` を送った後、送信を断るまでポーリングする秒数。起動先のペインが読み取れ、入力欄が空で IDLE という状態が 1 秒続くのを待つ。画面の読み取りにかかる時間で、待ちがこの値を超えることがある。長いセッションの再開で先に compact が走ると、実用的な待ち時間より長く BUSY が続き、その場合は送信を断る。インタラクティブ実行時は 1 秒ごとに進捗を表示するので待ち時間が可視化される。環境的にもっと必要なら上げる |
 
 ### ランタイムディレクトリ
 
 | 変数 | デフォルト | 用途 |
 |------|-----------|------|
 | `CCM_TMP_DIR` | `${TMPDIR:-/tmp}/ccm-$UID` | ユーザー単位のランタイムディレクトリ。フック信号、通知マーカー、ポート/git キャッシュ、ポップアップセッションマーカーを格納。デモやテストセッションを通常運用と分離する場合に上書きする |
-| `CCM_DATA_DIR` | `~/.local/share/ccm` | スナップショットなど永続的な状態の格納先。完全に隔離した環境を作る場合は `CCM_TMP_DIR` と組で上書きする |
+| `CCM_DATA_DIR` | `$XDG_DATA_HOME/ccm`、なければ `~/.local/share/ccm` | スナップショット（`CCM_SNAPSHOT_DIR` で別のディレクトリを指定していない場合）など永続的な状態の格納先。完全に隔離した環境を作る場合は `CCM_TMP_DIR` と組で上書きする |
 
 ### カナリア閾値
 
@@ -171,7 +171,7 @@ ccmはいくつかのチューニング用環境変数を公開しています�
 | `CCM_HOOKS_LOG_WARN_BYTES` | `104857600`（100 MB） | `~/.claude/hooks.log` 肥大化カナリアのサイズ閾値。Claude Code はこのファイルをローテートせず、肥大化するとフック発火が silent fail する（anthropics/claude-code#16047） |
 | `CCM_SHELL_CLUSTER_COUNT` | `3` | cluster-SHELL 警告を出す、窓内の SHELL への遷移回数。警告は観測した事実 — Claude が繰り返しペインから居なくなった — を伝え、ここからは見分けのつかない原因（アップデートによるその場での再起動、手動終了、予期しない終了）を並べる。anthropics/claude-code#48069（macOS の silent exit）は予期しない終了の既知の一因として挙げるもので、診断ではない |
 | `CCM_SHELL_CLUSTER_WINDOW` | `600`（秒） | SHELL 遷移カウントの時間窓 |
-| `CCM_ERRORS_BURST_THRESHOLD` | `20` | silent-fail-loop カナリアを発動させる `errors.log` 記録数。poll-cycle バグ (`inject_status` の refresh ごとに例外発生など) は約 30 records/min を記録するため、ランナウェイループと単発ノイズを確実に区別できる閾値 |
+| `CCM_ERRORS_BURST_THRESHOLD` | `20` | silent-fail-loop カナリアを発動させる `errors.log` 記録数。`CCM_ERRORS_BURST_WINDOW` の間にこの数以上あると発動する |
 | `CCM_HOOK_SILENCE_FRESH` | `90`（秒） | opt-in の hook 沈黙カナリア: セッションの transcript の活動がこれより新しいときに、遅れたフックログを沈黙とみなす |
 | `CCM_HOOK_SILENCE_GAP` | `120`（秒） | フックログがその活動からこれ以上遅れていたらカナリアが発火する |
 | `CCM_HOOK_SILENCE_LOG_INTERVAL` | `600`（秒） | 1 プロジェクトあたりの記録間隔の下限。長い沈黙が数百行でなく数行として読める |
@@ -185,15 +185,15 @@ ccmはいくつかのチューニング用環境変数を公開しています�
 | `CCM_DEBUG_TRACE` | (未設定) | JSONL トレースファイルのパス。設定すると slow-path 検出スキャン (`inject-status`、dashboard、`ccm status`) が各スキャンで `DetectionContext` 全体 + マッチルール + 解決された state を 1 行追記する。[状態検出の挙動デバッグ](#状態検出の挙動デバッグ) 参照。tmux 起動後の設定は `tmux set-environment -g CCM_DEBUG_TRACE <path>` で行う（シェルの `export` では tmux サブプロセスに届かない） |
 | `CCM_SEND_TRACE` | (未設定) | 真値のとき、`ccm send` / `ccm sidekick-send` が行う `tmux send-keys` を全て `$CCM_TMP_DIR/send-trace.log` に追記する。「届いていない」と言われた配送の切り分け用 |
 | `CCM_TRACE_MAX_BYTES` | `104857600`（100 MB） | `CCM_DEBUG_TRACE` ログファイルのサイズ上限。超過時は `{"event":"trace_cap_reached", ...}` の sentinel 行を 1 回だけ書いて以降の追記を停止し、解除忘れでディスクを食い尽くすのを防ぐ |
-| `CCM_TRACE_ONLY_DIFF` | (未設定) | truthy 値を設定すると、`CCM_DEBUG_TRACE` の書き込みを「legacy と event-log の判定が食い違った行」のみに絞る。長時間トレースを小さく保てる。`CCM_USE_EVENT_LOG=off` 時は無効（diff 対象がない） |
-| `CCM_USE_EVENT_LOG` | `auto` | `auto`（デフォルト）は [`derive_state_from_events`](../lib/ccm_activity.py) が non-`None` を返したらその結果を採用、それ以外は legacy `DETECTION_RULES`（[`lib/ccm_rules.py`](../lib/ccm_rules.py)）にフォールバック。`off`（または `0` / `no` / `false`）は診断用キルスイッチで legacy 単独動作（event log の読み取りも行わない）。それ以外の値は `auto` に解決される |
+| `CCM_TRACE_ONLY_DIFF` | (未設定) | truthy 値を設定すると、`CCM_DEBUG_TRACE` の書き込みを、ccm が確定した状態が event-log の導出と違う行（承認ツールの報告が上に重なった場合など）に絞る。長時間トレースを小さく保てる。`CCM_USE_EVENT_LOG=off` 時は比べる event-log の状態がないので、何も書かれない |
+| `CCM_USE_EVENT_LOG` | `auto` | `auto`（デフォルト）は [`derive_state_from_events`](../lib/ccm_activity.py) が non-`None` を返したらその結果を採用、それ以外は legacy `DETECTION_RULES`（[`lib/ccm_rules.py`](../lib/ccm_rules.py)）にフォールバック。`off`（または `0` / `no` / `false` / 空。大文字小文字は問わない）は診断用キルスイッチで、event-log の導出を省く。ターンが未解決のセッションの判定と、承認ツールが報告する待機中の要求は、この場合も働く。それ以外の値は `auto` に解決される |
 
 ### キャッシュ TTL
 
 | 変数 | デフォルト | 用途 |
 |------|-----------|------|
 | `CCM_CACHE_TTL` | `30`（秒） | Git ブランチ / ポートの更新の最短間隔。値はその 4 倍の時間まで表示に残る |
-| `CCM_JSONL_CACHE_TTL` | `30`（秒） | JSONL パス解決キャッシュの寿命 |
+| `CCM_JSONL_CACHE_TTL` | `60`（秒） | JSONL パス解決キャッシュの寿命 |
 
 ### 表示と可観測性
 
@@ -205,7 +205,7 @@ ccmはいくつかのチューニング用環境変数を公開しています�
 | `CCM_ERRORS_LOG_MAX_BYTES` | `1048576`（1 MB） | `$TMPDIR/ccm-$UID/errors.log`（silent-exception ログ）のサイズ上限。上限到達時はアクティブログを `errors.log.1` にローテーションし、新しいログを開始する（ディスク使用量は上限の約 2 倍）。`ccm errors` で表示、`ccm errors --clear` で削除 |
 | `CCM_SESSION_INFO_AGE_DRIFT_SEC` | `10`（秒） | session_info の pid 再利用チェックのドリフト許容秒数。`read_session_info` が `ps` snapshot を渡されたとき、json が記録したプロセスの起動時刻（`procStart`。欠落または解析できなければ `startedAt`）と live プロセスの etime 由来の起動時刻を照合する。許容を超える乖離は「pid が再利用された旧セッションの json」と判断して reject（呼び出し側は legacy fallback へ）。10 秒は通常のクロックドリフト・NTP 補正をカバーする値 |
 | `CCM_STATUS_INTERVAL` | `5`（秒） | tmux `status-interval` の目標値 — ステータスバーの再描画間隔。プラグインはロード時に、現在の設定がこの値より大きい場合のみ引き下げる（引き上げはしない）。shell の `export` ではなく `tmux set-environment -g` でプラグインのロード前に設定 — [ステータス更新間隔](#ステータス更新間隔)参照 |
-| `CCM_RECONCILE_INTERVAL` | `20`（秒） | 定期ステータス更新が**フル実行**する間隔。tmux は `#(ccm inject-status)` を `status-interval` ごとに起動し（秒表示の時計を出していれば毎秒）、フル実行は約24プロセスを要するため、その間の呼び出しはシェルの fork だけに抑えられる。状態変化はこれを待たない — フックが遷移のたびに即時更新を push する。ここで律速されるのはフックが発火しないもの（git ブランチ切替、新しいリスニングポート、stale-BUSY の窓跨ぎ）のみ。`CCM_BUSY_STALE_RELEASE_SEC` より小さく保つこと（その解放はイベントではなく閾値跨ぎで、reconciliation が走るまで誰も再評価しないため） |
+| `CCM_RECONCILE_INTERVAL` | `20`（秒） | 定期ステータス更新が**フル実行**する間隔。tmux は `#(ccm inject-status)` を `status-interval` ごとに起動し（秒表示の時計を出していれば毎秒）、フル実行はいくつものプロセスを起動するため、その間の呼び出しはシェルの fork だけに抑えられる。状態変化はこれを待たない — フックが遷移のたびに即時更新を push する。ここで律速されるのはフックが発火しないもの（git ブランチ切替、新しいリスニングポート、stale-BUSY の窓跨ぎ）のみ。`CCM_BUSY_STALE_RELEASE_SEC` より小さく保つこと（その解放はイベントではなく閾値跨ぎで、reconciliation が走るまで誰も再評価しないため） |
 | `CCM_RESIZE_SETTLE` | `0.4`（秒） | 最後の `client-resized` イベントからステータスバーを再配置するまでの待ち時間。バーのレイアウトは描画時の端末幅で焼き込まれるため、リサイズ後は何かが再描画するまで古い幅のままになる。tmux はドラッグの 1 ステップごとにこのイベントを発火するので、この窓でまとめて 1 回だけ、ドラッグが終わったサイズで描画する。ドラッグ途中で再配置されてしまう場合は大きくする |
 | `CCM_AUTO_EXIT_LOG` | `$CCM_DATA_DIR/state/auto-exit.log` | ccm 自身が終了させたセッションの記録先。Claude Code は auto-exit を `SessionEnd` の reason `prompt_input_exit` として報告するが、これは人間が `/exit` を打った場合とまったく同じ値なので、両者を事後に区別できるのはこのファイルだけ。1 回の終了につき JSON 1 行（時刻・プロジェクト・session id・idle 秒）。`ccm doctor --verbose` が件数を表示 |
 | `CCM_AUTO_EXIT_LOG_MAX_BYTES` | `1048576`（1 MB） | auto-exit ログのサイズ上限。到達時は `auto-exit.log.1` にローテーション。1 終了につき 1 行なので上限到達は事実上ありえず、暴走ループがディスクを埋めないための保険 |
@@ -238,7 +238,7 @@ Claude Code には ccm と機能的に重なる非公開の環境変数がいく
 |-----------------|------------------|
 | `CLAUDE_CODE_EXIT_AFTER_STOP_DELAY` | Stop イベントから指定秒後に Claude Code 自身が exit する。`CCM_IDLE_EXIT_TIMEOUT` と機能が重複するので片方に統一すべき。両方設定すると先に発火した方が勝ち、もう一方は SHELL 状態となったウィンドウで no-op になる |
 | `CLAUDE_CODE_IDLE_THRESHOLD_MINUTES`, `CLAUDE_CODE_IDLE_TOKEN_THRESHOLD` | Claude Code 独自の idle 判定。発火すると SessionEnd hook が走って ccm はウィンドウを SHELL と認識する（競合はしないが意図せぬ auto-exit 経路が増える） |
-| `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS` | Claude Code が SessionEnd hook (ccm の `on-session-end.sh`) に与える実行時間上限。ccm のフックはシグナルファイル 1 つを書くだけなので、どんな値でも余裕で収まる |
+| `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS` | Claude Code が SessionEnd hook (ccm の `on-session-end.sh`) に与える実行時間上限。ccm のフックは、イベントを 1 つ追記し、そのセッションのバックグラウンド作業とサブエージェントの要求の記録を消し、シグナルファイルを 1 つ書く |
 | `CLAUDE_CODE_NO_FLICKER` | ccm 対応済。alternate screen buffer を使うペインのプレビューキャプチャで自動的に `tmux capture-pane -a` にフォールバック |
 | `CLAUDE_CODE_DISABLE_TERMINAL_TITLE` | 競合なし。Claude Code による tmux ウィンドウタイトル書き換えが嫌な場合はシェル rc で `1` に設定するとよい。ccm 側のウィンドウ名 (state アイコン) の命名はどちらの場合も優先される |
 | `DISABLE_UPDATES` | 競合なし。Claude Code のすべての更新経路（手動 `claude update` 含む）をブロックする（`DISABLE_AUTOUPDATER` より厳格）。スナップショットで Claude Code のバージョンを固定したい、セッション途中での予期せぬアップグレードを避けたいユーザー向け |
@@ -260,7 +260,7 @@ tmux set-environment -g CCM_STATUS_INTERVAL 10   # 10秒ごとのポーリング
 
 ### 狭いペイン・長い思考・アニメーション低減
 
-Claude Code のスピナーフッターは、経過時間と思考ヒントの両方が入らない狭さのペインでは経過時間のほうを落とし、思考が 45 秒を超えるとヒントが長くなります（`deep in thought`）。経過時間は ccm がターン稼働中の印として読むものなので、無いときは 0.5 秒離れた 2 枚のキャプチャでスピナー記号が動いたかを見ます。Claude Code のアニメーション低減設定では記号が固定の `●` になり、そのペインには動くものがありません。経過時間も当てになりません。この設定では定期的な更新が止まることがあり、表示されている時間は稼働の証拠になりません（2.1.278 で実測。作業中に 30 秒以上同じ時間のまま。アニメーションありでは毎秒動いていました。ウィンドウのリサイズなど別の再描画が起きれば追いつきます）。ccm は `CCM_SPINNER_STALE_RELEASE_SEC` の間動かない時計を静止とみなすので、この読み取り（画面から読むフォールバック）は、時間が表示されていても、その時間を過ぎると idle になります。こうしたセッションを支えるのはフックで、フックが発火している間はそちらの判断で BUSY を保ちます。フックがセッションを BUSY に保つのはその窓の間だけで、十分長く続いた誤 idle は auto-exit が動く根拠になります。思考が idle timeout より長く続けば、セッションが終了され得ます。auto-exit の設定はグローバルに 1 つ（`@ccm-idle-timeout`、分単位、`0` で無効）です。ペインを広げれば狭いペインの問題は解決しますが、アニメーション低減には効きません（幅に関係なく時間が止まるため）。この場合はフックを入れたままにし、timeout を延ばすか `0` にしてください。
+Claude Code のスピナーフッターは、経過時間と思考ヒントの両方が入らない狭さのペインでは経過時間のほうを落とし、思考が 45 秒を超えるとヒントが長くなります（`deep in thought`）。経過時間は ccm がターン稼働中の印として読むものなので、無いときは、追加で最大 2 回のキャプチャ（既定では 0.5 秒間隔。`CCM_THINKING_HINT_RESAMPLE_SEC`）でスピナー記号が動いたかを見ます。Claude Code のアニメーション低減設定では記号が固定の `●` になり、そのペインには動くものがありません。経過時間も当てになりません。この設定では定期的な更新が止まることがあり、表示されている時間は稼働の証拠になりません（ウィンドウのリサイズなど別の再描画が起きれば追いつきます）。ccm は `CCM_SPINNER_STALE_RELEASE_SEC` の間動かない時計を静止とみなすので、この読み取り（画面から読むフォールバック）は、時間が表示されていても、その時間を過ぎると idle になります。こうしたセッションを支えるのはフックで、フックが発火している間はそちらの判断で BUSY を保ちます。フックがセッションを BUSY に保つのはその窓の間だけで、十分長く続いた誤 idle は auto-exit が動く根拠になります。思考が idle timeout より長く続けば、セッションが終了され得ます。auto-exit の設定はグローバルに 1 つ（`@ccm-idle-timeout`、分単位、`0` で無効）です。ペインを広げれば狭いペインの問題は解決しますが、アニメーション低減には効きません（幅に関係なく時間が止まるため）。この場合はフックを入れたままにし、timeout を延ばすか `0` にしてください。
 
 ### 曖昧幅グリフ
 
@@ -339,7 +339,7 @@ Claude Code 自身が公開している状態 `cli=<状態>/<身元>@<ペイン>
 `CCM_DEBUG_TRACE` の記録にも、同じ値が `cli_status`、`cli_status_ms`、`cli_identity`、
 `cli_pane`、`cli_candidate`、`cli_reason` として入り、理由の根拠（`cli_work_ts` と
 `cli_work_from`、または `cli_clock`）も入ります。`CCM_TRACE_ONLY_DIFF` を設定すると、
-検出の 2 つの経路が一致している行は、候補が違っても記録されません。
+状態が event-log の導出と一致している行は、候補が違っても記録されません。
 
 
 対象には ccm が管理していない tmux のペイン / ウィンドウ / `session:index` も
@@ -359,7 +359,7 @@ Claude Code の session id をキーにして分かれているため、
 プロジェクト名は常に tmux ターゲットより優先されるので、既存のコマンドの意味は
 変わりません。
 
-1 行につき 1 スキャンで、検出コンテキストとマッチしたルール、解決された状態を表示します:
+1 行につき 1 スキャンで、検出コンテキストとマッチしたルール、解決された状態を表示します（ここでは短くしています。上で説明した候補の列がこのあとに続きます）:
 
 ```
 19:48:55  raw=IDLE  prev=IDLE  hook=-,-  pid_age=653  jsonl=6883,end_turn  default[-] → IDLE [WRITE]
@@ -373,30 +373,27 @@ Claude Code の session id をキーにして分かれているため、
 # tmux サーバー側に設定すること。inject-status は tmux のサブプロセス
 # として起動し、サーバー起動時の環境を継承するため、シェル側の export
 # だけでは届きません。
-tmux set-environment -g CCM_DEBUG_TRACE /tmp/ccm-trace.jsonl
+tmux set-environment -g CCM_DEBUG_TRACE "$HOME/ccm-trace.jsonl"
 # status-interval 1 回分待ってから問題を再現。
-# jq で特定ウィンドウや state に絞る：
-jq -c 'select(.target=="0:20")' /tmp/ccm-trace.jsonl | tail -50
-jq -c 'select(.state=="BUSY")' /tmp/ccm-trace.jsonl | tail -20
+# 記録の target はウィンドウの tmux id。出てくる id を一覧にしてから、
+# その 1 つや state で絞る：
+jq -r '.target' "$HOME/ccm-trace.jsonl" | sort -u
+jq -c 'select(.target=="@7")' "$HOME/ccm-trace.jsonl" | tail -50
+jq -c 'select(.state=="BUSY")' "$HOME/ccm-trace.jsonl" | tail -20
 # 作業が終わったら必ず解除 (ファイルが肥大化するため)。
 # 100 MB で自動的に追記停止します (上限は CCM_TRACE_MAX_BYTES で変更可)。
 tmux set-environment -gu CCM_DEBUG_TRACE
 ```
 
-両方のトレーサーは同じフィールドを記録するため、出力は相互に読み替え可能です。`CCM_DEBUG_TRACE` は slow-path (実際に `@ccm_prev_state` に書き込む判断) のみを記録します。statusline fast-path は read-only で書き込みをしないため記録対象外です。
+ライブのトレースは整形した 1 行を表示し、ファイルには 1 スキャンにつき 1 つの JSON レコードが入ります。レコードは同じコンテキストに加えて、ウィンドウの target、session id、個別の時刻を持ちます。`CCM_DEBUG_TRACE` は slow-path (実際に `@ccm_prev_state` に書き込む判断) のみを記録します。statusline fast-path は read-only で書き込みをしないため記録対象外です。
 
-ccmの状態を完全にリセットするには：
-
-```bash
-rm -rf "${TMPDIR:-/tmp}/ccm-$(id -u)"
-tmux source-file ~/.tmux.conf
-```
+1 つのプロジェクトのランタイム状態（フックのシグナルとイベント、キャッシュ、ccm がウィンドウについて覚えている状態）を消すには、`ccm reset <name>` を実行します。別のウィンドウも使っているセッションや、特定できないセッションのフックの記録は残します。会話、動いている Claude、ウィンドウはそのまま残ります。
 
 ## スナップショットの保存点
 
 保存形式 v2 は v1 の `projects` と `name` / `dir` / `auto_start_claude` を維持し、各窓の `restore` に非ズーム時の layout、幅・高さ、窓順序、ズーム、ペインの slot・cwd・役割・agent 種別・ignore 意図、アクティブ slot と主 Claude slot を記録します。layout 内の数値 ID と `layout_id` は保存した配置を対応付けるための値で、再起動後のペイン識別子ではありません。
 
-役割は保存時の観測です。明示的な ignore はプロセスがシェルでも記録します。非 ignore の Claude が一意に観測できた場合だけ主ペインとし、曖昧なら主 slot は null にします。シェルから過去の agent を推測しません。`checkpoint` は収集日時（トップレベル `created`）、単一セッションの範囲、完全収集印、`sealed`、中断したプロジェクトの名前と PERMIT／BUSY の別を持ちます。中断一覧は `prepare-logout` 時に検出を読み直し、通常保存では直近の検出状態を記録します。画面本文、入力途中の文、承認内容、コマンド引数、環境変数、会話 ID は保存しません。cwd とプロジェクト名は保存されます。
+役割は保存時の観測です。明示的な ignore はプロセスがシェルでも記録します。非 ignore の Claude が一意に観測できた場合だけ主ペインとし、曖昧なら主 slot は null にします。シェルから過去の agent を推測しません。`checkpoint` は単一セッションの範囲、完全収集印、`sealed`、中断したプロジェクトの名前と PERMIT／BUSY の別を持ちます。収集日時はトップレベルの `created` です。中断一覧は `prepare-logout` 時に検出を読み直し、通常保存では直近の検出状態を記録します。画面本文、入力途中の文、承認内容、コマンド引数、環境変数、会話 ID は保存しません。cwd とプロジェクト名は保存されます。
 
 全書き込みは共通ロック下で収集し、前後の窓・ペイン一覧を照合します。構成変更・収集失敗・空の状態では既存の保存点を残します。一時ファイルを再読込し、fsync と原子的置換で保存します。保護中は全自動保存経路と手動の `_autosave` 保存・削除を拒否します。`prepare-logout` の再実行は保護した保存点を明示的に置き換え、`--cancel` は内容を残して保護を解除します。構成の保存であり、作業中プロセスの停止や承認の引き継ぎは行いません。
 
@@ -413,7 +410,7 @@ v1 は従来どおり読み、未知の版は窓を変更する前に拒否し�
 
 `.restore-state` は固定の進行記録です。窓の `@ccm_restore_job` と照合し、途中の split が成功して応答だけを失った場合にも、ペイン数・位置・cwd を確かめて続行します。一致しない利用者の変更は上書きしません。元の保存点と予備は全窓の復元が済むまで保持し、自動保存・prepare・削除も抑止します。まだ登録していない窓は `@ccm_restore_pending` で検出・attach・send・auto-exit の対象から外します。各窓はその窓の確認の直後に登録し、登録を始めたことを記録に残します。途中で止まっても、再実行で残りを済ませ、すでに解禁した窓を書き直しません。保留した窓と理由も記録に残り、再実行はその窓だけを扱います。保留が残らなくなった時点で、保存点を再収集して置き換えずに sealed だけを解除します。
 
-`@ccm_restore_managed` は予約に従って起動先を選ぶ窓の印、ペインの `@ccm_restore_role` は role / agent / ignore の予約です。予約は PERMIT/BUSY/IDLE や実行中の ignore 判定には使いません。別の agent を確実に観測した場合は古い予約を読取り可能な新しい予約に更新します。シェルで待つ間は予約を保持します。明示解除した `manual` の役割は agent を観測しても保持し、保存・再復元後も手動の起動・終了を使います。`ccm roles [target] --clear` でこの手動操作用の役割を記録でき、`ccm unignore` は予約の ignore 意図も解除します。ignore した別 Claude の手動起動は最初の hook より前から `CCM_IGNORE=1` を付けてください。
+`@ccm_restore_managed` は予約に従って起動先と終了先を選ぶ窓の印、ペインの `@ccm_restore_role` は role / agent / ignore の予約です。予約は PERMIT/BUSY/IDLE や実行中の ignore 判定には使いません。別の agent を確実に観測した場合は古い予約を読取り可能な新しい予約に更新します。シェルで待つ間は予約を保持します。明示解除した `manual` の役割は agent を観測しても保持し、保存・再復元後も手動の起動・終了を使います。`ccm roles [target] --clear` でこの手動操作用の役割を記録でき、`ccm unignore` は予約の ignore 意図も解除します。ignore した別 Claude の手動起動は最初の hook より前から `CCM_IGNORE=1` を付けてください。
 
 役割オプションの取得に成功し、値が空なら「予約なし」です。新しく分割したペインだけでなく、旧版が予約を削除したペインも該当するため、`ccm roles` は由来を推測せず `reserved`（予約あり）・`no reservation`（予約なし）・`invalid role`（不正）を表示します。予約なしのペインは窓を BLOCKED にしません。Codex など既知の外部エージェントが動いている間は、起動・exit・アイドル時の自動終了の候補から外します。主ペインの予約がなければ、予約なしのシェルは通常のシェル選択、Claude は通常の終了規則に従います。一意な主ペインの予約があれば、起動・終了ともその主ペインだけが対象です。実行中の ignore 印による除外も維持します。予約なしのペインには観測だけで予約を書き込まないため、外部エージェントの終了後はシェルが再び候補になります。外部エージェントが実行中の状態で保存すると、保存点には sidekick として記録します。
 

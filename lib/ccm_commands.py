@@ -547,7 +547,7 @@ def _capture_window_text(session, idx):
 def cmd_capture(args):
     """Capture visible content of a project window."""
     if any(a in ("-h", "--help") for a in args):
-        print("Usage: ccm capture [--copy|-c] <name|#id|window_index>")
+        print("Usage: ccm capture [--copy|-c] <name|window_index>")
         return
     copy_mode = False
     target = ""
@@ -558,7 +558,7 @@ def cmd_capture(args):
             target = arg
 
     if not target:
-        ccm_core.ccm_die("Usage: ccm capture [--copy] <name|#id>")
+        ccm_core.ccm_die("Usage: ccm capture [--copy|-c] <name|window_index>")
 
     session = ccm_core.get_session()
 
@@ -672,7 +672,7 @@ def cmd_stop(target):
     elif target:
         cmd_remove(target)
     else:
-        ccm_core.ccm_die("Usage: ccm stop [--all|<name>]")
+        ccm_core.ccm_die("Usage: ccm stop <name>|--all")
 
 
 def cmd_reset_window():

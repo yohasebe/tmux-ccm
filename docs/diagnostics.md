@@ -6,7 +6,7 @@ See the [user guide](guide.md) for setup and everyday use. This reference covers
 
 ### Claude Code Hooks (Recommended)
 
-`ccm setup-hooks` adds the following hooks to `~/.claude/settings.json`:
+`ccm setup-hooks` adds the following hooks to Claude Code's `settings.json` (`~/.claude/settings.json`, or under `CLAUDE_CONFIG_DIR` when that is set to an absolute path):
 
 | Hook | Signal | Detects |
 |------|--------|---------|
@@ -14,7 +14,7 @@ See the [user guide](guide.md) for setup and everyday use. This reference covers
 | `PreToolUse` | BUSY | Tool execution starting (solves multi-turn detection gap) |
 | `PostToolUse` | BUSY | Tool execution completed — keeps BUSY held across post-permission gaps |
 | `PostToolUseFailure` | BUSY | Tool execution failed |
-| `SubagentStart` / `SubagentStop` | BUSY | Subagent execution start/end (parent agent still working) |
+| `SubagentStart` / `SubagentStop` | BUSY | Subagent execution start/end, when the event comes from the main conversation. An event from a subagent itself is recorded apart and does not write the main conversation's BUSY signal |
 | `PreCompact` / `PostCompact` | BUSY | Context compaction is busy work; the end of a manual one is logged apart, and the window returns to IDLE when the screen is idle and the transcript shows nothing after it but the summary |
 | `Stop` / `StopFailure` | clears BUSY | Claude finished responding (signal file deleted) |
 | `PermissionRequest` | PERMIT | Tool requires user permission |
@@ -27,7 +27,7 @@ See the [user guide](guide.md) for setup and everyday use. This reference covers
 
 `ccm doctor` shows issues, checks that could not be completed, and next steps. If no issues are found in the completed checks, it prints one summary line. Use `ccm doctor --verbose` for normal results, versions, paths, all projects, session IDs, Codex bindings and log counts. Both modes run the same checks and retain diagnostic records.
 
-ccm edits only its own hook entries in `~/.claude/settings.json`. A hook is ccm's when its command is a bare path to one of ccm's hook scripts in this ccm's `hooks/` directory, however the directory is spelled (through a symlink, or in another case on a filesystem that ignores case). Another tool's hooks are left exactly as they are — even one inside the same matcher entry as a ccm hook — and so is every other hook named like a ccm script, including those of a ccm that has since moved or been removed: from the settings alone they cannot be told apart from another tool's. `ccm setup-hooks`, `ccm remove-hooks` and `ccm doctor --verbose` name such hooks (doctor --verbose with the number of entries in each directory), so you can delete them by hand if you know they are left over from an older ccm. When `ccm doctor` can read the settings and finds none of the hooks in this ccm's `hooks/` directory, it says so instead of reporting them as installed. Its installed check does not verify that every event is registered.
+ccm edits only its own hook entries in that `settings.json`. A hook is ccm's when its command is a bare path to one of ccm's hook scripts in this ccm's `hooks/` directory, however the directory is spelled (through a symlink, or in another case on a filesystem that ignores case). Another tool's hooks are left exactly as they are — even one inside the same matcher entry as a ccm hook — and so is every other hook named like a ccm script, including those of a ccm that has since moved or been removed: from the settings alone they cannot be told apart from another tool's. `ccm setup-hooks`, `ccm remove-hooks` and `ccm doctor --verbose` name such hooks (doctor --verbose with the number of entries in each directory), so you can delete them by hand if you know they are left over from an older ccm. When `ccm doctor` can read the settings and finds none of the hooks in this ccm's `hooks/` directory, it says so instead of reporting them as installed. Its installed check does not verify that every event is registered.
 
 ### How each state is detected
 
@@ -63,13 +63,13 @@ Auto-exit still requires 600 s of sustained IDLE by default.
 |-------|--------|---------|
 | **SHELL** | Process check | No `claude` process found among window's child processes |
 | **IGNORED** | Pane option + process check | Every pane hosting `claude` is excluded via `@ccm_ignore` and no visible pane hosts one — ccm deliberately cannot see the window's Claude, so SHELL/DOWN ("Claude is not running") would be a claim without basis. Not a rung of the PERMIT > BUSY > IDLE > SHELL ladder but a visibility verdict, checked before SHELL/DOWN is allowed to stand. Renders `⊘` (dim). `ccm send` is refused and points at `ccm unignore`; auto-exit never acts on it (it only ever acts on IDLE) |
-| **BUSY** | Event log + JSONL stop_reason | Primary: the per-session event log (`hooks/<sessionId>.events.jsonl`, keyed on Claude Code's session UUID) appended by every BUSY-class hook (`UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `SubagentStart`/`Stop`, `PreCompact`/`PostCompact`). `derive_state_from_events` evaluates the tail as a pure function and returns BUSY while the most recent entry is start-class. Hook silence is bridged by JSONL `stop_reason`: a fresh `tool_use` keeps BUSY across the tool-turn Stop boundary; an `end_turn` / `max_tokens` / `stop_sequence` newer than the latest event releases to IDLE within seconds. Claude Code housekeeping records (`system/away_summary`, `turn_duration`, `attachment/task_reminder`, `permission-mode`, `file-history-snapshot`, `last-prompt`) are filtered from JSONL activity so recap and startup housekeeping do not register as fresh activity |
-| **IDLE** | Event log + capture-pane | The event log's most recent entry is end-class (`stop`, `notify_idle`, `notify_permit`-resolved), the input prompt `❯ ` is visible, and no PERMIT footer matches. With hooks disabled the legacy fallback uses process tree + prompt visibility only |
-| **PERMIT** | Hook + capture-pane fallback | Primary: `PermissionRequest` / `PermissionDenied` / `Notification` (permission_prompt) hooks. Fallback: capture-pane match on the modal footer (`Esc to cancel · Tab to amend`, or `Tab to amend · … · Esc to cancel`, for permission dialogs; `Send or clear your message to answer · ctrl+s to stash` above the composer for a dialog that waits for an unsent message; `Enter to confirm · Esc to <verb>` for confirmation modals, including the v2.1.144 `/model` form `Enter to confirm · d to set as default for new sessions · Esc to cancel` where intermediate `· <action key>` segments are tolerated) — catches sessions where hooks have stopped firing Leading adjustment/toggle hints before Enter are supported through an explicit list of verified confirmation forms, including `/autocompact` and `/effort` (`←/→ to adjust`) and `/fast` (`Space to toggle`). The first two were captured on 2.1.280; the available `/fast` form is source-derived and has not been captured live. Unregistered leading hints remain a detection limit. Navigation-only `/permissions` footers, including the form with `Enter to select`, remain outside PERMIT; see [the state-machine reference](state-machine.md) for forms and verification limits. |
+| **BUSY** | Event log + JSONL stop_reason | Primary: the per-session event log (`hooks/<sessionId>.events.jsonl`, keyed on Claude Code's session UUID) appended by the BUSY-class hooks of the main conversation (`UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `SubagentStart`/`Stop`, `PreCompact`/`PostCompact`); a subagent's own events go to a record of their own. `derive_state_from_events` evaluates the tail as a pure function and returns BUSY while the most recent entry is start-class. Hook silence is bridged by JSONL `stop_reason`: a fresh `tool_use` keeps BUSY across the tool-turn Stop boundary; an `end_turn` / `max_tokens` / `stop_sequence` newer than the latest event releases to IDLE within seconds. Claude Code housekeeping records (`system/away_summary`, `turn_duration`, `attachment/task_reminder`, `permission-mode`, `file-history-snapshot`, `last-prompt`) are filtered from JSONL activity so recap and startup housekeeping do not register as fresh activity |
+| **IDLE** | Event log + capture-pane | The event log's most recent entry is end-class (`stop`, `notify_idle`, `notify_permit`-resolved), the input prompt `❯ ` is visible, and no PERMIT footer matches. With hooks disabled the legacy fallback uses the process tree, what the screen shows and the session log (a fresh record of your prompt reads as BUSY) |
+| **PERMIT** | Hook + capture-pane fallback | Primary: `PermissionRequest` / `PermissionDenied` / `Notification` (permission_prompt) hooks, and an approval tool outside the terminal that reports a waiting request (see [state-machine.md](state-machine.md)). Fallback: capture-pane match on the modal footer (`Esc to cancel · Tab to amend`, or `Tab to amend · … · Esc to cancel`, for permission dialogs; `Send or clear your message to answer · ctrl+s to stash` above the composer for a dialog that waits for an unsent message; `Enter to confirm · Esc to <verb>` for confirmation modals, including the v2.1.144 `/model` form `Enter to confirm · d to set as default for new sessions · Esc to cancel` where intermediate `· <action key>` segments are tolerated) — catches sessions where hooks have stopped firing Leading adjustment/toggle hints before Enter are supported through an explicit list of verified confirmation forms, including `/autocompact` and `/effort` (`←/→ to adjust`) and `/fast` (`Space to toggle`). Leading hints outside that list are not recognised. Navigation-only `/permissions` footers, including the form with `Enter to select`, remain outside PERMIT; see [the state-machine reference](state-machine.md) for the forms. |
 | **Completion (`* elapsed`)** | Display layer | Transient marker: shown for 30s after BUSY/PERMIT → IDLE transition, then clears. Asterisk renders green (drawing the eye to the just-completed transition); the elapsed time is dim |
 | **Multi-pane (`[N]`)** | Window inspection | Marker on every renderer (dashboard, status bar, `ccm status`) when a window holds more than one tmux pane (Agent Teams, casual splits, leftover orphan panes). Brackets dim, digit cyan. Lets you spot windows whose aggregated state may belong to a non-active pane. See [Using with Agent Teams](guide.md#using-with-agent-teams) for related details (sliver protection and PERMIT auto-focus) |
-| **Permission mode (`{mode}`)** | Hook payload | Display-only badge from the `permission_mode` field Claude Code attaches to hook payloads; the newest value is shown as the `MODE` column in `ccm status` and a `{mode}` badge after the project name in the dashboard (`{accept}`, `{plan}`, `{auto}`, `{dontAsk}`, `{bypass}`). The everyday `manual` mode is suppressed in the dashboard. `{bypass}` renders in warning color. Modes that auto-resolve dialogs never produce PERMIT — the badge preempts misreading that silence as broken detection. Never consulted by state detection |
-| **Ignored (`⊘`)** | Pane option | Dim `⊘` on the dashboard and `ccm status` row when the window has a `CCM_IGNORE`'d pane — a session ccm deliberately does not track (see [Running a second model as a sidekick](guide.md#running-a-second-model-as-a-sidekick-ccm_ignore)). Present-but-untracked; not a state |
+| **Permission mode (`{mode}`)** | Hook payload | Display-only badge from the `permission_mode` field Claude Code attaches to hook payloads; the newest value is shown as the `MODE` column in `ccm status` and a `{mode}` badge after the project name in the dashboard (`{accept}`, `{plan}`, `{auto}`, `{dontAsk}`, `{bypass}`). The everyday `manual` mode is suppressed in the dashboard. `{bypass}` renders in warning color. A mode that resolves dialogs by itself shows few of them, and the badge says why. Never consulted by state detection |
+| **Ignored (`⊘`)** | Pane option | `⊘` on the dashboard and `ccm status` row (dim, or in the warning colour while that session waits for a permission) when the window has a `CCM_IGNORE`'d pane — a session ccm deliberately does not track (see [Running a second model as a sidekick](guide.md#running-a-second-model-as-a-sidekick-ccm_ignore)). Present-but-untracked; not a state |
 
 ## Troubleshooting
 
@@ -125,7 +125,7 @@ If **all** projects are stuck at the same state (e.g. all BUSY, no longer updati
 ccm errors
 ```
 
-Each line is a previously-swallowed exception with timestamp, scope, and traceback. An empty log (`No silent-caught errors logged.`) means the cycle is healthy. If entries keep accumulating, the most recent traceback identifies the failing call site. `ccm errors --clear` removes both the active log and the rotated `errors.log.1`.
+Each line is a previously-swallowed exception with timestamp, scope, and traceback. `No silent-caught errors logged.` means there is no record to show; for a freeze, compare the state `ccm debug trace` prints with the one the dashboard shows. The trace computes the state in its own loop, so it does not show whether the periodic scan runs. A new record in a `CCM_DEBUG_TRACE` file shows that some full detection pass ran; the record does not say which command ran it. If entries keep accumulating, the most recent traceback identifies the failing call site. `ccm errors --clear` removes both the active log and the rotated `errors.log.1`.
 
 ## Using with agent view (background sessions)
 
@@ -136,7 +136,7 @@ The reader joins two files, both written by the daemon (read-only on the ccm sid
 - `~/.claude/daemon/roster.json` — currently-active workers (pid, sessionId, cwd, cliVersion, dispatch metadata). Sessions are removed from this file after ~1 hour idle (`settled (done)`), matching what `claude agents` itself shows.
 - `~/.claude/jobs/<short>/state.json` — per-session live state (`working` / `blocked` / `done` / `failed` / `stopped`; `needs_input` and `idle` from earlier releases are still read), the ask when blocked (`needs`), tempo, in-flight task counts, and an auto-generated name.
 
-Missing files, malformed JSON, or a daemon-down state all gracefully resolve to "no background sessions" — agent view's absence never crashes the dashboard.
+A missing or unreadable roster reads as "no background sessions"; a session whose own state file is missing is still listed, with the values that could be read, once it has been dispatched. Agent view's absence never crashes the dashboard.
 
 ## Environment Variables
 
@@ -154,21 +154,21 @@ ccm exposes several tuning knobs via environment variables. Defaults are chosen 
 | `CCM_BUSY_STALE_RELEASE_SEC` | `60` (seconds) | Stale-BUSY release: how long a session interrupted with Esc mid-tool (no `Stop` hook, session log frozen at `tool_use`, idle prompt on screen) may stay `BUSY` before ccm defers to IDLE. A flicker-prevention window — the safety net for a genuinely working session with a frozen log (e.g. a long silent build) is `CCM_IDLE_EXIT_TIMEOUT`, which requires 10 minutes of sustained IDLE before auto-exit |
 | `CCM_SPINNER_STALE_RELEASE_SEC` | `30` (seconds) | How long the spinner's elapsed-time footer may stand still before ccm stops believing it marks a running turn. A live footer ticks every second; a frozen frame (session hung after rendering), a transcript line quoting a footer, and a footer under Claude Code's reduced-motion setting are static, and past this window they stop holding the window `BUSY` — which matters because raw `BUSY` has no other release path |
 | `CCM_THINKING_HINT_RESAMPLE_SEC` | `0.5` (seconds) | Gap between the two extra captures ccm takes when a pane's spinner footer shows a thinking hint but no elapsed time (a narrow pane in a long thinking phase). Claude Code animates the spinner glyph on a fixed two-second cosine cycle; two captures half a second apart can still land on the same frame, but captures at half a second and a full second apart cannot both, which is why two are taken. The glyph moving within one pass is what marks the turn as running there, since across passes the poll interval can sit on the animation's period — and so would this interval, if set to a multiple of two seconds. A frozen frame, or the fixed `●` drawn under Claude Code's reduced-motion setting, never differs, and such a pane reads idle |
-| `CCM_IDLE_EXIT_TIMEOUT` | `600` (seconds) | How long a Claude Code session can be IDLE before `x` (exit all) targets it, and how long before auto-exit triggers |
+| `CCM_IDLE_EXIT_TIMEOUT` | `600` (seconds) | How long a Claude Code session can be IDLE before auto-exit ends it. The tmux option `@ccm-idle-timeout` (minutes) takes precedence. The dashboard's `x` (exit all) is a separate, confirmed action that does not wait for it: it tries to exit Claude in the projects its list shows as IDLE, BUSY or PERMIT. Their windows and sidekicks stay open |
 | `CCM_IDLE_PROMPT_GUARD_SEC` | `60` (seconds) | Guard in `on-notification.sh` for the `idle_prompt` Notification: idle_prompt arrives 10–60+ s late (anthropics/claude-code#5186), so a BUSY signal younger than this may have been written by work that started AFTER the notification was generated — deleting it would drop an actively working session to IDLE (and feed auto-exit's kill path). Signals younger than the guard are kept; older ones are cleared as before. Set to `0` to opt out and restore the old always-delete behaviour |
 | `CCM_IGNORE` | unset | Launch-time flag, not a tunable: `CCM_IGNORE=1 claude` starts a session that ccm ignores entirely (see [Running a second model as a sidekick](guide.md#running-a-second-model-as-a-sidekick-ccm_ignore)). Toggle an already-running session with `ccm ignore` / `ccm unignore` instead |
 | `CCM_STARTUP_GRACE_SEC` | `60` (seconds) | Window during which the legacy `startup_transient_raw_busy` rule demotes raw=BUSY to IDLE when no hook signal is present — covers Claude's MCP-loading phase after `claude --continue`, which typically completes in 10–30 s |
-| `CCM_SLIVER_HEIGHT_THRESHOLD` | `4` (rows) | Minimum tmux pane height for a pane to participate in window-state aggregation. Panes shorter than this cannot render Claude's `❯` prompt, so capture-pane–based detection cannot tell them apart from a genuinely BUSY pane. Raise if you have legitimate small Agent Teams panes that should still count; lower (down to 1) to disable the filter entirely |
+| `CCM_SLIVER_HEIGHT_THRESHOLD` | `4` (rows) | Minimum tmux pane height for a pane to participate in window-state aggregation. Panes shorter than this cannot render Claude's `❯` prompt, so capture-pane–based detection cannot tell them apart from a genuinely BUSY pane. Lower it if you have small Agent Teams panes that should still count (down to 1 to disable the filter entirely); raise it to leave out taller panes too |
 | `CCM_HOOK_CMD_TIMEOUT` | `5` (seconds) | Timeout Claude Code applies to each ccm hook invocation, written into the hook entries by `ccm setup-hooks`. The field is in seconds — Claude Code's own default is 60. Earlier versions of ccm wrote `5000`, meaning milliseconds, which Claude Code read as 5000 seconds. On an existing install, `ccm setup-hooks` sets the timeout of ccm's own hook commands to this value and changes nothing else — other tools' hooks, even in the same matcher entry, are left as they are — and `ccm doctor` names an install still carrying the old value. A value you set here is written as given, so one set in milliseconds must be changed to seconds (or unset) before running it |
 | `CCM_SPOOL_TTL_SEC` | `3600` (seconds) | How long a message queued by `ccm send` (store-and-forward) stays deliverable. Past the TTL it moves to `expired/` and shows up in `ccm status` / `ccm doctor` instead of arriving — a stale instruction delivered late executes out of context. See [The spool](guide.md#the-spool-store-and-forward) |
-| `CCM_START_WAIT_SEC` | `10` (seconds) | How long `ccm send --start` polls a SHELL-state target for IDLE after sending `claude --continue`, before refusing the send. Tuned for the two real cases: a normal resume reaches IDLE in 1-5 s, while an auto-`/compact` on a long-session resume can keep BUSY for 10-60+ s — no reasonable wait gets the message through anyway, so refusing at 10 s gives the operator a useful response time. Progress is printed once per second when run interactively so the wait is visible. Raise if your environment routinely needs more |
+| `CCM_START_WAIT_SEC` | `10` (seconds) | How long `ccm send --start` polls a SHELL-state target after sending `claude --continue`, before refusing the send. It waits for the launched pane to be readable with an empty input box and IDLE, held for one second; reading the screen can take the wait past this limit. A resume that compacts a long session first can stay BUSY for longer than any practical wait; the send is then refused. Progress is printed once per second when run interactively so the wait is visible. Raise if your environment routinely needs more |
 
 ### Runtime directories
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `CCM_TMP_DIR` | `${TMPDIR:-/tmp}/ccm-$UID` | Per-user runtime directory: hook signals, notification markers, port/git caches, popup-session marker. Override to isolate a demo / test session from your normal ccm runtime |
-| `CCM_DATA_DIR` | `~/.local/share/ccm` | Snapshot files and other persistent state. Override paired with `CCM_TMP_DIR` for fully isolated environments |
+| `CCM_DATA_DIR` | `$XDG_DATA_HOME/ccm`, or `~/.local/share/ccm` | Snapshot files (unless `CCM_SNAPSHOT_DIR` names another directory) and other persistent state. Override paired with `CCM_TMP_DIR` for fully isolated environments |
 
 ### Canary thresholds
 
@@ -177,7 +177,7 @@ ccm exposes several tuning knobs via environment variables. Defaults are chosen 
 | `CCM_HOOKS_LOG_WARN_BYTES` | `104857600` (100 MB) | Size threshold for the `~/.claude/hooks.log` bloat canary. Claude Code does not rotate this file and bloated logs silently disable hook firing (anthropics/claude-code#16047) |
 | `CCM_SHELL_CLUSTER_COUNT` | `3` | How many transitions into SHELL within the window trigger the cluster-SHELL warning. The warning reports what was seen — Claude left the pane repeatedly — and names the causes that look identical from here (an update relaunching in place, manual exits, unexpected exits); anthropics/claude-code#48069 (macOS silent exit) is offered as one known cause of the last, not as a diagnosis |
 | `CCM_SHELL_CLUSTER_WINDOW` | `600` (seconds) | Time window for counting SHELL transitions |
-| `CCM_ERRORS_BURST_THRESHOLD` | `20` | How many `errors.log` records within the burst window triggers the silent-fail-loop canary. A poll-cycle bug (e.g. an exception fired by every `inject_status` refresh) accumulates roughly 30 records/min, so this threshold reliably distinguishes a runaway loop from one-off noise |
+| `CCM_ERRORS_BURST_THRESHOLD` | `20` | How many `errors.log` records within the burst window triggers the silent-fail-loop canary: this many records or more within `CCM_ERRORS_BURST_WINDOW` |
 | `CCM_HOOK_SILENCE_FRESH` | `90` (seconds) | Opt-in hook-silence canary: how recent a session's transcript activity must be before a lagging hook log counts as silence |
 | `CCM_HOOK_SILENCE_GAP` | `120` (seconds) | How far the hook log must lag that activity before the canary fires |
 | `CCM_HOOK_SILENCE_LOG_INTERVAL` | `600` (seconds) | Minimum gap between logged firings for one project, so a long episode reads as a few lines rather than hundreds |
@@ -191,15 +191,15 @@ ccm exposes several tuning knobs via environment variables. Defaults are chosen 
 | `CCM_DEBUG_TRACE` | (unset) | Path to a JSONL trace file. When set, every slow-path detection scan (`inject-status`, dashboard, `ccm status`) appends a record with the full `DetectionContext`, matched rule, and resolved state. See [Detection-behaviour debugging](#detection-behaviour-debugging). Remember to set it via `tmux set-environment -g`, not shell `export`, so the tmux-spawned subprocesses see it |
 | `CCM_SEND_TRACE` | (unset) | When truthy, appends every `tmux send-keys` call `ccm send` / `ccm sidekick-send` makes to `$CCM_TMP_DIR/send-trace.log`, for diagnosing a delivery a recipient says never arrived |
 | `CCM_TRACE_MAX_BYTES` | `104857600` (100 MB) | Size cap for the `CCM_DEBUG_TRACE` log. Once exceeded, a single `{"event":"trace_cap_reached", ...}` sentinel is written and subsequent appends are skipped, so a forgotten trace cannot fill the disk |
-| `CCM_TRACE_ONLY_DIFF` | (unset) | When set to a truthy value, restricts `CCM_DEBUG_TRACE` writes to rows where the legacy and event-log derivations disagree. Lets long-running traces stay small. No effect when `CCM_USE_EVENT_LOG=off` (no event-log state to diff against) |
-| `CCM_USE_EVENT_LOG` | `auto` | `auto` (default) commits the event-log state when [`derive_state_from_events`](../lib/ccm_activity.py) returns a non-`None` answer; otherwise legacy `DETECTION_RULES` (in [`lib/ccm_rules.py`](../lib/ccm_rules.py)) takes over. `off` (or `0` / `no` / `false`) is the diagnostic kill-switch — legacy-only, no event-log read. Anything else resolves to `auto` |
+| `CCM_TRACE_ONLY_DIFF` | (unset) | When set to a truthy value, restricts `CCM_DEBUG_TRACE` writes to rows where the state ccm settled on differs from the event-log derivation (an approval tool's report laid over it, for instance). Lets long-running traces stay small. With `CCM_USE_EVENT_LOG=off` there is no event-log state to compare, and nothing is written |
+| `CCM_USE_EVENT_LOG` | `auto` | `auto` (default) commits the event-log state when [`derive_state_from_events`](../lib/ccm_activity.py) returns a non-`None` answer; otherwise legacy `DETECTION_RULES` (in [`lib/ccm_rules.py`](../lib/ccm_rules.py)) takes over. `off` (or `0` / `no` / `false` / empty, in any case) is the diagnostic kill-switch: the event-log derivation is skipped. The check for a session whose turn is unresolved and an approval tool's report of a waiting request still apply. Anything else resolves to `auto` |
 
 ### Cache TTLs
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `CCM_CACHE_TTL` | `30` (seconds) | Shortest interval between git branch / port refreshes; a value stays shown for four times as long |
-| `CCM_JSONL_CACHE_TTL` | `30` (seconds) | JSONL path resolution cache lifetime |
+| `CCM_JSONL_CACHE_TTL` | `60` (seconds) | JSONL path resolution cache lifetime |
 
 ### Display and observability
 
@@ -211,7 +211,7 @@ ccm exposes several tuning knobs via environment variables. Defaults are chosen 
 | `CCM_ERRORS_LOG_MAX_BYTES` | `1048576` (1 MB) | Size cap for `$TMPDIR/ccm-$UID/errors.log` (the silent-exception log). At the cap, the active log rotates to `errors.log.1` and a fresh log starts (total disk use ~2 × cap). View with `ccm errors`; clear with `ccm errors --clear` |
 | `CCM_SESSION_INFO_AGE_DRIFT_SEC` | `10` (seconds) | Drift tolerance for the session_info pid-reuse check. When `read_session_info` is given a `ps` snapshot, it cross-checks the process start the json records (`procStart`, or `startedAt` when `procStart` is missing or unreadable) against the live process's etime-derived start time; a discrepancy beyond this tolerance means the json file is from a recycled pid's prior session and is rejected (caller falls through to legacy detection). 10 s comfortably covers normal clock drift / NTP corrections |
 | `CCM_STATUS_INTERVAL` | `5` (seconds) | Target tmux `status-interval` — how often the status bar re-renders. On plugin load, ccm lowers `status-interval` to this value if your current setting is higher (it never raises it). Set via `tmux set-environment -g` before the plugin loads, not shell `export` — see [Status refresh interval](#status-refresh-interval) |
-| `CCM_RECONCILE_INTERVAL` | `20` (seconds) | How often the periodic status pass does a **full** run. tmux fires `#(ccm inject-status)` once per `status-interval` — every second if you show a seconds clock — and a full pass costs ~24 processes, so the invocations in between are rate-limited to a shell fork. State changes do not wait for it: the hooks push an immediate refresh on every transition. This only paces what fires no hook — a git branch switch, a new listening port, a stale-BUSY release crossing its window. Keep it below `CCM_BUSY_STALE_RELEASE_SEC`, since that release is a threshold crossing that nothing re-evaluates until a reconciliation runs |
+| `CCM_RECONCILE_INTERVAL` | `20` (seconds) | How often the periodic status pass does a **full** run. tmux fires `#(ccm inject-status)` once per `status-interval` — every second if you show a seconds clock — and a full pass starts a number of processes, so the invocations in between are rate-limited to a shell fork. State changes do not wait for it: the hooks push an immediate refresh on every transition. This only paces what fires no hook — a git branch switch, a new listening port, a stale-BUSY release crossing its window. Keep it below `CCM_BUSY_STALE_RELEASE_SEC`, since that release is a threshold crossing that nothing re-evaluates until a reconciliation runs |
 | `CCM_RESIZE_SETTLE` | `0.4` (seconds) | How long after the last `client-resized` event ccm waits before re-laying the status bar. The bar's layout is baked from the terminal width at render time, so a resize leaves it laid out for the old width until something re-renders; tmux fires the event for every step of a drag, and this window collapses the burst into one render at the size the drag ended on. Raise it if your terminal emits resize events slowly enough that the bar re-lays mid-drag |
 | `CCM_AUTO_EXIT_LOG` | `$CCM_DATA_DIR/state/auto-exit.log` | Where ccm records the sessions it closed itself. Claude Code reports an auto-exit as `SessionEnd` with reason `prompt_input_exit`, which is exactly what a person typing `/exit` produces — so this file is the only place the two can be told apart afterwards. One JSON record per exit: timestamp, project, session id, idle seconds. `ccm doctor --verbose` shows the count |
 | `CCM_AUTO_EXIT_LOG_MAX_BYTES` | `1048576` (1 MB) | Size cap for the auto-exit log; at the cap it rotates to `auto-exit.log.1`. One record per auto-exit puts the cap decades away — it exists so a pathological loop cannot fill the disk |
@@ -244,7 +244,7 @@ A few undocumented Claude Code env vars overlap with ccm's behavior. If you set 
 |-----------------|----------------------|
 | `CLAUDE_CODE_EXIT_AFTER_STOP_DELAY` | Makes Claude Code exit itself some seconds after a Stop event. This duplicates `CCM_IDLE_EXIT_TIMEOUT` — pick one path. If both are set, whichever fires first wins, and the other becomes a no-op on a SHELL-state window |
 | `CLAUDE_CODE_IDLE_THRESHOLD_MINUTES`, `CLAUDE_CODE_IDLE_TOKEN_THRESHOLD` | Claude Code's own idle detection. When it fires, your SessionEnd hook runs and ccm observes the window transition to SHELL (no conflict, just additional auto-exit paths you may not expect) |
-| `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS` | Upper bound Claude Code gives the SessionEnd hook (ccm's `on-session-end.sh`). ccm's hook is one signal-file write — comfortably within any reasonable value |
+| `CLAUDE_CODE_SESSIONEND_HOOKS_TIMEOUT_MS` | Upper bound Claude Code gives the SessionEnd hook (ccm's `on-session-end.sh`). ccm's hook appends one event, removes the session's background-work and subagent-request records and writes one signal file |
 | `CLAUDE_CODE_NO_FLICKER` | Already handled by ccm. Preview capture falls back to `tmux capture-pane -a` when the pane uses the alternate screen buffer |
 | `CLAUDE_CODE_DISABLE_TERMINAL_TITLE` | No conflict. If you dislike Claude Code rewriting your tmux window title, set this to `1` in your shell rc — ccm's own window naming (state icons) takes precedence either way |
 | `DISABLE_UPDATES` | No conflict. Blocks all Claude Code update paths including manual `claude update` (stricter than `DISABLE_AUTOUPDATER`). Useful if you pin Claude Code versions in snapshots and want to avoid surprise upgrades mid-session |
@@ -266,7 +266,7 @@ Lower values increase CPU usage slightly.
 
 ### Narrow panes, long thinking, reduced motion
 
-Claude Code's spinner footer drops its elapsed time when the pane is too narrow for both the time and the thinking hint, and after 45 seconds of a thinking phase the hint grows (`deep in thought`). The elapsed time is what ccm reads as the sign of a running turn; without it, ccm looks for the spinner glyph moving between two captures half a second apart. With Claude Code's reduced-motion setting the glyph is a fixed `●`, so the pane has nothing that moves. The elapsed time is not dependable there either: its periodic updates can stop, so the displayed time is not evidence of a running turn. Measured against 2.1.278, a reduced-motion footer held the same time for over 30 seconds of real work while the animated one ticked every second; another redraw (a resize, for instance) brings it up to date. ccm treats a clock that has not moved for `CCM_SPINNER_STALE_RELEASE_SEC` as static, so this reading — the pane-reading fallback — goes idle once that window passes, whether or not the footer shows a time. Hooks are the path that carries such a session: while they are firing, the session's state comes from them and stays `BUSY`. Hooks hold the session BUSY only for as long as their own window allows, and a false idle that lasts long enough is the reading auto-exit acts on: a thinking phase outlasting the idle timeout can get the session exited. Auto-exit is one global setting — `@ccm-idle-timeout` in minutes, `0` to turn it off. Widening the pane helps the narrow-pane case, but not reduced motion, where the time stands still at any width: there, keep hooks installed, and raise the timeout or set it to `0`.
+Claude Code's spinner footer drops its elapsed time when the pane is too narrow for both the time and the thinking hint, and after 45 seconds of a thinking phase the hint grows (`deep in thought`). The elapsed time is what ccm reads as the sign of a running turn; without it, ccm looks for the spinner glyph moving across up to two more captures, half a second apart by default (`CCM_THINKING_HINT_RESAMPLE_SEC`). With Claude Code's reduced-motion setting the glyph is a fixed `●`, so the pane has nothing that moves. The elapsed time is not dependable there either: its periodic updates can stop, so the displayed time is not evidence of a running turn. Another redraw (a resize, for instance) brings it up to date. ccm treats a clock that has not moved for `CCM_SPINNER_STALE_RELEASE_SEC` as static, so this reading — the pane-reading fallback — goes idle once that window passes, whether or not the footer shows a time. Hooks are the path that carries such a session: while they are firing, the session's state comes from them and stays `BUSY`. Hooks hold the session BUSY only for as long as their own window allows, and a false idle that lasts long enough is the reading auto-exit acts on: a thinking phase outlasting the idle timeout can get the session exited. Auto-exit is one global setting — `@ccm-idle-timeout` in minutes, `0` to turn it off. Widening the pane helps the narrow-pane case, but not reduced motion, where the time stands still at any width: there, keep hooks installed, and raise the timeout or set it to `0`.
 
 ### Ambiguous glyph width
 
@@ -353,7 +353,7 @@ is the state. The `CCM_DEBUG_TRACE` records carry the same values as
 `cli_status`, `cli_status_ms`, `cli_identity`, `cli_pane`, `cli_candidate`
 and `cli_reason`, with what the reason was decided on (`cli_work_ts` and
 `cli_work_from`, or `cli_clock`). `CCM_TRACE_ONLY_DIFF` leaves out rows
-whose candidate differs unless the detection paths disagree too.
+whose candidate differs unless the state differs from the event-log derivation too.
 
 
 The target can also be a tmux pane, window, or `session:index` that ccm does
@@ -373,7 +373,7 @@ session's events to the one under test. Tracing the pane keeps the observation
 scoped to a single session. A registered project name always wins over a tmux
 target, so existing commands keep their meaning.
 
-Each line shows the full detection context, the rule that matched, and the resolved state:
+Each line shows the detection context, the rule that matched, and the resolved state (shortened here; the candidate columns described above follow):
 
 ```
 19:48:55  raw=IDLE  prev=IDLE  hook=-,-  pid_age=653  jsonl=6883,end_turn  default[-] → IDLE [WRITE]
@@ -387,25 +387,22 @@ The `rule_name[phase]` column shows the matched rule and its session-lifecycle p
 # Set on the tmux SERVER (not just your shell). inject-status runs as
 # a subprocess of tmux and inherits environment from the server at
 # its start — plain `export` in your shell won't reach it.
-tmux set-environment -g CCM_DEBUG_TRACE /tmp/ccm-trace.jsonl
+tmux set-environment -g CCM_DEBUG_TRACE "$HOME/ccm-trace.jsonl"
 # Wait one status-interval tick, then reproduce the event.
-# Slice with jq by window target or state:
-jq -c 'select(.target=="0:20")' /tmp/ccm-trace.jsonl | tail -50
-jq -c 'select(.state=="BUSY")' /tmp/ccm-trace.jsonl | tail -20
+# The target of a record is the window's tmux id. List the ones seen,
+# then slice by one of them or by state:
+jq -r '.target' "$HOME/ccm-trace.jsonl" | sort -u
+jq -c 'select(.target=="@7")' "$HOME/ccm-trace.jsonl" | tail -50
+jq -c 'select(.state=="BUSY")' "$HOME/ccm-trace.jsonl" | tail -20
 # Remove the env var when done — the file grows with every scan.
 # (The log also auto-suspends at 100 MB; override with
 #  CCM_TRACE_MAX_BYTES if you need a larger cap.)
 tmux set-environment -gu CCM_DEBUG_TRACE
 ```
 
-Both tracers record the same fields so output is interchangeable between them. Note that `CCM_DEBUG_TRACE` captures only the slow path (the decisions that actually write `@ccm_prev_state`); the statusline fast path is read-only and not traced.
+The live trace prints a formatted line; the file holds one JSON record per scan with the same context plus the window's target, the session id and the individual timestamps. Note that `CCM_DEBUG_TRACE` captures only the slow path (the decisions that actually write `@ccm_prev_state`); the statusline fast path is read-only and not traced.
 
-To reset ccm state completely:
-
-```bash
-rm -rf "${TMPDIR:-/tmp}/ccm-$(id -u)"
-tmux source-file ~/.tmux.conf
-```
+To clear one project's runtime state (its hook signals and events, caches and the state ccm remembers for the window), run `ccm reset <name>`. Hook records of a session that another window also uses, or that cannot be identified, are kept. The conversation, the running Claude and the window are left as they are.
 
 ## Snapshot checkpoints
 
