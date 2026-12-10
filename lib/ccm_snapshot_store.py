@@ -261,7 +261,9 @@ def _observed_state(w, cache, ps_lines):
     return ccm_detection.resolve_state_from_context(ctx, w['@ccm_dir'])[0]
 
 
-def collect(name, sealed=False):
+def collect(name, sealed=False, seen=None):
+    # With `seen` (a list), the (window id, project) of each window in
+    # the result is added to it.
     every_pane = []
     before = _inventory(every_pane)
     windows, panes = before
@@ -336,10 +338,13 @@ def collect(name, sealed=False):
         raise SnapshotError('Window or pane state changed during capture; retry')
     for pane, raw, agent in observed_roles:
         ccm_roles.reconcile(pane, raw, agent)
-    return validate({'version': 2, 'name': name,
+    data = validate({'version': 2, 'name': name,
                      'created': time.strftime('%Y-%m-%dT%H:%M:%S%z'), 'projects': projects,
                      'checkpoint': {'scope': 'single-session', 'session': windows[0]['session_id'],
                                     'complete': True, 'sealed': sealed, 'interrupted': interrupted}})
+    if seen is not None:
+        seen.extend((w['window_id'], w['@ccm_project']) for w in windows)
+    return data
 
 
 def directory():

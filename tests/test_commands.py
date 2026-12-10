@@ -1224,7 +1224,8 @@ class TestCmdStopAll:
                             lambda *a, **k: ccm_core.tmux_cmd(*a, **k))
 
     @patch("ccm_core.tmux_cmd")
-    @patch("ccm_snapshot.cmd_snapshot_save")
+    @patch("ccm_snapshot.autosave_and",
+           side_effect=lambda then: then("saved", []))
     @patch("ccm_core.list_windows_raw", return_value=[])
     @patch("ccm_core.get_session", return_value="main")
     def test_no_windows_skips_save(self, mock_sess, mock_list, mock_save, mock_tmux):
@@ -1232,7 +1233,8 @@ class TestCmdStopAll:
         mock_save.assert_not_called()
 
     @patch("ccm_core.init_dirs")
-    @patch("ccm_snapshot.cmd_snapshot_save")
+    @patch("ccm_snapshot.autosave_and",
+           side_effect=lambda then: then("saved", [("@7", "proj1"), ("@8", "proj2")]))
     @patch("ccm_core.list_windows_raw",
            return_value=[("1", "w", "proj1", "/dir1", "@7"), ("2", "w", "proj2", "/dir2", "@8")])
     @patch("ccm_core.get_session", return_value="main")
@@ -1250,7 +1252,8 @@ class TestCmdStopAll:
 
     @patch("ccm_core.tmux_cmd")
     @patch("ccm_core.init_dirs")
-    @patch("ccm_snapshot.cmd_snapshot_save")
+    @patch("ccm_snapshot.autosave_and",
+           side_effect=lambda then: then("saved", [("", "proj1"), ("@8", "proj2")]))
     @patch("ccm_core.list_windows_raw",
            return_value=[("1", "w", "proj1", "/dir1", ""), ("2", "w", "proj2", "/dir2", "@8")])
     @patch("ccm_core.get_session", return_value="main")
@@ -1264,7 +1267,8 @@ class TestCmdStopAll:
 
     @patch("ccm_core.tmux_cmd")
     @patch("ccm_core.init_dirs")
-    @patch("ccm_snapshot.cmd_snapshot_save")
+    @patch("ccm_snapshot.autosave_and",
+           side_effect=lambda then: then("saved", [("@7", "proj1"), ("@8", "proj2")]))
     @patch(
         "ccm_core.list_windows_raw",
         return_value=[("1", "session-id", "proj1", "/dir1", "@7"),
@@ -1275,11 +1279,68 @@ class TestCmdStopAll:
         self, mock_sess, mock_list, mock_save, mock_init, mock_tmux
     ):
         ccm_commands.cmd_stop("--all")
-        mock_save.assert_called_once_with("_autosave", quiet=True)
+        mock_save.assert_called_once()
         # By id: closing the first window may renumber the second.
         kill_calls = [c.args for c in mock_tmux.call_args_list if c.args[:1] == ("kill-window",)]
         assert kill_calls == [("kill-window", "-t", "main:@7"),
                               ("kill-window", "-t", "main:@8")]
+
+
+    @patch("ccm_core.tmux_cmd")
+    @patch("ccm_core.init_dirs")
+    @patch("ccm_snapshot.autosave_and", side_effect=OSError("disk full"))
+    @patch("ccm_core.list_windows_raw",
+           return_value=[("1", "w", "proj1", "/dir1", "@7")])
+    @patch("ccm_core.get_session", return_value="main")
+    def test_a_failed_save_closes_no_window(
+        self, mock_sess, mock_list, mock_save, mock_init, mock_tmux
+    ):
+        with ccm_core.raise_on_die(), pytest.raises(ccm_core.CCMError) as err:
+            ccm_commands.cmd_stop("--all")
+        assert "Nothing was stopped" in str(err.value)
+        kills = [c.args for c in mock_tmux.call_args_list if c.args[:1] == ("kill-window",)]
+        assert kills == []
+
+    @pytest.mark.parametrize("outcome,closes", [
+        ("saved", True), ("unchanged", True), ("protected", True),
+        ("paused", False), ("outdated", False), ("empty", False),
+        ("some-new-outcome", False),
+    ])
+    @patch("ccm_core.tmux_cmd")
+    @patch("ccm_core.init_dirs")
+    @patch("ccm_core.list_windows_raw",
+           return_value=[("1", "w", "proj1", "/dir1", "@7")])
+    @patch("ccm_core.get_session", return_value="main")
+    def test_windows_close_only_while_a_snapshot_holds_them(
+        self, mock_sess, mock_list, mock_init, mock_tmux, outcome, closes
+    ):
+        with patch("ccm_snapshot.autosave_and",
+                   side_effect=lambda then: then(outcome, [("@7", "proj1")])):
+            if closes:
+                ccm_commands.cmd_stop("--all")
+            else:
+                with ccm_core.raise_on_die(), pytest.raises(ccm_core.CCMError) as err:
+                    ccm_commands.cmd_stop("--all")
+                assert "Nothing was stopped" in str(err.value)
+        kills = [c.args for c in mock_tmux.call_args_list if c.args[:1] == ("kill-window",)]
+        assert bool(kills) is closes
+
+    @patch("ccm_core.tmux_cmd")
+    @patch("ccm_core.init_dirs")
+    @patch("ccm_core.list_windows_raw",
+           return_value=[("1", "w", "proj1", "/dir1", "@7")])
+    @patch("ccm_core.get_session", return_value="main")
+    def test_an_incomplete_restore_closes_no_window(
+        self, mock_sess, mock_list, mock_init, mock_tmux, monkeypatch
+    ):
+        # Through the real save: it declines while a restore is incomplete.
+        import ccm_restore
+        monkeypatch.setattr(ccm_restore, "paused", lambda: True)
+        with ccm_core.raise_on_die(), pytest.raises(ccm_core.CCMError) as err:
+            ccm_commands.cmd_stop("--all")
+        assert "Restore incomplete" in str(err.value)
+        kills = [c.args for c in mock_tmux.call_args_list if c.args[:1] == ("kill-window",)]
+        assert kills == []
 
 
 class TestDispatcherPassthrough:

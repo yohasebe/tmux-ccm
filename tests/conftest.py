@@ -97,6 +97,10 @@ def isolate_runtime_state(tmp_path, monkeypatch):
     monkeypatch.setattr(ccm_agentview, "DEFAULT_CLAUDE_HOME", claude_home)
     monkeypatch.setattr(ccm_canaries, "CLAUDE_HOOKS_LOG",
                         os.path.join(claude_home, "hooks.log"))
+    # Taking the snapshot lock recovers and tidies the directory it is
+    # in: a test that reaches it must find a directory of its own.
+    import ccm_core
+    monkeypatch.setattr(ccm_core, "CCM_SNAPSHOT_DIR", str(tmp_path / "snapshots"))
     monkeypatch.setenv("CCM_AUTO_EXIT_LOG",
                        str(tmp_path / "state" / "auto-exit.log"))
     monkeypatch.setenv("CCM_AUTO_EXIT_DECLINED_LOG",

@@ -122,7 +122,7 @@ def test_change_during_confirmation_is_not_saved(env, monkeypatch):
     assert contents(env) == before
 
 
-@pytest.mark.parametrize('source', ['periodic', 'lifecycle', 'auto-exit', 'stop', 'manual'])
+@pytest.mark.parametrize('source', ['periodic', 'lifecycle', 'auto-exit', 'manual'])
 def test_every_save_path_respects_seal(env, monkeypatch, source):
     snapshot.cmd_prepare_logout([])
     before = contents(env)
@@ -141,12 +141,137 @@ def test_every_save_path_respects_seal(env, monkeypatch, source):
         monkeypatch.setattr(ccm_commands, 'cmd_add', Mock())
         monkeypatch.setattr(ccm_core, 'project_exists', lambda *a: True)
         snapshot.cmd_snapshot_load('_autosave')
-    else:
-        monkeypatch.setattr(ccm_core, 'get_session', lambda: 'main')
-        monkeypatch.setattr(ccm_core, 'init_dirs', lambda: None)
-        monkeypatch.setattr(ccm_core, 'tmux_cmd', lambda *a, **k: '1\tw\talpha\t/tmp/alpha' if a[0] == 'list-windows' else '')
-        ccm_commands.cmd_stop('--all')
     assert contents(env) == before
+
+
+def _stop_all(monkeypatch, listing, closed, on_capture=None):
+    """Run `ccm stop --all` over these windows, noting in `closed` the
+    window ids it closes."""
+    monkeypatch.setattr(ccm_core, 'get_session', lambda: 'main')
+    monkeypatch.setattr(ccm_core, 'init_dirs', lambda: None)
+    monkeypatch.setattr(ccm_core, 'list_windows_raw', lambda session: [
+        (str(i), 'w', line.split('\t')[2], line.split('\t')[3], f'@{i}')
+        for i, line in enumerate(listing.splitlines(), 1)])
+    inventory = inventory_query(listing)
+
+    def query(command, *args, **kwargs):
+        if command == 'kill-window':
+            closed.append(args[-1])
+            return ''
+        if on_capture:
+            on_capture()
+        return inventory(command, *args, **kwargs)
+    monkeypatch.setattr(ccm_core, 'tmux_query', query)
+    ccm_commands.cmd_stop('--all')
+
+
+def _listing(tmp_path, *names):
+    return '\n'.join(f'{i}\twin\t{name}\t{tmp_path / name}' for i, name in enumerate(names, 1))
+
+
+def test_stop_all_closes_the_windows_a_protected_checkpoint_holds(env, monkeypatch, tmp_path):
+    monkeypatch.setattr(ccm_core, 'tmux_query', inventory_query(_listing(tmp_path, 'alpha')))
+    snapshot.cmd_prepare_logout([])
+    before = contents(env)
+    closed = []
+    _stop_all(monkeypatch, _listing(tmp_path, 'alpha'), closed)
+    assert closed == ['main:@1']
+    assert contents(env) == before
+
+
+def test_stop_all_closes_nothing_when_a_window_was_added_after_protection(env, monkeypatch, tmp_path):
+    monkeypatch.setattr(ccm_core, 'tmux_query', inventory_query(_listing(tmp_path, 'alpha')))
+    snapshot.cmd_prepare_logout([])
+    before = contents(env)
+    closed = []
+    with ccm_core.raise_on_die(), pytest.raises(ccm_core.CCMError) as err:
+        _stop_all(monkeypatch, _listing(tmp_path, 'alpha', 'beta'), closed)
+    assert 'prepare-logout' in str(err.value)
+    assert closed == []
+    assert contents(env) == before
+
+
+def test_stop_all_closes_only_the_windows_it_saved(env, monkeypatch, tmp_path):
+    """A window that became a project after the save was read is not in
+    the snapshot, and is not closed; nor is one that stopped being a
+    project before it."""
+    closed = []
+    inventory = inventory_query(_listing(tmp_path, 'alpha'))
+
+    def query(command, *args, **kwargs):
+        if command == 'kill-window':
+            closed.append(args[-1])
+            return ''
+        return inventory(command, *args, **kwargs)
+    monkeypatch.setattr(ccm_core, 'get_session', lambda: 'main')
+    monkeypatch.setattr(ccm_core, 'init_dirs', lambda: None)
+    # Every other listing names a window the save did not read.
+    monkeypatch.setattr(ccm_core, 'list_windows_raw', lambda session: [
+        ('1', 'w', 'alpha', str(tmp_path / 'alpha'), '@1'),
+        ('2', 'w', 'beta', str(tmp_path / 'beta'), '@2')])
+    monkeypatch.setattr(ccm_core, 'tmux_query', query)
+    ccm_commands.cmd_stop('--all')
+    assert closed == ['main:@1']
+    assert [p['name'] for p in store.read(env / '_autosave.json')['projects']] == ['alpha']
+
+
+def test_stop_all_does_not_call_a_failure_while_closing_a_failed_save(env, monkeypatch, tmp_path):
+    closed = []
+    inventory = inventory_query(_listing(tmp_path, 'alpha', 'beta'))
+
+    def query(command, *args, **kwargs):
+        if command == 'kill-window':
+            closed.append(args[-1])
+            if len(closed) == 2:
+                raise BrokenPipeError('closing')
+            return ''
+        return inventory(command, *args, **kwargs)
+    monkeypatch.setattr(ccm_core, 'get_session', lambda: 'main')
+    monkeypatch.setattr(ccm_core, 'init_dirs', lambda: None)
+    monkeypatch.setattr(ccm_core, 'list_windows_raw', lambda session: [
+        ('1', 'w', 'alpha', str(tmp_path / 'alpha'), '@1'),
+        ('2', 'w', 'beta', str(tmp_path / 'beta'), '@2')])
+    monkeypatch.setattr(ccm_core, 'tmux_query', query)
+    raised = None
+    with ccm_core.raise_on_die():
+        try:
+            ccm_commands.cmd_stop('--all')
+        except Exception as exc:
+            raised = exc
+    assert isinstance(raised, BrokenPipeError)
+    assert closed == ['main:@1', 'main:@2']
+
+
+def test_stop_all_holds_the_snapshot_lock_until_the_windows_are_closed(env, monkeypatch, tmp_path):
+    """No restore can start between the save and the closing: both
+    happen under the lock a restore takes first."""
+    import fcntl
+    held = []
+
+    def lock_is_held():
+        fd = os.open(env / '.snapshot-lock', os.O_RDWR)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            return True
+        finally:
+            os.close(fd)
+        return False
+
+    real_query = ccm_core.tmux_query
+
+    def query(command, *args, **kwargs):
+        if command == 'kill-window':
+            held.append(lock_is_held())
+            return ''
+        return real_query(command, *args, **kwargs)
+    monkeypatch.setattr(ccm_core, 'get_session', lambda: 'main')
+    monkeypatch.setattr(ccm_core, 'init_dirs', lambda: None)
+    monkeypatch.setattr(ccm_core, 'list_windows_raw',
+                        lambda session: [('1', 'w', 'alpha', str(tmp_path / 'alpha'), '@1')])
+    monkeypatch.setattr(ccm_core, 'tmux_query', query)
+    ccm_commands.cmd_stop('--all')
+    assert held == [True]
 
 
 def test_cancel_retains_checkpoint_and_previous(env):

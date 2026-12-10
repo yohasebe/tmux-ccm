@@ -620,34 +620,55 @@ def cmd_stop(target):
     """Stop project window(s)."""
     if target == "--all":
         session = ccm_core.get_session()
-        windows = ccm_core.list_windows_raw(session)
-        if not windows:
+        if not ccm_core.list_windows_raw(session):
             print("No active projects.")
             return
 
-        # Auto-save before stopping. Best-effort: if it fails, warn
-        # the user but proceed with the stop. Silent failure is
-        # explicitly avoided here so users do not believe a snapshot
-        # exists when it does not.
+        # The windows close only while a snapshot holds them: one just
+        # written, one that already held the same content, or the
+        # checkpoint `ccm prepare-logout` sealed, when it still describes
+        # them. A save that failed, or that was not taken, would leave
+        # nothing to restore from. The windows closed are the ones the
+        # snapshot was checked against, not a later listing, and the
+        # snapshot lock keeps out other saves and v2 restores until they
+        # are closed.
         ccm_core.init_dirs()
-        try:
-            saved = ccm_snapshot.cmd_snapshot_save("_autosave", quiet=True)
-            if saved:
+        closing = []
+
+        def close(outcome, saved_windows):
+            if outcome == "paused":
+                ccm_core.ccm_die(
+                    "Restore incomplete, so the windows cannot be saved. Nothing "
+                    "was stopped; continue the restore or run `ccm finish-restore` first.")
+            if outcome == "outdated":
+                ccm_core.ccm_die(
+                    "The protected checkpoint does not hold the windows as they are "
+                    "now. Nothing was stopped; run `ccm prepare-logout` again to save them.")
+            if outcome not in ("saved", "unchanged", "protected"):
+                ccm_core.ccm_die("No project could be saved. Nothing was stopped.")
+            closing.append(True)
+            if outcome == "saved":
                 ccm_core.ccm_info("Auto-saved snapshot: _autosave")
             else:
-                ccm_core.ccm_info("Snapshot unchanged or protected: _autosave")
-        except Exception as exc:
-            ccm_core.ccm_warn(f"Autosave failed: {exc} — proceeding with stop")
+                ccm_core.ccm_info(f"Snapshot {outcome}: _autosave")
+            # By id: closing one window can renumber the ones after it.
+            for wid, project in saved_windows:
+                if not ccm_core.is_window_id(wid):
+                    ccm_core.ccm_warn(f"Not stopped: {project} (its window could not be identified)")
+                    continue
+                if ccm_core.tmux_query("kill-window", "-t", f"{session}:{wid}") is None:
+                    ccm_core.ccm_warn(f"Not stopped: {project} (its window has left the session)")
+                    continue
+                ccm_core.ccm_info(f"Stopped: {project}")
 
-        # By id: closing one window can renumber the ones after it.
-        for _, _, project, _, wid in windows:
-            if not ccm_core.is_window_id(wid):
-                ccm_core.ccm_warn(f"Not stopped: {project} (its window could not be identified)")
-                continue
-            if ccm_core.tmux_query("kill-window", "-t", f"{session}:{wid}") is None:
-                ccm_core.ccm_warn(f"Not stopped: {project} (its window has left the session)")
-                continue
-            ccm_core.ccm_info(f"Stopped: {project}")
+        try:
+            ccm_snapshot.autosave_and(close)
+        except (ccm_snapshot.store.SnapshotError, OSError, ValueError) as exc:
+            if closing:
+                raise
+            ccm_core.ccm_die(
+                f"Autosave failed: {exc}. Nothing was stopped; "
+                "`ccm stop <name>` closes one window without saving first.")
     elif target:
         cmd_remove(target)
     else:

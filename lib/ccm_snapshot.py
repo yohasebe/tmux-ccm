@@ -44,36 +44,73 @@ def cmd_snapshot_save(name="", quiet=False):
             name = input("Snapshot name: ").strip()
         except (EOFError, KeyboardInterrupt):
             return
+    return save_outcome(name, quiet) == "saved"
+
+
+def save_outcome(name, quiet=True):
+    """Save `name` and say how it ended: "saved", "unchanged" (already
+    held the same content), "protected" (a sealed `_autosave` was left
+    as it is), "paused" (a restore is incomplete, nothing was read) or
+    "empty" (there was no project to save)."""
     name = _sanitize_snapshot_name(name)
     # A background autosave during a restore would only wait for the
     # restore's writer lock to learn it may not save; say so at once. The
     # check under the lock below still decides.
     if quiet and ccm_restore.paused():
-        return False
+        return "paused"
     try:
         with store.locked():
-            if ccm_restore.paused():
-                if not quiet:
-                    ccm_core.ccm_warn("Restore incomplete; retry the same snapshot before saving")
-                return False
-            old = store.read(store.directory() / f"{name}.json")
-            if name == "_autosave" and store.sealed(old):
-                if not quiet:
-                    ccm_core.ccm_info("Snapshot protected: _autosave; use ccm prepare-logout --cancel to unseal")
-                return False
-            data = store.collect(name)
-            changed = store.write(name, data)
-    except store.EmptySnapshot as exc:
-        if quiet:
-            return False
-        ccm_core.ccm_die(str(exc))
+            return _save_locked(name, quiet)
     except (store.SnapshotError, OSError, ValueError) as exc:
         if quiet:
             raise
         ccm_core.ccm_die(str(exc))
+
+
+def _save_locked(name, quiet, seen=None):
+    """`save_outcome` for a caller that holds `store.locked()`. With
+    `seen` (a list), the windows that were read are added to it."""
+    if ccm_restore.paused():
+        if not quiet:
+            ccm_core.ccm_warn("Restore incomplete; retry the same snapshot before saving")
+        return "paused"
+    old = store.read(store.directory() / f"{name}.json")
+    if name == "_autosave" and store.sealed(old):
+        if not quiet:
+            ccm_core.ccm_info("Snapshot protected: _autosave; use ccm prepare-logout --cancel to unseal")
+        return "protected"
+    try:
+        data = store.collect(name, seen=seen)
+    except store.EmptySnapshot:
+        if quiet:
+            return "empty"
+        raise
+    changed = store.write(name, data)
     if not quiet:
         ccm_core.ccm_info(f"Snapshot {'saved' if changed else 'unchanged'}: {name}")
-    return changed
+    return "saved" if changed else "unchanged"
+
+
+def autosave_and(then):
+    """Save `_autosave`, then run `then(outcome, windows)` under the
+    same hold on the snapshot lock, which keeps out other saves and v2
+    restores meanwhile. `windows` is the (window id, project) of each
+    window the snapshot was checked against. The outcome is one of
+    `save_outcome`'s, or "outdated": the sealed checkpoint does not
+    describe the project windows as they are now (a window added or
+    changed since `ccm prepare-logout` would not come back)."""
+    with store.locked():
+        windows = []
+        outcome = _save_locked("_autosave", True, windows)
+        if outcome == "protected":
+            old = store.read(store.directory() / "_autosave.json")
+            try:
+                now = store.collect("_autosave", sealed=True, seen=windows)
+            except store.SnapshotError:
+                now = None
+            if now is None or old["projects"] != now["projects"]:
+                outcome = "outdated"
+        return then(outcome, windows)
 
 
 def _confirmation():
