@@ -78,7 +78,7 @@ ccm status
 ```
 STATUS       PROJECT              MODE     BRANCH           PORTS        DIRECTORY
 ------       -------              ----     ------           -----        ---------
-◉ BUSY       my-project           manual   main*            3000         ~/code/my-project
+◉ BUSY       my-project           manual   main             3000         ~/code/my-project
 ● IDLE       another-project      accept   feature-x        -            ~/code/another-project
 ⚠ PERMIT     api-server           manual   main             8080         ~/code/api-server
 ```
@@ -844,12 +844,7 @@ ccm capture --copy my-project       # クリップボードにコピー
 
 ### Git連携
 
-各プロジェクトのgitブランチとdirty状態を表示：
-
-- `main` — クリーンな作業ツリー
-- `main*` — 追跡済みファイルに未コミットの変更あり（ステージ済み・未ステージ含む）
-
-detached HEAD ではブランチを表示しません。ダッシュボード、ツリービュー、`ccm status` で確認できます。
+各プロジェクトのフォルダの git ブランチ（HEAD が指すブランチ）を表示します。detached HEAD ではブランチを表示しません。ダッシュボード、ツリービュー、`ccm status` で確認できます。
 
 ### ポート検出
 

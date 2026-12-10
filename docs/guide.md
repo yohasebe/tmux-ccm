@@ -78,7 +78,7 @@ ccm status
 ```
 STATUS       PROJECT              MODE     BRANCH           PORTS        DIRECTORY
 ------       -------              ----     ------           -----        ---------
-◉ BUSY       my-project           manual   main*            3000         ~/code/my-project
+◉ BUSY       my-project           manual   main             3000         ~/code/my-project
 ● IDLE       another-project      accept   feature-x        -            ~/code/another-project
 ⚠ PERMIT     api-server           manual   main             8080         ~/code/api-server
 ```
@@ -843,12 +843,7 @@ This also makes the sidekick pane readable from Claude itself: running `ccm capt
 
 ### Git integration
 
-ccm shows the git branch and dirty status for each project:
-
-- `main` — clean working tree
-- `main*` — uncommitted changes to tracked files (staged or unstaged)
-
-A detached HEAD shows no branch. This information appears in the dashboard, tree view, and `ccm status`.
+ccm shows the git branch of each project's folder (the one its HEAD points to). A detached HEAD shows no branch. This information appears in the dashboard, tree view, and `ccm status`.
 
 ### Port detection
 

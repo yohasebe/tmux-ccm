@@ -22,6 +22,7 @@ _TIMEOUT = 5
 # use (IANA's dynamic range); agent CLIs open several each. A server
 # someone means to reach listens below.
 _DYNAMIC_PORTS = 49152
+_HEADS = "refs/heads/"
 _GIT_PINS = frozenset((
     "GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR",
     "GIT_OBJECT_DIRECTORY", "GIT_ALTERNATE_OBJECT_DIRECTORIES",
@@ -42,27 +43,18 @@ def _run(argv, env=None):
 
 
 def git_branch(directory):
-    """`main`, `main*` with uncommitted changes to tracked files, or ""
-    outside a repository and on a detached HEAD."""
-    # A variable that pins the repository, work tree or index would
-    # answer for another directory; the rest (search ceilings, config
-    # choices) stay the user's. Without optional locks git does not
-    # rewrite the index, so this read cannot hold up a git command the
-    # user is running.
+    """The branch HEAD points to, or "" outside a repository and on a
+    detached HEAD. Only HEAD is read: nothing in the work tree is
+    examined, so no command a repository's config names is run."""
+    # A variable that pins the repository would answer for another
+    # directory; the rest (search ceilings, config choices) stay the
+    # user's.
     env = {k: v for k, v in os.environ.items() if k not in _GIT_PINS}
-    env["GIT_OPTIONAL_LOCKS"] = "0"
-    out = _run(["git", "-C", directory, "status", "--porcelain=v2",
-                "--branch", "--untracked-files=no"], env=env)
-    branch = ""
-    dirty = False
-    for line in out.splitlines():
-        if line.startswith("# branch.head "):
-            branch = line[len("# branch.head "):].strip()
-        elif line and not line.startswith("#"):
-            dirty = True
-    if not branch or branch == "(detached)":
-        return ""
-    return branch + "*" if dirty else branch
+    # The full name: git's own short form keeps `heads/` when a tag has
+    # the branch's name.
+    ref = _run(["git", "-C", directory, "symbolic-ref", "--quiet", "HEAD"],
+               env=env).strip()
+    return ref[len(_HEADS):] if ref.startswith(_HEADS) else ""
 
 
 def _lsof_fields(out):

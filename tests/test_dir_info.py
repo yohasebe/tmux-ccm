@@ -27,15 +27,12 @@ def _answers(table):
     return run
 
 
-STATUS_CLEAN = "# branch.oid 0123\n# branch.head main\n"
-STATUS_DIRTY = STATUS_CLEAN + "1 .M N... 100644 100644 100644 0 0 lib/x.py\n"
-STATUS_DETACHED = "# branch.oid 0123\n# branch.head (detached)\n"
-
-
 @pytest.mark.parametrize("out,expected", [
-    (STATUS_CLEAN, "main"),
-    (STATUS_DIRTY, "main*"),
-    (STATUS_DETACHED, ""),
+    ("refs/heads/main\n", "main"),
+    ("refs/heads/feature/login\n", "feature/login"),
+    # A branch whose own name starts with `heads/`.
+    ("refs/heads/heads/main\n", "heads/main"),
+    ("refs/remotes/origin/main\n", ""),
     ("", ""),
 ])
 def test_git_branch(monkeypatch, out, expected):
@@ -43,17 +40,20 @@ def test_git_branch(monkeypatch, out, expected):
     assert ccm_dir_info.git_branch("proj") == expected
 
 
-def test_git_branch_reads_without_optional_locks(monkeypatch):
-    run = _answers({"git": STATUS_CLEAN})
+def test_git_branch_reads_only_head(monkeypatch):
+    # `status` and `diff` examine tracked files, which can run a file
+    # monitor or a content filter the repository's config names. The
+    # full ref name is asked for: the short one is `heads/main` when a
+    # tag is also named `main`.
+    run = _answers({"git": "refs/heads/main\n"})
     monkeypatch.setattr(subprocess, "run", run)
     ccm_dir_info.git_branch("proj")
-    argv, kwargs = run.calls[0]
-    assert kwargs["env"]["GIT_OPTIONAL_LOCKS"] == "0"
-    assert "--untracked-files=no" in argv
+    assert [argv for argv, _ in run.calls] == [
+        ["git", "-C", "proj", "symbolic-ref", "--quiet", "HEAD"]]
 
 
 def test_git_branch_ignores_a_repository_pinned_by_the_environment(monkeypatch):
-    run = _answers({"git": STATUS_CLEAN})
+    run = _answers({"git": "refs/heads/main\n"})
     monkeypatch.setattr(subprocess, "run", run)
     monkeypatch.setenv("GIT_DIR", "elsewhere/.git")
     monkeypatch.setenv("GIT_WORK_TREE", "elsewhere")
@@ -64,7 +64,7 @@ def test_git_branch_ignores_a_repository_pinned_by_the_environment(monkeypatch):
 
 
 def test_git_branch_keeps_the_search_and_config_bounds(monkeypatch):
-    run = _answers({"git": STATUS_CLEAN})
+    run = _answers({"git": "refs/heads/main\n"})
     monkeypatch.setattr(subprocess, "run", run)
     monkeypatch.setenv("GIT_CEILING_DIRECTORIES", "above")
     monkeypatch.setenv("GIT_CONFIG_GLOBAL", "chosen.config")
@@ -138,11 +138,11 @@ def test_refresh_writes_what_the_project_list_reads(tmp_path, caches, monkeypatc
     proj.mkdir()
     real = ccm_core.canonical_dir(str(proj))
     monkeypatch.setattr(subprocess, "run", _answers({
-        "git": STATUS_DIRTY,
+        "git": "refs/heads/main\n",
         "lsof": _lsof("p10\nn*:3000\n", f"p10\nn{real}\n"),
     }))
     ccm_dir_info.refresh([str(proj), str(tmp_path / "gone")])
-    assert ccm_core.read_cache_file(str(git), str(proj)) == "main*"
+    assert ccm_core.read_cache_file(str(git), str(proj)) == "main"
     assert ccm_core.read_cache_file(str(port), str(proj)) == "3000"
     assert len(list(git.iterdir())) == 1
 
@@ -186,7 +186,7 @@ def test_a_refresh_leaves_a_running_one_alone(tmp_path, caches, monkeypatch):
     git, _ = caches
     proj = tmp_path / "proj"
     proj.mkdir()
-    monkeypatch.setattr(subprocess, "run", _answers({"git": STATUS_CLEAN}))
+    monkeypatch.setattr(subprocess, "run", _answers({"git": "refs/heads/main\n"}))
     with open(tmp_path / "dir-info.lock", "w") as held:
         fcntl.flock(held, fcntl.LOCK_EX)
         assert ccm_dir_info.refresh([str(proj)]) is False

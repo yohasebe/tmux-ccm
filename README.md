@@ -37,7 +37,7 @@ One **project** = one **folder** = one **tmux window**. A window holds any numbe
 - **Resource Management** — Idle Claude Code sessions auto-exit after 10 minutes to free memory and CPU; auto-restart and resume when you open the project with ccm
 - **Dashboard** — Interactive popup with real-time Claude Code status (BUSY / IDLE / PERMIT)
 - **Tree View** — Hierarchical session/window/pane display with navigation
-- **Git Integration** — Per-project git branch with dirty-state indicator
+- **Git Integration** — Per-project git branch
 - **Port Detection** — Listening ports per project
 - **Snapshots** — Save projects and restore their windows
 - **Cross-Project Messaging** — `ccm send <project> <message>` delivers prompts between projects with state-based safety gating (PERMIT-safe), and queues for later delivery (store-and-forward) when the target is busy
