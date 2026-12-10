@@ -104,6 +104,12 @@ def isolate_runtime_state(tmp_path, monkeypatch):
     # `SPOOL_ROOT` is resolved at import, so the env var alone would
     # not move it — patch the resolved value.
     monkeypatch.setattr(ccm_spool, "SPOOL_ROOT", str(tmp_path / "spool"))
+    # The branch and port refresh is a detached process reading the
+    # directories it is given: no test starts one, or leaves the time
+    # of one in the real runtime directory.
+    import ccm_dir_info
+    monkeypatch.setattr(ccm_dir_info, "_spawn", lambda directories: None)
+    monkeypatch.setattr(ccm_dir_info, "CCM_TMP_DIR", str(tmp_path))
 
 
 @pytest.fixture(autouse=True)

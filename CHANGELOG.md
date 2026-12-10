@@ -30,6 +30,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **A session whose folder trust prompt waited more than 10 seconds is tracked with its hooks.**
 - **The dashboard's `* <elapsed>` marker appears only after a turn finishes**, not when an idle window has new output or you open it.
 - **Permission and confirmation dialogs whose key hints are lower case show as PERMIT** (`enter to confirm · esc to cancel`, Claude Code 2.1.341).
+- **Git branch and listening ports are shown again** in the dashboard, tree view, status bar and `ccm status`. Ports from 49152 up are left out.
 
 ## [0.14.0] - 2026-11-26
 

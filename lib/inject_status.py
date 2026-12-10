@@ -26,6 +26,7 @@ from ccm_core import (
     tmux_cmd,
     tmux_literal,
 )
+import ccm_dir_info
 import ccm_spool
 from ccm_notify import notify
 from ccm_render import (ambiguous_width_declared, display_width,
@@ -694,6 +695,10 @@ def _inject_status_impl(force_fast=False):
 
         # Periodic autosave
         periodic_autosave()
+
+        # Git branch and listening ports, read back from their cache
+        # files by the next project list.
+        ccm_dir_info.refresh_in_background(p.dir for p in projects)
 
         # Spool drain: deliver messages `ccm send` queued while the
         # target was undeliverable. One driver only (this periodic

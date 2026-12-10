@@ -813,7 +813,9 @@ def read_cache_file(cache_dir, directory):
     try:
         if os.path.exists(path):
             age = time.time() - os.path.getmtime(path)
-            if age < CACHE_TTL:
+            # A refresh starts once per CACHE_TTL and takes a moment:
+            # the value it replaces stays readable meanwhile.
+            if age < CACHE_TTL * 4:
                 with open(path, encoding="utf-8") as f:
                     return f.read().strip()
     except OSError:
