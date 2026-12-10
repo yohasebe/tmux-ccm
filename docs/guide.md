@@ -67,7 +67,7 @@ ccm attach 2             # by number
 ```
 
 > [!TIP]
-> When you switch to a project window where Claude Code isn't running, ccm automatically starts it with `claude --continue` — always, for a shell that already exists: that shell may keep its transcripts somewhere ccm cannot see (its own exports are invisible from outside), so ccm never claims it has nothing to resume. Only `ccm add`, whose window ccm creates itself, types plain `claude` for a directory with no conversation yet. There is no fallback chained behind `--continue`: if it cannot resume — there was nothing to resume after all (a project added with auto-start off, say), or its newest conversation was handed to a live background session — its message stays on screen and the pane returns to the shell, so you decide what to open next.
+> When you open a project whose Claude Code isn't running with ccm (`ccm attach`, or Enter in the dashboard or tree view), ccm automatically starts it with `claude --continue` — always, for a shell that already exists: that shell may keep its transcripts somewhere ccm cannot see (its own exports are invisible from outside), so ccm never claims it has nothing to resume. Only `ccm add`, whose window ccm creates itself, types plain `claude` for a directory with no conversation yet. There is no fallback chained behind `--continue`: if it cannot resume — there was nothing to resume after all (a project added with auto-start off, say), or its newest conversation was handed to a live background session — its message stays on screen and the pane returns to the shell, so you decide what to open next.
 
 ### 5. Check status
 
@@ -86,10 +86,10 @@ STATUS       PROJECT              MODE     BRANCH           PORTS        DIRECTO
 The `MODE` column shows each project's Claude Code permission mode
 (`manual` / `accept` / `plan` / `auto` / `dontAsk` / `bypass`), taken from
 the newest hook event. This matters for multi-project work because modes
-that auto-resolve permission dialogs (`auto`, `dontAsk`, `bypass` — and
-`accept` for file operations) never produce a PERMIT state: if a project
-seems to "never ask for permission", check its mode before suspecting
-detection. `bypass` is shown in warning color — every guardrail is off.
+that resolve permission dialogs themselves (`auto`, `dontAsk`, `bypass` — and
+`accept` for file operations) show PERMIT far less often; a refusal in `auto`
+mode and a question from Claude still do. If a project seems to "never ask
+for permission", check its mode before suspecting detection. `bypass` is shown in warning color — every guardrail is off.
 `-` means no mode is known yet (Claude not running, hooks not installed,
 or no hook has fired since startup). The dashboard shows the same
 information as a `{mode}` badge after the project name, omitted for the
@@ -137,7 +137,9 @@ Open with `prefix + Tab`. This is the primary interface for managing projects. Y
 | `t` | Tree | Switch to tree view |
 | `m` / `?` | Menu | Logout preparation, continue restore, checkpoints, reset and Claude exit |
 | `u` | Undelivered messages | Open expired / held records; also available in the menu (`m` / `?`) |
-| `q` / `Esc` | Quit | Close the dashboard |
+| `w` | Sidekick attention | Turn the highlight for a waiting sidekick on or off (see [Sidekick attention](#sidekick-attention-knowing-when-it-needs-you)) |
+| `b` | Background sessions | Show or hide the [background-sessions section](#using-with-agent-view-background-sessions) |
+| `q` / `Esc` / `F1` | Quit | Close the dashboard |
 
 The dashboard refreshes on a hybrid cadence: full state detection runs every 2 seconds, and in between, a lightweight fast tick (4×/second) watches the state channel the Claude Code hooks write to — so a hook-driven change (a permission prompt appearing, a prompt submitted) shows up in ~0.3 seconds rather than waiting out the full poll. The status bar gets the same treatment: on a state transition, the hook re-renders the bar immediately instead of waiting for the next `status-interval` tick. Navigation keys (`↑↓/jk`) respond instantly without waiting for any refresh.
 
@@ -265,7 +267,7 @@ With docking on, `prefix + Tab` (and `@ccm-key-dashboard-noprefix`) opens the da
 
 ## The Tree View
 
-Open with `prefix + T`. Shows the full tmux hierarchy:
+Open with `t` in the dashboard, or with `prefix + T` after setting `@ccm-key-tree "T"`. Shows the full tmux hierarchy:
 
 ![The tree view: sessions, windows and panes; ccm projects carry their state icon and branch, and windows ccm does not manage are listed too](../assets/tree.svg)
 
@@ -307,7 +309,7 @@ hints between panes registered to the same directory.
 ccm send demo "Summarize the last review cycle."
 
 # From a file
-ccm send frontend --file /tmp/brief.md
+ccm send frontend --file ./brief.md
 
 # From a pipe — perfect for wiring up an MCP server (Gmail, GitHub, etc.)
 echo "Please investigate issue #42 in the parser repo" | ccm send parser --stdin -y
@@ -342,7 +344,7 @@ After the submit Enter, ccm checks the input box again. A hold notice, or the su
 
 ### The spool (store-and-forward)
 
-When the target cannot take a message right now, `ccm send` no longer fails by default: the message is written to `$CCM_DATA_DIR/spool/<project>/` and delivered by the periodic status pass once the project reads IDLE again. You get an explicit `Queued for <project>` line with the queue length and a message id — a send that queued is not a send that arrived.
+When the target cannot take a message right now, `ccm send` queues it instead of failing: the message is written to `$CCM_DATA_DIR/spool/<project>/` and delivered by the periodic status pass once the project reads IDLE again. You get an explicit `Queued for <project>` line with the queue length and a message id — a send that queued is not a send that arrived.
 
 Delivery is deliberately conservative:
 
@@ -418,7 +420,7 @@ Targets can be specified by project name, `#<idx>`, or a bare window index.
 
 ### Delivery pane in split windows
 
-The project state is aggregated across all panes of the window, but keystrokes must land in one specific pane. `ccm send` resolves the pane that actually hosts the claude process and types into it directly — even when a plain shell pane happens to be the active (focused) one. If several panes host claude (an Agent Teams split) and the active pane is not one of them, the send is refused as ambiguous: focus the pane that should receive the message, then retry. With `--start` on a SHELL window, Claude is launched in the active pane after verifying its foreground is really a shell (never into an editor or pager).
+The project state is aggregated across all panes of the window, but keystrokes must land in one specific pane. `ccm send` resolves the pane that actually hosts the claude process and types into it directly — even when a plain shell pane happens to be the active (focused) one. If several panes host claude (an Agent Teams split) and the active pane is not one of them, the send is refused as ambiguous: focus the pane that should receive the message, then retry. With `--start` on a SHELL window, Claude is launched in the window's reserved primary pane if it has one; otherwise in the active pane when that is an eligible shell, or in the only eligible shell. With several eligible shells and none of them active, the send is refused. A pane is eligible only when its foreground is really a shell (never an editor or pager).
 
 ## State Detection
 
@@ -466,7 +468,7 @@ The tool creates its directories with mode 0700 and its files with mode 0600, wr
 ### Detection without hooks
 
 Without hooks, ccm falls back to process tree inspection with prompt pattern matching. This means:
-- Text generation (no tool use) appears as IDLE, not BUSY
+- Text generation (no tool use) reads as BUSY from what the screen and the session log show (a moving spinner or elapsed clock, a fresh record of your prompt); with none of these it appears as IDLE
 - Completion detection relies on BUSY→IDLE transition heuristics
 
 ### Which pane answered last (unread mark)
@@ -518,8 +520,9 @@ miss. IDLE stays: the session is alive and waiting for you.
 
 Worth knowing: idle sessions auto-exit after `CCM_IDLE_EXIT_TIMEOUT`, so a
 project you leave alone drops off the bar when its session ends, and returns
-when you attach and Claude restarts. The dashboard and `ccm status` always
-list every project.
+when you attach and Claude restarts. The setting does not change the
+dashboard or `ccm status`. Both list one row per folder; `ccm status --json`
+lists every registered window.
 
 `@ccm-status-line-position left` moves mode 1's entries to the far side of the
 bar, highest priority first, filling the space the blanked window list leaves
@@ -569,7 +572,7 @@ Adds a second status bar line below the main bar, showing all projects including
 | `■` | SHELL | Dark gray |
 
 - Best for: users who want full visibility without losing their status-right
-- Trade-off: uses one extra screen line (auto-expands to more if needed)
+- Trade-off: uses extra screen lines (one gutter row and one to three project lines)
 
 ## Snapshots
 
@@ -606,9 +609,9 @@ Smaller screens scale the layout proportionally; if the panes cannot fit, that w
 
 While a window's panes are being split it keeps the size they were planned for, so a terminal changing size meanwhile (going full screen just after login, say) does not hold it back. Once published, the window follows the terminal again. A window held back keeps that size until Continue restore or Finish restore deals with it, so it does not follow the terminal in the meantime. If tmux cannot release the size of a published window, a last try is made when the restore or Finish restore completes; if that fails too, the output names the window with the `tmux set-option -wu -t <window> window-size` command that releases it.
 
-A successfully read empty role means **no reservation**. This can be a newly split pane or a pane whose reservation an older version removed; `ccm roles` shows `reserved`, `no reservation`, or `invalid role` without guessing its origin. An unreserved pane does not block the window. While a known external agent such as Codex is running there, it is excluded from launch, exit and idle-exit candidates. Without a primary, an unreserved shell follows normal shell selection and an unreserved Claude follows normal exit rules. With a unique primary, only that primary can be launched or exited. Live ignore markers still exclude panes. Observation does not write a reservation into an unreserved pane: after the external agent stops, its shell can be eligible again. Saving a snapshot while the external agent is running records it as a sidekick.
+A successfully read empty role means **no reservation**. `ccm roles` shows `reserved`, `no reservation`, or `invalid role` without guessing its origin. An unreserved pane does not block the window. While a known external agent such as Codex is running there, it is excluded from launch, exit and idle-exit candidates. Without a primary, an unreserved shell follows normal shell selection and an unreserved Claude follows normal exit rules. With a unique primary, only that primary can be launched or exited. Live ignore markers still exclude panes. Observation does not write a reservation into an unreserved pane: after the external agent stops, its shell can be eligible again. Saving a snapshot while the external agent is running records it as a sidekick.
 
-Existing registered windows with matching names and base cwd are retained without changing splits or roles. Overlapping unregistered window names/cwd and missing saved directories stop restoration before creation. Inspect and explicitly register or resolve the overlap, then retry. An unregistered control window in a saved project's cwd also counts as a conflict.
+Existing registered windows with matching names and base cwd are retained without changing splits or roles. A project whose saved directory is missing, or that overlaps an unregistered window's name or cwd, is held back while the others are restored. Inspect and explicitly register or resolve the overlap, then continue the restore. An unregistered control window in a saved project's cwd also counts as a conflict.
 
 Each window is published (named, registered and released for Claude) as soon as its own checks pass, so a problem with one project never keeps the others from starting. A window that cannot be restored now (its directory is missing, it conflicts with another window, its shell startup does not settle, or it was moved, linked or changed outside the restore) is held back and named with the reason; the rest are restored. While any window is held back, the restore is incomplete: the checkpoint stays protected and autosave paused, so the windows not yet restored are not dropped from it. The dashboard shows `Restore incomplete: N window(s) need attention`. Resolve the cause and rerun the same `ccm start <name>` (or Menu → Continue restore) to retry only the windows held back; windows already published are yours and are not changed again. A problem that is not one window's (the session is gone, tmux or the process list cannot be read, the progress record cannot be saved) still stops the whole restore, and windows published before it stay as they are.
 
@@ -638,7 +641,7 @@ ccm finish-restore -y          # --yes: no confirmation
 
 When windows stay held back and cannot be fixed now (a project directory was deleted, say), `ccm finish-restore` ends the restore with the projects restored so far. It names the projects that will no longer be restored and asks first. For `_autosave` it then keeps the full checkpoint as `_autosave-held-back-<id>` (one per restore, never replacing an earlier one; restore it later with `ccm start _autosave-held-back-<id>`), removes ccm's restore marks from the held-back windows it created (their shells keep running as plain tmux windows), and saves the projects in use as `_autosave`; with no project in use, `_autosave` is removed instead, so the abandoned checkpoint is not restored at the next start. A named snapshot is left unchanged, and loading it again restores all its projects. Finally the restore is released. If `_autosave` is also protected for logout, autosave stays paused until `ccm prepare-logout --cancel`, and the command says so. Each step is recorded first, so if it stops part way, running it again completes it without asking again; the dashboard then shows `Finishing the restore stopped part way`. Non-interactive use requires `-y`.
 
-Windows and agents keep running after protection. Run prepare again after configuration changes. Protection survives logout and is released automatically only after a complete restore. Prepare/cancel refuse while restoration is incomplete; finish the same snapshot restore first. `ccm stop --all` closes windows even if saving fails, so confirm a successful prepare first when you need a confirmed save.
+Windows and agents keep running after protection. Run prepare again after configuration changes. Protection survives logout and is released automatically only after a complete restore. Prepare/cancel refuse while restoration is incomplete; finish the same snapshot restore first. `ccm stop --all` saves first and closes no window if the save fails. A protected checkpoint is left as it is, and no window closes when it does not hold the windows as they are now.
 
 #### Auto-restore on tmux start
 
@@ -715,8 +718,9 @@ ccm status --json self        # the window this command runs in
   estimate of when the oldest recorded background task started (epoch
   seconds), taken from the transcript or from the Stop that reported it.
   It is `null` when `bg` is false or the tasks are not known.
-- `completed_at` is when the last turn completed (epoch seconds), `null`
-  when none has.
+- `completed_at` is the window's completion mark (epoch seconds): set when
+  a turn completes, and `null` again once the window leaves IDLE or you
+  attach to it.
 - `hooks.configured` is `null` when the settings cannot be read.
 - Each `sidekicks` entry is a sidekick pane of the window:
   - `state` is `PERMIT`, `BUSY` or `IDLE`, or `null` when ccm cannot
@@ -773,7 +777,7 @@ ccm sidekick-send --json "Please review request-12.md"
 - `enter_sent` is `false` when `Enter` was not tried, `true` when tmux took
   it, and `null` when it was tried and the result is unknown. `true` does
   not mean the sidekick accepted the message.
-- The exit code stays as before: 0 for `attempted_seen` and
+- The exit code is 0 for `attempted_seen` and
   `attempted_unchecked`, 1 otherwise. Neither proves delivery: check with
   `ccm capture` before resending, and never resend on an `outcome` alone.
 - `--json` counts only as a flag: after `--` it is part of the message, and
@@ -826,14 +830,14 @@ Or from the dashboard: press `p` to preview, then `c` to copy. In a split window
 === end ===
 ```
 
-Single-pane windows print exactly as before, with no headers. Panes hidden with `CCM_IGNORE` **are** included and marked `(ignored)` — hiding a pane means ccm does not track or type into it, not that it disappears from a capture you explicitly asked for.
+Single-pane windows print without per-pane headers. Every capture is framed by a `=== ccm capture: … ===` line and an `=== end ===` line; `--copy` copies the content alone. Panes hidden with `CCM_IGNORE` **are** included and marked `(ignored)` — hiding a pane means ccm does not track or type into it, not that it disappears from a capture you explicitly asked for.
 
 This also makes the sidekick pane readable from Claude itself: running `ccm capture <this project>` from one pane shows what the other agent in the same window is doing, which is useful when you run a second agent CLI alongside Claude.
 
 > [!IMPORTANT]
 > A project's **state** describes its Claude pane — not a second agent sharing the window. ccm tracks Claude sessions; a pane running some other agent CLI has no Claude in it and contributes nothing to the state.
 >
-> So a Claude session must not read its own project's state to decide whether the agent beside it is free. While it is the one asking, the state it reads is its own, and a session running a command is BUSY by definition — which looks like "the other agent is busy" when nothing of the sort is true. Judge a sidekick pane only from its captured content.
+> So a Claude session must not read its own project's state to decide whether the agent beside it is free. While it is the one asking, the state it reads is its own, and a session running a command is BUSY by definition — which looks like "the other agent is busy" when nothing of the sort is true. Judge a sidekick pane from its captured content, or from its entry under `sidekicks` in `ccm status --json`.
 >
 > For the same reason `ccm send <this project>` refuses outright: delivery resolves to the Claude pane, which is the caller itself.
 
@@ -842,9 +846,9 @@ This also makes the sidekick pane readable from Claude itself: running `ccm capt
 ccm shows the git branch and dirty status for each project:
 
 - `main` — clean working tree
-- `main*` — uncommitted changes (staged or unstaged)
+- `main*` — uncommitted changes to tracked files (staged or unstaged)
 
-This information appears in the dashboard, tree view, and `ccm status`.
+A detached HEAD shows no branch. This information appears in the dashboard, tree view, and `ccm status`.
 
 ### Port detection
 
@@ -854,7 +858,7 @@ ccm detects TCP ports that processes in your project directory are listening on.
  my-app:◉ [:3000]    api:● [:8080,8443]
 ```
 
-Port detection results are cached for 30 seconds to minimize overhead.
+Branch and ports are refreshed in the background, no more often than every `CCM_CACHE_TTL` seconds (30 by default), so a change takes a moment to appear. A value is shown for up to four times that long after its last refresh. Ports from 49152 up, which systems hand out for temporary use, are left out. Port detection needs `lsof`.
 
 ### Turn off `←` opening the agent list
 
@@ -952,7 +956,7 @@ When you run Agent Teams inside a ccm-managed project window, ccm's state detect
 
 This means ccm's dashboard and status bar give you visibility into Agent Teams activity without any extra configuration. Multi-pane windows additionally carry a `[N]` marker (brackets dim, digit cyan) immediately after the project name in every renderer, so you can spot which projects have parallel teammates at a glance.
 
-**Sliver protection.** Panes shorter than `SLIVER_HEIGHT_THRESHOLD` (4 rows by default — see Environment Variables below) are excluded from state aggregation. Tiny pseudo-panes — typically a leftover 1-row strip from an earlier split — cannot render Claude's `❯` prompt, so capture-pane–based detection cannot tell them apart from a busy pane and they false-read BUSY. Excluding them prevents an invisible sliver from infecting the whole window's reported state. If you have a legitimate small Agent Teams pane and want it to count, raise the threshold via `CCM_SLIVER_HEIGHT_THRESHOLD`.
+**Sliver protection.** Panes shorter than `SLIVER_HEIGHT_THRESHOLD` (4 rows by default — see Environment Variables below) are excluded from state aggregation. Tiny pseudo-panes — typically a leftover 1-row strip from an earlier split — cannot render Claude's `❯` prompt, so capture-pane–based detection cannot tell them apart from a busy pane and they false-read BUSY. Excluding them prevents an invisible sliver from infecting the whole window's reported state. A pane counts when its height is at least the threshold; if you have a legitimate small Agent Teams pane and want it to count, lower the threshold via `CCM_SLIVER_HEIGHT_THRESHOLD` to that pane's height or less. When every pane ccm considers in a window is below the threshold, all of them count.
 
 **Auto-focus on attach.** When you attach to a window via ccm (dashboard or `ccm attach`), if any teammate pane is waiting on a permission modal (`⚠ PERMIT`) and the active pane is not, ccm automatically switches focus to the PERMIT pane. Saves a manual `prefix + arrow` after every attach to a project that needs your input. PERMIT only — BUSY teammates are interesting to monitor but do not require user input, so focus is not stolen. When no Claude pane waits but a sidekick does (the `▸ <name> ⚠` badge), the sidekick pane gets the focus instead, whether Claude is idle or busy; a waiting Claude pane still comes first, and `w` / `@ccm-sidekick-attention off` leaves the focus alone.
 
@@ -985,7 +989,7 @@ claude --continue
 CCM_IGNORE=1 claude
 ```
 
-An ignored session is dropped from window-state aggregation, session tracking, `ccm send` delivery, and idle auto-exit, and its hooks fire no signals, events, or desktop notifications. The window's state, badges, and `ccm send` routing therefore reflect only your main session. A dim `⊘` on the dashboard / `ccm status` row reminds you a hidden sidekick is running. (The sidekick can be a different model, if you point `claude` at another Anthropic-compatible endpoint via `ANTHROPIC_BASE_URL` — ccm treats it the same either way.)
+An ignored session is dropped from window-state aggregation, session tracking, `ccm send` delivery, and idle auto-exit, and its hooks write none of the project's signals or events and send none of its desktop notifications. The window's state, badges, and `ccm send` routing therefore reflect only your main session. With [sidekick attention](#sidekick-attention-knowing-when-it-needs-you) on, an ignored session that waits for permission is still announced, as a sidekick. A dim `⊘` on the dashboard / `ccm status` row reminds you a hidden sidekick is running. (The sidekick can be a different model, if you point `claude` at another Anthropic-compatible endpoint via `ANTHROPIC_BASE_URL` — ccm treats it the same either way.)
 
 You can also toggle it on an already-running session:
 
@@ -998,7 +1002,7 @@ ccm unignore <project>  # restore a project
 
 or press `i` on a project in the dashboard.
 
-**If you forget.** Nothing goes wrong silently. A window with two visible Claude sessions aggregates both, and `ccm send` refuses to guess between them rather than typing into the wrong conversation — the refusal points back at `CCM_IGNORE` and the `i` key. `ccm doctor --verbose` also lists such windows under *multi-claude windows*. Neither is phrased as a warning, because the same window shape is a normal Agent Teams split, where both sessions must stay visible so that either one's PERMIT reaches you. They name both readings and leave the choice where it belongs.
+**If you forget.** Nothing goes wrong silently. A window with two visible Claude sessions aggregates both. `ccm send` goes to the one whose pane has the focus; when neither does, it refuses to guess rather than typing into the wrong conversation — the refusal points back at `CCM_IGNORE` and the `i` key. `ccm doctor --verbose` also lists such windows under *multi-claude windows*. Neither is phrased as a warning, because the same window shape is a normal Agent Teams split, where both sessions must stay visible so that either one's PERMIT reaches you. They name both readings and leave the choice where it belongs.
 
 **Make the ignore visible on the pane itself** (optional): ccm sets a `⊘ ccm-ignored` pane title, which tmux shows only if you enable pane borders. Opt in with `tmux set -g @ccm-ignore-pane-border on` — ccm then turns on `pane-border-status` when a session is ignored (a global tmux change, so it happens only with this explicit opt-in). Without it, the dashboard `⊘` remains the cue.
 
@@ -1006,9 +1010,9 @@ or press `i` on a project in the dashboard.
 
 ## Relaying with a second agent CLI
 
-![How ccm sees a window with a sidekick: the Claude Code pane is tracked and its state becomes the window's, while a second agent CLI in a split pane gets only a presence badge. The two exchange messages directly — the sidekick reports back with ccm send, and Claude messages it with ccm sidekick-send after checking it with ccm capture.](../assets/sidekick-model.svg)
+![How ccm sees a window with a sidekick: the Claude Code pane is tracked and its state becomes the window's, while a second agent CLI in a split pane gets a badge of its own. The two exchange messages directly — the sidekick reports back with ccm send, and Claude messages it with ccm sidekick-send after checking it with ccm capture.](../assets/sidekick-model.svg)
 
-You can run an agent CLI other than Claude Code in a split pane of a project window and let the two agents exchange messages without a human relaying text. ccm stays Claude-centric: it only shows a dim `▸ <name>` presence badge when a known external agent CLI runs in a pane (display only — it does not track that agent's state), and `ccm capture` shows every pane so either side can read the other.
+You can run an agent CLI other than Claude Code in a split pane of a project window and let the two agents exchange messages without a human relaying text. ccm stays Claude-centric: the window's state comes from Claude alone. A known external agent CLI in a pane gets a `▸ <name>` badge, which for supported agents also shows whether it is waiting for you or working, and `ccm capture` shows every pane so either side can read the other.
 
 The conventions that make the relay work:
 
@@ -1029,7 +1033,7 @@ The conventions that make the relay work:
   glance the procedure always asked for.
 
 - **A sidekick answers to its own window.** `ccm send` reaches a project's *Claude* — never a sidekick, which is dropped from delivery precisely so it cannot intercept one. `ccm sidekick-send` holds the same boundary from the other side: it only ever targets the sidekick sharing the caller's window, and it verifies the pane's directory belongs to the project before typing. When you want something from another project's sidekick, ask that project's Claude to relay it — that session knows whether its peer is idle and which keys its TUI takes, and it stays aware of what its own sidekick is doing. Reach in from elsewhere (raw `tmux send-keys` across windows) and two senders can land in one composer, interleaved into a single garbled prompt.
-- **Report, don't poll**: neither side can observe the other's progress. When you finish a request, report back with `ccm send` — the reply arrives as a new turn on its own.
+- **Report, don't poll**: neither side can observe the other's progress. When you finish a request, report back the way the requester asked: with `ccm send`, where the reply arrives as a new turn on its own, or through the automatic completion notice (see [Completion reporting](#sidekick-completion-v1)) — not both.
 - **Long results**: write them to a file and send a one-line pointer; this also sidesteps the differing newline keys.
 
 `ccm setup-claude-md` writes these conventions into `~/.claude/CLAUDE.md` so every Claude session knows them; putting the equivalent in the other CLI's own instructions file completes the loop.
@@ -1054,7 +1058,7 @@ Toggle it with `w` in the dashboard, or persistently with `tmux set -g @ccm-side
 **A second Claude Code needs no installer at all.** An ignored Claude (`CCM_IGNORE=1 claude`, the documented Claude-as-sidekick arrangement) already runs ccm's hooks — they were just exiting silently. Its permission events now route to the same attention channel: the `⊘` marker turns PERMIT-yellow while the hidden Claude waits, and dims again when the dialog is answered. The ignore contract is unchanged — the session still contributes nothing to window state, `ccm send` delivery, or auto-exit. One honest caveat: Claude Code has no resolution event (its `PermissionResult` gap), so the wait is closed by the *next* hook activity — an approved tool fires `PostToolUse`, a denial's feedback round ends in `Stop` — which covers everything except a dialog dismissed with Esc followed by pure silence, where the marker ages out on its TTL instead.
 
 > [!NOTE]
-> Support for non-Claude agents is **exploratory**, and `ccm setup-sidekick-hooks` is deliberately absent from the CLI table for now. Each vendor's hook contract is young and still moving — measuring three of them turned up an undocumented event type, a platform-suffixed binary name, and a product whose hooks load but never fire. Expect this section to change; the Claude-sidekick path above depends on none of it.
+> Support for non-Claude agents is **exploratory**: each vendor's hook contract is young and still moving. The Claude-sidekick path above depends on none of it.
 
 Installable for **Kimi Code** and **Grok Build**, both verified against a running pane, and for **Codex** (described below). Kimi is the precise one — its hook set has `PermissionRequest` *and* `PermissionResult`, so waits open and close exactly. Grok has neither: its permission wait arrives as `Notification` with `notificationType: "permission_prompt"`, carries no tool details (the summary falls back to Grok's own "Tool permission requested"), and closes on the next activity event.
 
@@ -1094,7 +1098,9 @@ It does not edit trust records or `config.toml`. New or changed hooks need the
 user's trust review; installation alone does not establish that they run.
 Removal disables loaded ccm hooks and cancels pending notices; restart/review
 Codex as appropriate. Reinstalling restores the adapter; window preferences
-remain as configured. Refresh `ccm setup-claude-md` for the recipient guidance.
+remain as configured. `ccm setup-claude-md` adds the recipient guidance when it is
+not there yet; to replace a section already installed, run `ccm remove-claude-md`
+and then `ccm setup-claude-md` (keep a copy of anything you edited inside it).
 
 Only the hook payload's cwd identifies the project: exactly one registered
 window must contain it, and that window must host exactly one Codex pane.
@@ -1233,7 +1239,7 @@ The section appears below the project list and lists each active worker with its
 
 Navigate to a bg row with `↑/↓` (selection moves seamlessly between projects and bg) and press `Enter`. ccm opens a new tmux window in the current session and runs `claude attach <short>` into it. The window's working directory matches the bg session when available, and its name is `bg-<short>` so it's easy to find with `prefix + w` (choose-tree). The window is also tagged with the session's short id (`@ccm_bg_short`), so pressing `Enter` on the same row again switches to that window instead of opening another one — every extra `claude attach` is another client drawing the same conversation, and enough of them garble it. The tag is what is matched, not the name, and only while the window still hosts claude; once the attach has ended, the next `Enter` opens a fresh window. If two such windows are live, or ccm cannot tell (the window list, the process table, or a window's panes could not be read), no window is opened and the message says why. Only the current tmux session is searched.
 
-The new window is **not** registered as a ccm project — it has no `@ccm_project` / `@ccm_dir` tags, so ccm's `auto_start_claude` never races your attach with a `claude --continue` injection. This is the structural workaround for the attach/auto-start conflict; without it, attaching to a bg session from inside a ccm window would deliver `claude attach <short>` as a user message to the already-running `claude --continue` instead of as a shell command. Close the window with `prefix + &` after you detach from claude.
+The new window is **not** registered as a ccm project — it has no `@ccm_project` / `@ccm_dir` tags, so auto-start does not act on it. Close the window with `prefix + &` after you detach from claude.
 
 ### Lifecycle stays with `claude`
 
@@ -1304,7 +1310,7 @@ See the [diagnostics reference](diagnostics.md#interactions-with-claude-codes-ow
 
 ### tmux-resurrect / tmux-continuum
 
-ccm's window options (`@ccm_project`, `@ccm_dir`) are not preserved by session restoration plugins. Do not restore the same environment with both tmux-resurrect and ccm. If windows that ccm does not manage share a project's name or directory, `ccm start` stops before creating anything; close those windows or register them with `ccm register`, then run it again.
+ccm's window options (`@ccm_project`, `@ccm_dir`) are not preserved by session restoration plugins. Do not restore the same environment with both tmux-resurrect and ccm. If windows that ccm does not manage share a project's name or directory, `ccm start` holds that project back and restores the others; close those windows or register them with `ccm register`, then run it again to continue.
 
 ### Status refresh interval
 
@@ -1353,7 +1359,7 @@ In these cases, run `ccm start _autosave` to restore your previous workspace. Ti
 
 ### What is the difference between `ccm start` and `ccm snapshot load`?
 
-They are identical. `ccm start <name>` is a short alias for `ccm snapshot load <name>`. Similarly, `ccm stop --all` is the counterpart that saves an `_autosave` snapshot and closes all project windows.
+They are identical. `ccm start <name>` is a short alias for `ccm snapshot load <name>`. Similarly, `ccm stop --all` is the counterpart: it saves an `_autosave` snapshot and then closes this session's project windows. If the save fails, or a protected checkpoint does not hold the current windows, no window closes.
 
 ### Do I need to set up Claude Code before using ccm?
 
@@ -1365,7 +1371,7 @@ ccm manages projects as windows within a single tmux session. The dashboard and 
 
 ### Can I view two projects side by side?
 
-ccm manages one project per tmux window, so tmux pane splitting is not recommended — running two Claude Code instances in the same window interferes with state detection and hook signals.
+ccm manages one project per tmux window. Two Claude Code panes in one window are read as one project: their states aggregate into the window's, and `ccm send` goes to the focused one (see [Agent Teams integration](#using-with-agent-teams)). For two independent projects, give each its own window.
 
 **Recommended approach:** Open a separate terminal window (e.g., a new Ghostty window) **without tmux**, navigate to the project directory, and start Claude Code directly:
 
@@ -1374,13 +1380,13 @@ cd ~/code/other-project
 claude --continue
 ```
 
-This gives you a fully independent Claude Code session alongside your ccm-managed projects. Both sessions can work on the same project directory without conflict.
+This gives you a fully independent Claude Code session alongside your ccm-managed projects.
 
-**Syncing back to ccm:** When you finish working in the separate window, the ccm-managed session will catch up automatically — idle auto-exit closes the stale session after 10 minutes, and switching to that window restarts Claude Code with `--continue`, loading the latest conversation. For immediate catch-up, type `/exit` in the ccm window and switch away then back.
+**Syncing back to ccm:** When you finish working in the separate window, the ccm-managed session will catch up automatically — idle auto-exit closes the stale session after 10 minutes unless you are looking at its window, and opening the project with ccm (`ccm attach` or the dashboard) restarts Claude Code with `--continue`, loading the latest conversation. For immediate catch-up, type `/exit` in the ccm window and open the project again from the dashboard.
 
 ### How should I stop Claude Code in a project?
 
-Use `/exit` in the Claude Code prompt. This exits Claude Code but **keeps the tmux window and project registration**. The project shows as SHELL state and auto-restarts when you switch to it.
+Use `/exit` in the Claude Code prompt. This exits Claude Code but **keeps the tmux window and project registration**. The project shows as SHELL state and auto-restarts when you open it with ccm (`ccm attach` or the dashboard).
 
 Do **not** close the tmux window directly (e.g., `prefix + &` or `exit` in the shell). This removes the window and its ccm registration, and the project will be missing from the next autosave.
 

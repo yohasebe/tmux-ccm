@@ -56,7 +56,7 @@ ccm - Claude Code Manager (window-based)
 
 Usage:
   ccm add <dir> [name]              Add project as new window (name defaults to dir basename)
-  ccm open <dir> [name]             Start claude in current pane for a project (split-pane use)
+  ccm open <dir>                    Start claude in current pane for a project (split-pane use)
   ccm register <window> [name]      Register existing window as ccm project
   ccm unregister <name>             Unregister window from ccm (keep window alive)
   ccm rename <name> <new_name>      Rename a project

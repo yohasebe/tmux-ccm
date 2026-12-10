@@ -3,7 +3,7 @@
      font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif"
      role="img" aria-labelledby="title desc">
   <title id="title">ccm mental model</title>
-  <desc id="desc">A tmux session contains multiple windows. Each window equals one project equals one folder, and holds any number of panes — Claude Code, a shell, a dev server, or another long-running process. The state of each Claude Code pane (PERMIT, BUSY, IDLE) propagates up to the window it lives in. ccm dashboard lets you switch between windows with prefix + Tab.</desc>
+  <desc id="desc">A tmux session contains multiple windows. In the usual layout each window equals one project equals one folder, and holds any number of panes — Claude Code, a shell, a dev server, or another long-running process. The state of each Claude Code pane (PERMIT, BUSY, IDLE) propagates up to the window it lives in. ccm dashboard lets you switch between windows with prefix + Tab.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 11 9" markerWidth="11" markerHeight="9"
             refX="11" refY="4.5" orient="auto" markerUnits="userSpaceOnUse">

@@ -20,9 +20,9 @@ ccm の価値は並行度に応じて伸びます。2–3 プロジェクトで�
 
 ## ccm のメンタルモデル
 
-1 つの **プロジェクト** = 1 つの **フォルダ** = 1 つの **tmux ウィンドウ**。ウィンドウは任意の数のペインを持ちます (Claude Code、シェル、開発サーバー、Agent Teams のチームメイト等)。各 Claude Code ペインの状態 (PERMIT / BUSY / IDLE) はウィンドウへ集約され、ccm ダッシュボード (`prefix + Tab`) でウィンドウ間を切り替えられます。
+1 つの **プロジェクト** = 1 つの **フォルダ** = 1 つの **tmux ウィンドウ**。ウィンドウは任意の数のペインを持ちます (Claude Code、シェル、開発サーバー、Agent Teams のチームメイト等)。各 Claude Code ペインの状態 (PERMIT / BUSY / IDLE) はウィンドウへ集約され、ccm ダッシュボード (`prefix + Tab`) でウィンドウ間を切り替えられます。これは典型的な形です。同じフォルダを 2 つのウィンドウに登録することもでき、状態はウィンドウごとに保たれます。
 
-![ccm メンタルモデル: tmux session が複数のウィンドウを持ち (各ウィンドウ = 1 プロジェクト = 1 フォルダ)、各ウィンドウに Claude Code とその他のペインが入り、Claude Code の状態はウィンドウに集約され、ccm が prefix + Tab でウィンドウ間を切り替える](assets/mental-model.svg)
+![ccm メンタルモデル: tmux session が複数のウィンドウを持ち (一般的な構成では、各ウィンドウ = 1 プロジェクト = 1 フォルダ)、各ウィンドウに Claude Code とその他のペインが入り、Claude Code の状態はウィンドウに集約され、ccm が prefix + Tab でウィンドウ間を切り替える](assets/mental-model.svg)
 
 **ダッシュボード** (`prefix + Tab`、[プレビューパネル](#ダッシュボードプレビューパネル)を有効にした状態) — 全プロジェクトとその状態、選んだプロジェクトの画面、下にキー操作が並びます。
 
@@ -34,13 +34,13 @@ ccm の価値は並行度に応じて伸びます。2–3 プロジェクトで�
 
 ## 機能
 
-- **リソース管理** — アイドル状態の Claude Code セッションを 10 分後に自動終了してメモリと CPU を解放。ウィンドウに戻ると会話を引き継いで自動再起動
+- **リソース管理** — アイドル状態の Claude Code セッションを 10 分後に自動終了してメモリと CPU を解放。ccm でプロジェクトを開くと会話を引き継いで自動再起動
 - **ダッシュボード** — Claude Code の状態 (BUSY / IDLE / PERMIT) をリアルタイム表示するインタラクティブポップアップ
 - **ツリービュー** — セッション / ウィンドウ / ペインの階層表示とナビゲーション
 - **Git 連携** — プロジェクトごとに git ブランチと dirty 状態を表示
 - **ポート検出** — プロジェクトごとのリスニングポートを表示
 - **スナップショット** — プロジェクトの保存と窓の復元
-- **プロジェクト間メッセージング** — `ccm send <project> <message>` で他プロジェクトの Claude にプロンプト送信、状態に応じた安全な制御 (PERMIT は拒否)。相手が取り込み中なら store-and-forward キューで後送
+- **プロジェクト間メッセージング** — `ccm send <project> <message>` で他プロジェクトの Claude にプロンプト送信、状態に応じた安全な制御 (許可ダイアログには入力しない)。相手が取り込み中や許可待ちなら store-and-forward キューで後送
 - **Permission mode の可視化** — 各プロジェクトの Claude Code permission mode (manual / accept / plan / auto / bypass) を `ccm status` とダッシュボードに表示。「このプロジェクトは許可を求めてこない」理由が一目で分かる
 - **サイドキック対応** — 分割ペインで Claude の隣に2つ目のエージェント CLI を動かせます。ccm はそれを自身の追跡から外したうえで、存在していることを示します。[別モデルをサイドキックとして使う](docs/guide.ja.md#別モデルをサイドキックとして使うccm_ignore)、[他のエージェント CLI との往復リレー](docs/guide.ja.md#他のエージェント-cli-との往復リレー)を参照
 - **自動起動** — Claude Code が起動していないプロジェクトに attach すると自動起動
@@ -133,12 +133,12 @@ ccm init
 | `prefix + T` | ツリービューをトグル | 無効（オプトイン） |
 | `prefix + C` | ccmメニューを開く | 無効（オプトイン） |
 
-他のプラグインとの競合を避けるため、ダッシュボードのみデフォルトで有効です。ツリービューとメニューはダッシュボード内で `t` または `m` を押してもアクセスできます。
+他のプラグインとの競合を避けるため、ccm 自身のキーはダッシュボードのみデフォルトで有効です。ツリービューとメニューはダッシュボード内で `t` または `m` を押してもアクセスできます。このほか、ccm は `prefix + w` を tmux のセッションツリー（`choose-tree -Zs`）に設定し、ステータスバーの ccm のエントリをクリックするとダッシュボードを開きます。
 
 ダッシュボードのキーを変更したり、任意キーを有効化するには `~/.tmux.conf` に追加してください：
 
 > [!IMPORTANT]
-> すべての `set -g @ccm-*` オプションは、ccm プラグインが読み込まれるよりも**前に** `~/.tmux.conf` で設定する必要があります。`source-file` 行(手動インストール)および TPM の `run` 行(TPM インストール)よりも**前**に配置してください。プラグインは読み込み時にこれらのオプションを参照するため、後に配置された設定は黙って無視されます。
+> プラグインが読み込み時に参照するオプション（`@ccm-key-*`、`@ccm-pane-labels`、`@ccm-auto-restore`）は、ccm プラグインが読み込まれるよりも**前に** `~/.tmux.conf` で設定する必要があります。`source-file` 行(手動インストール)および TPM の `run` 行(TPM インストール)よりも**前**に配置してください。後に配置すると黙って無視されます。そのほかの `@ccm-*` オプションは使うたびに読まれるので、後から設定しても反映されます。
 
 ```tmux
 set -g @ccm-key-dashboard "Tab"  # デフォルト。リマップする場合に上書き(例: "F12")
@@ -186,6 +186,8 @@ set -g @ccm-notify "permit,completed"     # PERMITと完了時に通知
 | `all` | 全ての状態変化 |
 | `off` | 通知なし |
 
+ccm によるアイドルセッションの自動終了と、キューに入れたメッセージの期限切れは、`off` 以外のどの値でも通知されます。[サイドキックの注意喚起](docs/guide.ja.md#サイドキックの注意喚起-いつあなたを必要としているかを知る)には別の設定があります。
+
 通知音を有効化：
 
 ```tmux
@@ -222,7 +224,7 @@ ccm clear-notifications
 
 削除対象は group id が `ccm-` で始まる通知のみで、ユーザーが他のスクリプト（デプロイ通知 / モニタリング等）で送った terminal-notifier 通知は影響を受けません。実際に削除した件数を表示します。
 
-`terminal-notifier` を導入できず蓄積問題に当たった場合は、`@ccm-notify "permit"` に設定して頻度の高い COMPLETED 通知をスキップし、要対応の PERMIT 通知のみ受け取るのが良いでしょう。
+`terminal-notifier` を導入できず蓄積問題に当たった場合は、`@ccm-notify "permit"` に設定して頻度の高い COMPLETED 通知をスキップするのが良いでしょう。
 
 #### Linux — `notify-send`
 
@@ -264,7 +266,8 @@ set -g @ccm-status-line-hide-shell on
 `IDLE` は表示されたままです — セッションは生きていて入力を待っています。
 隠れるのは `SHELL` だけです。なお、アイドルセッションは `CCM_IDLE_EXIT_TIMEOUT` 後に自動終了するため、
 放置したプロジェクトはセッション終了とともにバーから消えます（アタッチして Claude が
-再起動すれば戻ります）。ダッシュボードと `ccm status` は常に全プロジェクトを表示します。
+再起動すれば戻ります）。この設定はダッシュボードと `ccm status` の表示を変えません。どちらもフォルダごとに 1 行で、
+登録したウィンドウをすべて見るには `ccm status --json` を使います。
 
 #### モード1のエントリを左側に置く
 
@@ -325,7 +328,7 @@ tmux標準のウィンドウリストをccm形式の色付きエントリに置�
 | IDLE | `●` | ブルー |
 | SHELL | `■` | 暗グレー |
 
-端末幅とプロジェクト数に応じて行数が自動拡張。
+端末幅とプロジェクト数に応じて行数が自動拡張します。プロジェクトの行は最大 3 行で、収まらないエントリは表示されません。
 
 ダークグレーのガターが既存テーマと合わない場合は、tmux オプションで配色を上書きできます:
 
@@ -342,7 +345,7 @@ set -g @ccm-status-current-bg "#505050"   # 現在のプロジェクトの背景
 受理される値: 16 進カラー (`#RGB` / `#RRGGBB`)、`colour123` 形式のパレットインデックス、または名前付きカラー (`red` / `blue` / `default` 等)。無効な値はデフォルトにフォールバックします。
 
 > [!NOTE]
-> モード2は追加の `status-format` スロット（1行のガター + レイアウト1行ごとに1スロット、最大 16）を使用します。他のプラグインがこれらのインデックスを使用している場合、衝突が発生する可能性があります。
+> モード2は最大 5 行のステータス行を描きます（メインバー、1 行のガター、最大 3 行のプロジェクト行）。そのために `status-format` のスロット 1〜4 を設定し、それより上のスロットを 16 まで消去します。他のプラグインがこれらのインデックスを使用している場合、衝突が発生する可能性があります。
 
 ### Codex サイドキックの通知
 
@@ -370,20 +373,20 @@ set -g @ccm-sidekick-notify-excerpt on
 | `x` | 名前・状態を確認して Claude を一括終了（画面の安全確認付き。窓は保持） |
 | `/` | プロジェクト名で検索 |
 | `t` | ツリービューに切替 |
+| `u` | 未配達のメッセージを確認 — 期限切れは再送または破棄、保持中は確認して破棄 |
 | `w` | サイドキックの注意喚起を切替 — あなたを待っているサイドキックを強調表示（[サイドキックの注意喚起](docs/guide.ja.md#サイドキックの注意喚起-いつあなたを必要としているかを知る)参照） |
 | `b` | [バックグラウンドセッションセクション](#バックグラウンドセッションセクションagent-view共存) を切替 |
 | `?` / `m` | 操作と設定のメニュー。ログアウト準備・復元の続行・保存点の選択／削除・reset・Claude 終了 |
 | `q` / `Esc` / `F1` | 閉じる |
 
-`ccm exit <name>` は窓を残して Claude を終了し、`ccm exit <name> [-y]             Claude を終了（窓とサイドキックは保持）
-ccm stop <name>` は窓を閉じます。exit は BUSY／PERMIT を既定で拒否し、`-y` で許可します。PERMIT では Escape が保留中のツール呼び出しを拒否します。メニュー操作は確認と結果の閲覧に対応します。詳しくは[ガイド](docs/guide.ja.md#ログアウト復元復旧)を参照してください。
+`ccm exit <name>` は窓を残して Claude を終了し、`ccm stop <name>` は窓を閉じます。exit は BUSY／PERMIT を既定で拒否し、`-y` で許可します。PERMIT では Escape が保留中のツール呼び出しを拒否します。メニュー操作は確認と結果の閲覧に対応します。詳しくは[ガイド](docs/guide.ja.md#ログアウト復元復旧)を参照してください。
 
 ### CLIコマンド
 
 ```
 ccm add <dir> [name]              プロジェクト追加（ウィンドウ作成+Claude起動）。<dir> が
                                   存在しない場合は作成するか確認（親ディレクトリは存在必須）
-ccm open <dir> [name]             現在のペインでClaude起動（split-pane用）
+ccm open <dir>                    現在のペインでClaude起動（split-pane用）
 ccm register <window> [name]      既存ウィンドウをccmプロジェクトとして登録
 ccm unregister <name>             ccm管理から外す（ウィンドウは残る）
 ccm rename <name> <new_name>      プロジェクト名を変更
@@ -403,11 +406,14 @@ ccm roles [target] [--clear]      復元したペインの役割を表示・解�
 ccm prepare-logout [-y|--cancel]   保存点の保存・保護・解除
 ccm finish-restore [-y]            未完了の復元を、戻った分で終える
 ccm start <snapshot>              スナップショットから復元
-ccm stop [--all|name]             プロジェクト停止（--all時は_autosave自動保存）
+ccm exit <name> [-y]              Claude を終了（窓とサイドキックは保持）
+ccm stop [--all|name]             プロジェクトの窓を閉じる（--all は先に _autosave を保存し、このセッションの
+                                  プロジェクトの窓を閉じる。保存点がその窓を含まなければ何も閉じない）
 ccm send <name> <msg> [flags]     他プロジェクトのClaude Codeセッションにプロンプト送信
                                   flags: --file --stdin --no-enter --now --force --start -y --
 ccm sidekick-send <msg> [flags]   このウィンドウ内のサイドキック（別エージェントCLI）にプロンプト送信
-ccm spool list|cancel|clear-expired|clear-held  キュー済み（store-and-forward）メッセージの確認 / 取り下げ / 未達・保持中の了解
+ccm spool list|cancel|clear-expired|clear-held|show|discard|resend
+                                  キュー済み（store-and-forward）メッセージの確認 / 取り下げ / 未達・保持中の了解 / 再送
 ccm bg list                       外部の Claude Code agent-view セッション一覧（読み取り専用）
 ccm init                          対話型セットアップウィザード（フック・復元・ステータスバー）
 ccm setup-hooks                   Claude Codeフックをインストール（検出精度向上）
@@ -416,7 +422,7 @@ ccm setup-claude-md               ~/.claude/CLAUDE.mdにccmセクションを追
 ccm remove-claude-md              ~/.claude/CLAUDE.mdからccmセクションを削除
 ccm statusline                    1行ステータス出力（tmuxステータスバー用）
 ccm inject-status                 tmuxステータスバー更新（内部使用）
-ccm debug trace <target> [interval] 状態検出のライブトレース。対象はプロジェクト、tmux ペイン/ウィンドウ、または session:index（読み取り専用）
+ccm debug trace <target> [interval] [--max-time SECONDS] 状態検出のライブトレース。対象はプロジェクト、tmux ペイン/ウィンドウ、または session:index（読み取り専用）
 ccm errors [--clear]              silent-exception ログの表示／クリア
 ccm reset <name>                  プロジェクトの runtime 状態をリセット (最終手段の復旧)
 ccm ignore [project]              ペイン(既定:現在)またはプロジェクトをccmから隠す
@@ -457,7 +463,7 @@ ccm setup-hooks
 `~/.claude/settings.json` にフックが追加され、状態変化を通知します：
 - **UserPromptSubmit** → プロンプト送信時にBUSY（テキスト生成を検出）
 - **PreToolUse / PostToolUse / PostToolUseFailure** → ツール実行中にBUSY
-- **SubagentStart / SubagentStop** → サブエージェント実行中にBUSY（親エージェントは作業継続中）
+- **SubagentStart / SubagentStop** → メインの会話から届いたイベントは BUSY。サブエージェント自身から届いたイベントは別に記録され、ウィンドウを BUSY に保ちません。ターン終了後も動き続けるサブエージェントがいても IDLE になります
 - **PreCompact / PostCompact** → コンテキスト圧縮中にBUSY
 - **Stop / StopFailure** → Claude応答完了時にBUSY信号をクリア
 - **PermissionRequest** → ツールの許可が必要な時にPERMIT
@@ -473,11 +479,11 @@ ccm setup-hooks
 
 ccm はフック非依存のフォールバックを備えており、Claude Code がセッション途中でフック発火を停止しても検出が継続します:
 
-- **JSONL セッションログ心拍**: プロジェクトの最新 `~/.claude/projects/.../jsonl` に user/assistant レコードがあればセッション稼働中の証拠（housekeeping レコードは除外）
+- **JSONL セッションログ心拍**: プロジェクトの最新 `~/.claude/projects/<project>/<session-id>.jsonl` に user/assistant レコードがあればセッション稼働中の証拠（housekeeping レコードは除外）
 - **許可ダイアログのフッター検出**: 許可フッター（`Esc to cancel · Tab to amend`、順序はどちらでも）をペインから直接検出
 - **`~/.claude/hooks.log` 肥大化カナリア**: このファイルが 100MB を超えると silent fail の原因になるため警告表示。先にコピーを保存してから `: > ~/.claude/hooks.log` で空にします
 
-フックの状態はダッシュボードのフッターに表示されます（Hooks: ON/OFF）。`ccm status` はフックが利用できない場合の Hooks: OFF と診断上の警告を表示し、正常時の Hooks: ON 行は省きます。既にインストール済みの場合、`ccm setup-hooks` は再インストールをスキップします。ccmを別のパスに再インストールした場合は、フックのパスが自動的に更新されます。
+フックの状態はダッシュボードのフッターに表示されます（Hooks: ON/OFF）。`ccm status` はフックが利用できない場合の Hooks: OFF と診断上の警告を表示し、正常時の Hooks: ON 行は省きます。既にインストール済みの場合、`ccm setup-hooks` は再インストールをスキップします。ccm を別のパスに移した場合は、新しいパスのフックが改めてインストールされます。古いパスのフックは一覧で示されるので、設定ファイルから手で削除してください。
 
 削除するには: `ccm remove-hooks`
 
@@ -509,7 +515,7 @@ set -g @ccm-auto-restore "on"    # デフォルト: off
 
 ### アイドル自動終了
 
-一定時間IDLEのままのClaude Codeセッションは自動的に終了し、システムリソースを解放します。終了したウィンドウに切り替えると、Claude Codeが `--continue` で自動再起動し、会話を再開します。
+一定時間IDLEのままのClaude Codeセッションは自動的に終了し、システムリソースを解放します。いま見ているウィンドウは対象外です。終了したプロジェクトを ccm で開くと（`ccm attach`、またはダッシュボードかツリービューで Enter）、Claude Codeが `--continue` で自動再起動し、会話を再開します。
 
 ```tmux
 set -g @ccm-idle-timeout "10"    # 分（デフォルト: 10、0で無効化）
@@ -529,7 +535,7 @@ set -g @ccm-lang "en"               # en / ja
 
 ### Claude Code自動起動
 
-SHELL状態（Claude Codeが終了済み）のプロジェクトウィンドウに切り替えると、ccmが自動的に `--continue` 付きでClaude Codeを再起動し、会話を再開します（既にあるシェルへは常に `--continue`。素の `claude` を打つのは `ccm add` だけで、それもそのディレクトリにまだ会話が無いと ccm が確認できたときに限ります。`--continue` の後ろにフォールバックは繋がないので、再開に失敗したときは黙って新しい会話を始めるのではなく、その理由が画面に残ります）。コマンドを打つ直前にウィンドウを読み直し、その時点で既にClaude Codeを載せたペインがある場合（アップデートによるその場での再起動など）や、シェルプロンプトと確認できるペインが無い場合は何も打ちません。
+SHELL状態（Claude Codeが終了済み）のプロジェクトを `ccm attach`、ダッシュボード、ツリービューのいずれかで開くと、ccmが自動的に `--continue` 付きでClaude Codeを再起動し、会話を再開します（既にあるシェルへは常に `--continue`。素の `claude` を打つのは `ccm add` だけで、それもそのディレクトリにまだ会話が無いと ccm が確認できたときに限ります。`--continue` の後ろにフォールバックは繋がないので、再開に失敗したときは黙って新しい会話を始めるのではなく、その理由が画面に残ります）。コマンドを打つ直前にウィンドウを読み直し、その時点で既にClaude Codeを載せたペインがある場合（アップデートによるその場での再起動など）や、シェルプロンプトと確認できるペインが無い場合は何も打ちません。
 
 ```tmux
 set -g @ccm-auto-start "on"     # デフォルト: on（"off"で無効化）
@@ -545,7 +551,7 @@ Claude Code 2.1.139 で導入された agent view（`claude agents` / `claude --
 set -g @ccm-bg-section "always"   # デフォルト: off
 ```
 
-デフォルトはオフ（「window = project」運用には影響なし）。ダッシュボードで `b` を押すと一時的にトグル（設定は永続化しない）、`always` にすると常時表示されます（ダッシュボードメニュー `m` からも切替可能）。bg 行で `Enter` を押すと新規 tmux ウィンドウ（ccm 管理外）が開き `claude attach <short>` が自動実行されます — ccm 管理外のウィンドウを使うことで auto-start による attach 横取り（Issue 6）を構造的に回避します。ccm は daemon の `roster.json` と各セッションの `state.json` を観察するだけで、dispatch / stop などのライフサイクル操作は `claude` CLI の責務のまま残しています。ダッシュボード外では `ccm bg list` で同じ情報を取得できます。プロジェクトの最新の会話が `/bg` でバックグラウンドセッションに引き継がれ、CLI がそのセッションをまだ生きていると判断する間は、`claude --continue` はそこで新規セッションを始めます。ccm はそれをダッシュボード・`ccm status` / `ccm doctor`・attach 時に起動コマンドを打った直後に知らせ、`claude attach` / `claude stop` という出口を示します。
+デフォルトはオフ（「window = project」運用には影響なし）。ダッシュボードで `b` を押すと一時的にトグル（設定は永続化しない）、`always` にすると常時表示されます（ダッシュボードメニュー `m` からも切替可能）。bg 行で `Enter` を押すと新規 tmux ウィンドウ（ccm 管理外）が開き `claude attach <short>` が自動実行されます。このセッションにその会話へ attach 済みのウィンドウが 1 つあるときは、`Enter` でそこへ移ります。attach 用のウィンドウは ccm のプロジェクトではないので、自動起動の対象になりません。ccm は daemon の `roster.json` と各セッションの `state.json` を観察するだけで、dispatch / stop などのライフサイクル操作は `claude` CLI の責務のまま残しています。ダッシュボード外では `ccm bg list` で同じ情報を取得できます。プロジェクトの最新の会話が `/bg` でバックグラウンドセッションに引き継がれ、CLI がそのセッションをまだ生きていると判断する間は、`claude --continue` はそこで新規セッションを始めます。ccm はそれをダッシュボード・`ccm status` / `ccm doctor`・attach 時に起動コマンドを打った直後に知らせ、`claude attach` / `claude stop` という出口を示します。
 
 ### アンチフリッカー
 
@@ -620,23 +626,16 @@ tmux switch-client -t oss      # tmux標準のセッション切り替え
    # source-file ~/.tmux/plugins/tmux-ccm/ccm.tmux.conf
    ```
 
-3. tmux状態をクリーンアップ：
-   ```bash
-   # ccmオプションを削除
-   tmux set -g -u @ccm-orig-status-right 2>/dev/null
-   tmux set -g -u @ccm-orig-sr-length 2>/dev/null
-   tmux set -g -u @ccm-status-line 2>/dev/null
-   tmux set -g -u window-status-format 2>/dev/null
-   tmux set -g -u window-status-current-format 2>/dev/null
+3. ccm が設定したステータス行、キーバインド、tmux フックは、すでに動いている tmux サーバーには、そのサーバーが次に終了するまで残ります。`~/.tmux.conf` の再読み込みでは消えません。そのあとに起動したサーバーには残りません。
 
-   # 一時ファイルを削除
+4. ccm のファイルを削除：
+   ```bash
+   # 一時ファイル
    rm -rf "${TMPDIR:-/tmp}/ccm-$(id -u)"
 
-   # ランタイムデータを削除（任意 — スナップショットも消えます）
+   # ランタイムデータ（スナップショットを含む）。残したい場合はこの行を省く
    rm -rf ~/.local/share/ccm
    ```
-
-4. tmuxをリロード: `tmux source-file ~/.tmux.conf`
 
 ## ドキュメント
 

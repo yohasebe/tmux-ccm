@@ -3,7 +3,7 @@
      font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif"
      role="img" aria-labelledby="title desc">
   <title id="title">ccm and a second agent CLI in one window</title>
-  <desc id="desc">Inside one ccm window: the Claude Code pane is tracked, and its state badge also appears on the window. A split pane running another agent CLI is not tracked — ccm shows only a presence badge for it. Between the two panes, two arrows show the relay: the other agent reports to claude with ccm send, and claude messages it back with ccm sidekick-send after checking it with ccm capture.</desc>
+  <desc id="desc">Inside one ccm window: the Claude Code pane is tracked, and its state badge also appears on the window. A split pane running another agent CLI does not change the window's state — ccm shows a badge of its own for it. Between the two panes, two arrows show the relay: the other agent reports to claude with ccm send, and claude messages it back with ccm sidekick-send after checking it with ccm capture.</desc>
 
   <defs>
     <marker id="arrow" viewBox="0 0 11 9" markerWidth="11" markerHeight="9"
@@ -150,8 +150,8 @@
   <text class="dim" x="482" y="259" dominant-baseline="central">or a second Claude Code — ⊘ via CCM_IGNORE</text>
 
   <path class="edge" d="M370,298 H452" marker-end="url(#arrow)"/>
-  <text class="lbl-key" x="466" y="290" dominant-baseline="central">presence only</text>
-  <text class="lbl" x="466" y="310" dominant-baseline="central">ccm shows it is there, reads no state</text>
+  <text class="lbl-key" x="466" y="290" dominant-baseline="central">a badge of its own</text>
+  <text class="lbl" x="466" y="310" dominant-baseline="central">not part of the window’s state</text>
 
   <!-- ── ccm mark heading the column of what it reads ──────────────── -->
   <rect class="ccm-mini-bg" x="462" y="76" width="80" height="32" rx="16"/>

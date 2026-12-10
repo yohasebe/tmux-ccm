@@ -280,6 +280,9 @@ UNDOCUMENTED_KNOBS_OK = {
     # the bar lie.
     "@ccm-mock-state",
     "CCM_MOCK_STATE",
+    # Where ccm keeps the status-right-length it replaced, beside
+    # `@ccm-orig-status-right`. Written and read by ccm alone.
+    "@ccm-orig-sr-length",
     # Path overrides that exist so tests can redirect ccm's runtime
     # files. The user-facing directories (CCM_TMP_DIR, CCM_DATA_DIR)
     # are documented; these are the seams beneath them.

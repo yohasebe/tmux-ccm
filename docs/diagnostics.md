@@ -198,7 +198,7 @@ ccm exposes several tuning knobs via environment variables. Defaults are chosen 
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `CCM_CACHE_TTL` | `30` (seconds) | Git branch / port detection cache lifetime |
+| `CCM_CACHE_TTL` | `30` (seconds) | Shortest interval between git branch / port refreshes; a value stays shown for four times as long |
 | `CCM_JSONL_CACHE_TTL` | `30` (seconds) | JSONL path resolution cache lifetime |
 
 ### Display and observability
