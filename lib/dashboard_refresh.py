@@ -6,7 +6,10 @@ import time
 
 import ccm_agentview
 from ccm_constants import CCM_TMP_DIR
-from ccm_core import build_project_list, log_caught_exception, tmux_cmd
+from ccm_core import (
+    build_project_list, external_permit_stands, log_caught_exception,
+    tmux_cmd,
+)
 
 REFRESH_INTERVAL = 2
 # Fast-tick cadence for the hybrid refresh loop. Between full
@@ -212,10 +215,13 @@ class RefreshMixin:
         window. `@ccm_prev_state` is written instantly by the Claude
         Code hooks (`ccm_write_signal`) and by the slow path's own
         commits, so its TRANSITIONS are exactly the events worth
-        reacting to between full detection passes."""
+        reacting to between full detection passes. A PERMIT that only
+        an external approval tool reports stands over a hook's newer
+        write, as on the list's fast path."""
         raw = tmux_cmd(
             "list-windows", "-a", "-F",
-            "#{window_id}\t#{@ccm_project}\t#{@ccm_prev_state}",
+            "#{window_id}\t#{@ccm_project}\t#{@ccm_prev_state}"
+            "\t#{@ccm_permit_where}",
         )
         out = {}
         if not raw:
@@ -224,7 +230,9 @@ class RefreshMixin:
             parts = line.split("\t")
             if len(parts) < 3 or not parts[1]:
                 continue
-            out[parts[0]] = parts[2]
+            where = parts[3] if len(parts) > 3 else ""
+            out[parts[0]] = ("PERMIT" if external_permit_stands(where, parts[2])
+                             else parts[2])
         return out
 
     def _fast_tick(self):

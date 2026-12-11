@@ -1236,6 +1236,37 @@ class TestFastTick:
         d._fast_tick()
         assert [p.state for p in d.projects] == ["PERMIT", "IDLE"]
 
+    def test_a_hook_write_does_not_hide_an_external_permit(self, monkeypatch):
+        # A tool outside the terminal holds the request (`queue` is the
+        # name it gave); the main conversation's hook then wrote BUSY.
+        listing = ["@1\talpha\tPERMIT\tqueue\n@2\tbeta\tBUSY\t"]
+        d = self._dash(monkeypatch, listing)
+        d.projects[0].state = "PERMIT"
+        d._fast_tick()
+        listing[0] = "@1\talpha\tBUSY\tqueue\n@2\tbeta\tBUSY\t"
+        d._fast_tick()
+        assert d.projects[0].state == "PERMIT"
+        assert d.data_dirty is False
+
+    def test_an_external_permit_ends_with_its_report(self, monkeypatch):
+        listing = ["@1\talpha\tBUSY\tqueue\n@2\tbeta\tBUSY\t"]
+        d = self._dash(monkeypatch, listing)
+        d.projects[0].state = "PERMIT"
+        d._fast_tick()
+        listing[0] = "@1\talpha\tBUSY\t\n@2\tbeta\tBUSY\t"
+        d._fast_tick()
+        assert d.projects[0].state == "BUSY"
+        assert d.data_dirty is True
+
+    def test_an_external_permit_does_not_stand_over_a_stopped_claude(self, monkeypatch):
+        listing = ["@1\talpha\tPERMIT\tqueue\n@2\tbeta\tBUSY\t"]
+        d = self._dash(monkeypatch, listing)
+        d.projects[0].state = "PERMIT"
+        d._fast_tick()
+        listing[0] = "@1\talpha\tSHELL\tqueue\n@2\tbeta\tBUSY\t"
+        d._fast_tick()
+        assert d.projects[0].state == "SHELL"
+
     def test_scan_failure_degrades_to_polling(self, monkeypatch):
         """A broken fast tick must not kill the refresh thread — it
         logs and returns, leaving plain 2 s polling in charge."""

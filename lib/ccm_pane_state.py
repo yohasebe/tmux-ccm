@@ -550,7 +550,7 @@ def _scan_work_clock(lines, stored_clock, now, clock_out) -> bool:
 
 def detect_pane_state(pane_pid, pane_target, ps_lines, own_pgid,
                       current_command="", stored_clock=None,
-                      clock_out=None):
+                      clock_out=None, rows=None):
     """Per-pane raw state. Returns SHELL / BUSY / IDLE / PERMIT.
 
     `stored_clock` is the window's persisted `(clock, ts)` tuple the
@@ -558,7 +558,9 @@ def detect_pane_state(pane_pid, pane_target, ps_lines, own_pgid,
     no history, so every clock reads as moved. `clock_out`, when a
     list is passed, collects the first work clock this pane shows
     (if any) so the caller can persist it — the history cannot live
-    in-process (see the "Work-clock staleness" note above).
+    in-process (see the "Work-clock staleness" note above). `rows`
+    is the pane's screen (`capture_pane_rows`) when the caller has
+    already read it.
 
     Resolution order (highest priority first):
       1. No claude under the pane → SHELL.
@@ -605,7 +607,8 @@ def detect_pane_state(pane_pid, pane_target, ps_lines, own_pgid,
     # One capture of the visible area serves every check below: the
     # footer rows are its last lines, and a second read cost a tmux
     # process per pane per poll.
-    rows = capture_pane_rows(pane_target)
+    if rows is None:
+        rows = capture_pane_rows(pane_target)
     visible = [row for row in rows if row.strip()]
 
     # PERMIT footer is always rendered at the very bottom of the

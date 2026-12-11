@@ -980,6 +980,15 @@ class DetectionFailed(Exception):
     with `strict`)."""
 
 
+def external_permit_stands(permit_where, stored_state):
+    """Whether a PERMIT that only an external approval tool reports
+    (`@ccm_permit_where`) still stands over `stored_state`, the
+    window's `@ccm_prev_state`: for the paths that read the stored
+    state without a full detection pass."""
+    return bool(permit_where and stored_state
+                and stored_state not in ("SHELL", "DOWN", "IGNORED"))
+
+
 def _resolve_window_state(row, fast, panes_cache, ps_lines, own_pgid):
     """Run the per-window detection. On failure, carry forward
     `@ccm_prev_state` so a single buggy project does not freeze
@@ -996,8 +1005,7 @@ def _resolve_window_state(row, fast, panes_cache, ps_lines, own_pgid):
             # full pass found one, it stands until the next full pass
             # says otherwise, even over a main-conversation hook's
             # newer BUSY.
-            if (row["permit_where"] and row["prev_state"]
-                    and row["prev_state"] not in ("SHELL", "DOWN", "IGNORED")):
+            if external_permit_stands(row["permit_where"], row["prev_state"]):
                 return "PERMIT"
             return ccm_rules.evaluate_fast(
                 row["prev_state"], row["proj_dir"],

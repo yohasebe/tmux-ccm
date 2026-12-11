@@ -21,6 +21,18 @@ def ordinary_roles(monkeypatch):
     monkeypatch.setattr(ccm_core, "tmux_query", lambda *a, **kw: "")
 
 
+# The check itself, for the tests about it: the fixture below replaces
+# the module's name for every other test.
+_idle_confirmed = ccm_runtime._idle_confirmed
+
+
+@pytest.fixture(autouse=True)
+def idle_confirmed(monkeypatch):
+    """The window's own detection, made just before an exit, agrees
+    that it is idle."""
+    monkeypatch.setattr(ccm_runtime, "_idle_confirmed", lambda *a, **kw: True)
+
+
 class TestUpdateWindowNames:
     """`update_window_names` rewrites tmux window names to carry the
     current state icon. Regression coverage for the same-directory
@@ -386,6 +398,20 @@ class TestAutoExitIdle:
              patch("ccm_runtime.time.sleep"):
             ccm_runtime.auto_exit_idle([])
         return sends, [c.args for c in state.call_args_list]
+
+    def test_no_exit_when_the_window_is_not_idle_on_its_own_detection(self):
+        with patch("ccm_runtime._idle_confirmed", return_value=False) as check:
+            sends = self._run("zsh")
+        assert sends == []
+        assert [c.args[:4] for c in check.call_args_list] == [("@1", "", "%0", "1000")]
+
+    def test_the_check_gets_the_window_s_directory_and_the_chosen_pane(self):
+        with patch("ccm_runtime._idle_confirmed", return_value=True) as check:
+            self._run_ids(
+                [f"s:1\tone\tIDLE\t1\t1\t{self.SESSION_ID}\t\t\t@1\t\twork/one"],
+                ["@1\t%10\t1000\tzsh"])
+        assert [c.args[:4] for c in check.call_args_list] == [
+            ("@1", "work/one", "%10", "1000")]
 
     def test_a_renumbered_window_exits_its_own_claude(self):
         # The window listing saw the idle `one` at s:1 and the busy `two`
@@ -1100,3 +1126,191 @@ def test_idle_exit_with_unreserved_sibling_respects_background_work(monkeypatch,
                   f'2000 999 2000 {command} 01:00:00\n')
     # A running sibling agent still triggers the independent live-work guard.
     assert any(a[3] == '/exit' and a[2] == '%0' for a in calls) is (command == 'zsh')
+
+
+class TestIdleConfirmed:
+    """`_idle_confirmed` is the last check before an exit: the pane is
+    still the window's, the window detected on its own is idle, and it
+    is still past the timeout. It updates nothing the window stores."""
+
+    NOW = 100000
+    TIMEOUT = 600
+    OLD = NOW - TIMEOUT
+    # (window, pane pid, pane, command, active, height, ignore, role)
+    PANES = [("@7", "1000", "%70", "claude", "1", "40", "", "")]
+    # The pane's shell and the Claude it runs.
+    PS = ["1000 999 1000 zsh 00:01:00", "1001 1000 1001 claude 00:00:30"]
+    IDLE_SCREEN = "\u276f\u00a0\n"
+
+    @classmethod
+    def _stored(cls, state="IDLE", completed=None, activity=None,
+                idle_since="", bg=""):
+        """What tmux prints for the window's stored values, as it
+        prints them: unset options are empty fields, a newline ends it."""
+        return "\t".join([
+            state, str(cls.OLD if completed is None else completed),
+            str(cls.OLD if activity is None else activity),
+            str(idle_since), bg]) + "\n"
+
+    def _check(self, ctx=None, approval_dir="", proj_dir="work/demo",
+               panes=None, stored=None, build_error=None, screen=None,
+               ps=None):
+        from conftest import make_ctx
+        ran = []
+        built = {}
+        return_captures = self.captures = []
+
+        def build(*args, **kwargs):
+            built["args"], built["kwargs"] = args, kwargs
+            if build_error:
+                raise build_error
+            return ctx if ctx is not None else make_ctx(raw="IDLE")
+
+        def run(argv, **kwargs):
+            ran.append(tuple(argv))
+            if argv[1] == "capture-pane":
+                out = self.IDLE_SCREEN if screen is None else screen
+            else:
+                out = self._stored() if stored is None else stored
+            return MagicMock(returncode=0, stdout=out.encode())
+
+        with patch("ccm_detection.build_detection_context", side_effect=build), \
+             patch("ccm_core._build_panes_cache",
+                   return_value=self.PANES if panes is None else panes), \
+             patch("ccm_signals.approval_dir_checked", return_value=approval_dir), \
+             patch("ccm_core.subprocess.run", side_effect=run), \
+             patch("ccm_core.log_caught_exception"):
+            result = _idle_confirmed(
+                "@7", proj_dir, "%70", "1000", self.PS if ps is None else ps,
+                self.TIMEOUT, self.NOW)
+        assert [c for c in ran
+                if c[1] not in ("display-message", "capture-pane")] == []
+        captures = [c for c in ran if c[1] == "capture-pane"]
+        assert {c[c.index("-t") + 1] for c in captures} <= {"%70"}
+        return_captures.extend(captures)
+        return result, built
+
+    def test_an_idle_window_past_the_timeout_is_confirmed(self):
+        result, built = self._check()
+        assert result is True
+        assert built["args"][:5] == ("@7", "work/demo", "IDLE", self.PANES, self.PS)
+        assert built["kwargs"]["write_session_cache"] is False
+
+    def test_the_approval_directory_is_passed_to_the_detection(self):
+        _, built = self._check(approval_dir="reports")
+        assert built["kwargs"]["approval_dir"] == "reports"
+
+    def test_a_request_waiting_in_an_approval_tool_is_not(self):
+        from conftest import make_ctx
+        result, _ = self._check(make_ctx(raw="IDLE", external_wait="tool"))
+        assert result is False
+
+    @pytest.mark.parametrize("raw", ["BUSY", "PERMIT", "SHELL"])
+    def test_a_window_detected_in_another_state_is_not(self, raw):
+        from conftest import make_ctx
+        result, _ = self._check(make_ctx(raw=raw, prev_state="IDLE"))
+        assert result is False
+
+    def test_a_claude_that_is_still_starting_is_not(self):
+        from conftest import make_ctx
+        result, _ = self._check(make_ctx(raw="BUSY", claude_pid_age=2))
+        assert result is False
+
+    def test_background_work_claude_code_reports_is_not(self):
+        from conftest import make_ctx
+        result, _ = self._check(make_ctx(raw="IDLE", background_work=True))
+        assert result is False
+
+    @pytest.mark.parametrize("panes", [
+        [],
+        [("@8", "1000", "%70", "claude", "1", "40", "", "")],   # moved away
+        [("@7", "1000", "%71", "claude", "1", "40", "", "")],   # another pane
+        [("@7", "1001", "%70", "claude", "1", "40", "", "")],   # another process
+        [("@7", "1000", "%70", "claude", "1", "40", "1", "")],  # ignored since
+    ])
+    def test_a_pane_that_is_no_longer_the_window_s_is_not(self, panes):
+        result, built = self._check(panes=panes)
+        assert result is False
+        assert built == {}
+
+    # The window's own state is IDLE in each of these (another pane's
+    # Claude waits for input): the pane that takes the keys decides.
+
+    def test_a_dialog_on_the_pane_itself_is_not(self):
+        result, _ = self._check(screen=(
+            "Do you want to proceed?\n"
+            " Esc to cancel \u00b7 Tab to amend \u00b7 ctrl+e to explain\n"))
+        assert result is False
+
+    def test_a_short_pane_is_read_like_any_other(self):
+        short = [("@7", "1000", "%70", "claude", "1", "3", "", "")]
+        dialog = ("Do you want to proceed?\n"
+                  " Esc to cancel \u00b7 Tab to amend \u00b7 ctrl+e to explain\n")
+        assert self._check(panes=short)[0] is True
+        assert self._check(panes=short, screen=dialog)[0] is False
+
+    def test_a_pane_whose_screen_could_not_be_read_is_not(self):
+        # Neither the screen nor the alternate screen gave any text.
+        result, _ = self._check(screen="")
+        assert result is False
+        assert len(self.captures) == 2
+
+    def test_a_shell_in_front_of_the_pane_s_claude_is_not(self):
+        result, _ = self._check(
+            panes=[("@7", "1000", "%70", "zsh", "1", "40", "", "")])
+        assert result is False
+
+    def test_a_pane_whose_claude_is_working_is_not(self):
+        result, _ = self._check(ps=self.PS + ["1002 1001 1002 node 00:00:05"],
+                                screen="Running the tests\n")
+        assert result is False
+
+    def test_a_pane_whose_claude_has_gone_is_not(self):
+        result, _ = self._check(ps=self.PS[:1])
+        assert result is False
+
+    def test_an_approval_directory_that_could_not_be_read_is_not(self):
+        result, built = self._check(approval_dir=None)
+        assert result is False
+        assert built == {}
+
+    def test_a_window_without_a_directory_is_not(self):
+        result, built = self._check(proj_dir="")
+        assert result is False
+        assert built == {}
+
+    def test_a_detection_that_fails_is_not(self):
+        result, _ = self._check(build_error=RuntimeError("detection failed"))
+        assert result is False
+
+    def test_a_turn_that_ended_since_the_listing_restarts_the_wait(self):
+        result, _ = self._check(stored=self._stored(completed=self.NOW - 1))
+        assert result is False
+
+    def test_output_since_the_listing_restarts_the_wait(self):
+        result, _ = self._check(stored=self._stored(activity=self.OLD + 1))
+        assert result is False
+
+    @pytest.mark.parametrize("stored", ["BUSY", "PERMIT", "SHELL", ""])
+    def test_a_stored_state_that_is_no_longer_idle_is_not(self, stored):
+        result, _ = self._check(stored=self._stored(state=stored))
+        assert result is False
+
+    def test_a_stored_background_flag_is_not(self):
+        result, _ = self._check(stored=self._stored(bg="1"))
+        assert result is False
+
+    def test_the_idle_clock_counts_when_no_other_time_is_known(self):
+        at = self._stored(completed="", activity="", idle_since=self.OLD)
+        after = self._stored(completed="", activity="", idle_since=self.OLD + 1)
+        assert self._check(stored=at)[0] is True
+        assert self._check(stored=after)[0] is False
+
+    def test_no_known_time_is_not(self):
+        result, _ = self._check(
+            stored=self._stored(completed="", activity=""))
+        assert result is False
+
+    def test_stored_values_that_could_not_be_read_are_not(self):
+        result, _ = self._check(stored="")
+        assert result is False

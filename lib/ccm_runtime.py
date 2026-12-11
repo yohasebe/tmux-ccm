@@ -35,6 +35,7 @@ import ccm_core
 import ccm_detection
 import ccm_notify
 import ccm_pane_state
+import ccm_signals
 import ccm_snapshot
 
 
@@ -317,6 +318,91 @@ _START_IDLE_CLOCK = (
     f"#{{&&:{_unknown('#{window_activity}')},{_unknown('#{@ccm_idle_since}')}}}}}}}")
 
 
+def _idle_times(completed_at_str, win_activity_str, idle_since_str):
+    """(the later of the completion and the window's activity, the
+    idle clock of its own), each 0 when unknown: what a window's idle
+    time is counted from, the first when it is known."""
+    times = []
+    for value in (completed_at_str, win_activity_str, idle_since_str):
+        try:
+            times.append(int(value or 0))
+        except ValueError:
+            times.append(0)
+    return max(times[0], times[1]), times[2]
+
+
+# What the window stores now, for the last check before an exit.
+_EXIT_RECHECK_FORMAT = (
+    "#{@ccm_prev_state}\t#{@ccm_completed_at}\t#{window_activity}"
+    "\t#{@ccm_idle_since}\t#{@ccm_bg_active}")
+
+
+def _idle_confirmed(window_id, proj_dir, pane_id, pane_pid, ps_lines,
+                    idle_timeout, now):
+    """Whether pane `pane_id` of window `window_id` can be exited now:
+    still that window's pane, with the window and the pane, each
+    detected on its own, IDLE with no background work, and still past
+    the timeout. The
+    listing `auto_exit_idle` starts from holds what the last pass
+    stored, and that pass detects one window per directory: for another
+    window of the directory, a request waiting in an approval tool, or
+    work begun since, can be missing from the stored state. The
+    detection updates nothing the window stores, so a window held back
+    here is detected again on the next pass, and what held it is seen
+    to end."""
+    if not proj_dir:
+        return False
+    try:
+        # The pane chosen from the pass's listing, in a listing taken
+        # now: moved to another window or ignored since, it is not this
+        # window's to exit.
+        panes = ccm_core._build_panes_cache()
+        chosen = [row for row in panes
+                  if row[0] == window_id and row[2] == pane_id
+                  and str(row[1]) == str(pane_pid)
+                  and not ccm_core._pane_is_ignored(row)]
+        if not chosen:
+            return False
+        # A failed read is not "no approval tool".
+        approval_dir = ccm_signals.approval_dir_checked()
+        if approval_dir is None:
+            return False
+        own_pgid = str(os.getpgrp())
+        ctx = ccm_detection.build_detection_context(
+            window_id, proj_dir, "IDLE", panes, ps_lines, own_pgid,
+            write_session_cache=False, approval_dir=approval_dir)
+        state, rule, _ = ccm_detection.resolve_state_from_context(ctx, proj_dir)
+        # A rule that holds the stored state has not found the window
+        # idle (a Claude still starting); the next pass looks again.
+        if (state != "IDLE" or ccm_detection._rule_holds(rule, state, ctx)
+                or ccm_detection.shows_bg(state, ctx)):
+            return False
+        # The window's state is the most urgent of its panes', and
+        # leaves a short pane out: the pane that takes the keys is
+        # read on its own. A dialog on it, or a shell in front of its
+        # Claude, is not an idle Claude to exit; neither is a screen
+        # that could not be read, which shows no dialog either way.
+        rows = ccm_pane_state.capture_pane_rows(pane_id)
+        if not rows or ccm_pane_state.detect_pane_state(
+                chosen[0][1], pane_id, ps_lines, own_pgid,
+                current_command=chosen[0][3], rows=rows) != "IDLE":
+            return False
+        # A turn that ended, or output that arrived, since the listing
+        # starts the wait again.
+        stored = ccm_core.tmux_cmd(
+            "display-message", "-t", window_id, "-p", _EXIT_RECHECK_FORMAT,
+            strip=False).split("\t")
+        if (len(stored) != 5 or stored[0] != "IDLE"
+                or ccm_core.bg_flag_set(stored[4])):
+            return False
+        known, own = _idle_times(stored[1], stored[2], stored[3])
+        idle_since = known or own
+        return bool(idle_since) and now - idle_since >= idle_timeout
+    except Exception:
+        ccm_core.log_caught_exception("auto_exit_idle._idle_confirmed")
+        return False
+
+
 def auto_exit_idle(projects):
     """Send `/exit` to ccm windows that have been IDLE longer than the
     configured timeout (`@ccm-idle-timeout` minutes; default
@@ -366,7 +452,7 @@ def auto_exit_idle(projects):
         "list-windows", "-a", "-F",
         "#{session_name}:#{window_index}\t#{@ccm_project}\t#{@ccm_prev_state}\t#{@ccm_completed_at}\t#{window_activity}\t#{@ccm_session_id}"
         f"\t#{{{ccm_roles.PENDING_OPTION}}}\t#{{@ccm_bg_active}}\t#{{window_id}}"
-        "\t#{@ccm_idle_since}"
+        "\t#{@ccm_idle_since}\t#{@ccm_dir}"
     )
     if not activity_raw:
         return
@@ -406,11 +492,11 @@ def auto_exit_idle(projects):
 
     for line in activity_raw.split("\n"):
         parts = line.split("\t")
-        while len(parts) < 10:
+        while len(parts) < 11:
             parts.append("")
         (_, project, prev_state, completed_at_str, win_activity_str,
          session_id, restore_pending, bg_active, window_id,
-         idle_since_str) = parts[:10]
+         idle_since_str, proj_dir) = parts[:11]
 
         if (not project or prev_state != "IDLE" or not window_id
                 or window_id in looked_at):
@@ -424,30 +510,14 @@ def auto_exit_idle(projects):
         if window_id == current_window:
             continue
 
-        completed_at = 0
-        if completed_at_str and completed_at_str != "0":
-            try:
-                completed_at = int(completed_at_str)
-            except ValueError:
-                pass
-
-        win_activity = 0
-        if win_activity_str and win_activity_str != "0":
-            try:
-                win_activity = int(win_activity_str)
-            except ValueError:
-                pass
-
-        idle_since = max(completed_at, win_activity)
+        idle_since, own_clock = _idle_times(
+            completed_at_str, win_activity_str, idle_since_str)
 
         # Neither time is known: start the idle clock in an option of
         # its own. `@ccm_completed_at` says a turn finished, and the
         # dashboard shows it as such.
         if idle_since == 0:
-            try:
-                idle_since = int(idle_since_str or 0)
-            except ValueError:
-                idle_since = 0
+            idle_since = own_clock
             if idle_since == 0:
                 # Decided by the server when it writes: the listing
                 # above may be stale by now (a hook that ended the
@@ -568,6 +638,11 @@ def auto_exit_idle(projects):
                 continue
 
             if claude_pane_pid in acted:
+                continue
+            # The last check before any key, and only for a window
+            # every guard above let through.
+            if not _idle_confirmed(window_id, proj_dir, claude_pane,
+                                   claude_pane_pid, ps_lines, idle_timeout, now):
                 continue
             acted.add(claude_pane_pid)
             from ccm_exit import exit_pane

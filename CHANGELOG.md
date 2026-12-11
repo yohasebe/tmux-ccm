@@ -28,9 +28,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **Removing, unregistering or resetting a window keeps the state and waiting permission requests of other Claude sessions in the same directory.**
 - **A permission dialog or question shows as PERMIT on Claude Code 2.1.339**, including one that waits while the input box holds an unsent message.
 - **A session whose folder trust prompt waited more than 10 seconds is tracked with its hooks.**
-- **The dashboard's `* <elapsed>` marker appears only after a turn finishes**, not when an idle window has new output or you open it.
+- **The dashboard's `* <elapsed>` marker appears only when a window returns to IDLE from BUSY or PERMIT**, not when an idle window has new output or you open it.
 - **Permission and confirmation dialogs whose key hints are lower case show as PERMIT** (`enter to confirm · esc to cancel`, Claude Code 2.1.341).
-- **Git branch and listening ports are shown again** in the dashboard, tree view, status bar and `ccm status`. Ports from 49152 up are left out.
+- **Git branches and listening ports are shown again** in the tree view, the dedicated status line and `ccm status`. The dashboard also shows branches, and `ccm ports` lists listening ports. Ports from 49152 up are left out.
+- **Idle auto-exit skips the target pane when it detects a dialog or a foreground shell**, even if another pane in the same window is idle.
+- **`ccm exit` exits Claude in the second window of a directory**, and refuses when it cannot read the window's state. A name that two windows carry is taken from the current session.
 - **`ccm stop --all` closes no window when the snapshot cannot be saved**, or when a protected checkpoint does not hold the current windows.
 
 ## [0.14.0] - 2026-11-26
