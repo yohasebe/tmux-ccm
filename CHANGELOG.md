@@ -16,9 +16,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Changed
 
 - **`ccm status` shows how long background work has run**, as `(bg 9h)` like the dashboard, and `ccm status --json` gives the estimated start time of the oldest recorded task as `bg_since`. A stale PERMIT keeps its age; the STATUS column widens instead.
+- **`ccm setup-claude-md` replaces a ccm section whose text differs from the current one**, after showing the difference and asking, and `ccm doctor` reports such a section. Run `ccm setup-claude-md` once after updating.
 
 ### Fixed
 
+- **The CLAUDE.md section from `ccm setup-claude-md` describes `ccm send` as it works**: a message to a busy or stopped Claude, or one with a permission dialog open, is queued, and `--now` refuses instead.
 - **The window can return to IDLE when Esc interrupts Claude after a tool result**, instead of staying BUSY for about a minute.
 - **The window stays BUSY when a queued message starts a new turn after Claude's reply**, instead of showing IDLE until that turn ends.
 - **A command run with `!` after Claude's reply no longer keeps the window BUSY.**

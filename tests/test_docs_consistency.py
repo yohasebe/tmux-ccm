@@ -145,22 +145,54 @@ class TestClaudeMdTemplate:
     instructions, so the README must not understate what it adds."""
 
     def _template(self):
-        import subprocess
-        out = subprocess.run(
-            ["bash", "-c",
-             f"source {REPO}/lib/common.sh && _ccm_claude_md_section"],
-            capture_output=True, text=True, timeout=10,
-        )
-        assert out.returncode == 0, out.stderr
-        return out.stdout
+        import ccm_claude_md
+        return ccm_claude_md.SECTION
 
-    @pytest.mark.live_subprocess
     def test_template_still_teaches_send_and_permit_policy(self):
         """If either disappears from the template, the README prose
         describing them becomes wrong in the direction that matters."""
         t = self._template()
         assert "ccm send" in t
         assert "PERMIT" in t and "force" in t
+
+    def _policy_entries(self):
+        """{state: text} of the template's state policy list."""
+        policy = self._template().split("State policy", 1)[1]
+        policy = policy.split("**Handing work back.**", 1)[0]
+        entries = re.findall(
+            r"- \*\*([A-Z]+)\*\* → (.*?)(?=\n    - |\n\n)", policy, re.S)
+        return {state: " ".join(text.split()) for state, text in entries}
+
+    def _guide_defaults(self):
+        """{state: the Default cell} of the guide's send table."""
+        guide = (REPO / "docs" / "guide.md").read_text(encoding="utf-8")
+        table = guide.split("### State policy", 1)[1].split("\n\n", 3)[2]
+        rows = [[c.strip() for c in line.strip("|").split("|")]
+                for line in table.splitlines()[2:]]
+        return {re.match(r"\*\*([A-Z]+)\*\*", r[0]).group(1): r[1]
+                for r in rows}
+
+    def test_template_policy_covers_the_guide_s_states(self):
+        assert set(self._policy_entries()) == set(self._guide_defaults())
+
+    def test_template_policy_starts_as_the_guide_s_default_does(self):
+        """Each entry and each Default cell opens with what `ccm send`
+        does without flags: sent, queued or refused. A session that
+        reads the template must expect the same, or it sends a queued
+        message again."""
+        def outcome(text):
+            word = re.match(r"\W*(\w+)", text).group(1).lower()
+            word = {"send": "sent"}.get(word, word)
+            assert word in ("sent", "queued", "refused"), text
+            return word
+        template, guide = self._policy_entries(), self._guide_defaults()
+        assert ({s: outcome(t) for s, t in template.items()}
+                == {s: outcome(t) for s, t in guide.items()})
+
+    def test_template_names_the_flag_that_refuses_instead_of_queueing(self):
+        t = self._template()
+        assert "`--now`" in t
+        assert "Queued for" in t and "not delivered" in t
 
     @pytest.mark.parametrize("name", list(READMES))
     def test_readme_does_not_re_embed_the_template(self, name):

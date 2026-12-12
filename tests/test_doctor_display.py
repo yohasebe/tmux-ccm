@@ -5,6 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
+import ccm_claude_md
 import ccm_commands
 import ccm_presentation
 import ccm_core
@@ -19,7 +20,7 @@ def healthy(monkeypatch, tmp_path):
     helper._stub_world(monkeypatch, tmp_path, projects=(helper._one_project(),))
     md = tmp_path / 'home' / '.claude' / 'CLAUDE.md'
     md.parent.mkdir()
-    md.write_text('ccm')
+    md.write_text(ccm_claude_md.SECTION)
     return md
 
 
@@ -221,3 +222,30 @@ def test_reception_warning_only_for_windows_hosting_codex(monkeypatch):
     warnings = '\n'.join(text for warning, text in rows if warning)
     assert 'withcodex: no Codex hook reception' in warnings
     assert 'plain: no Codex hook reception' not in warnings
+
+
+@pytest.mark.parametrize('verbose', [False, True])
+def test_a_section_with_another_text_is_reported(healthy, capsys, verbose):
+    healthy.write_text(ccm_claude_md.SECTION.replace('ccm list', 'ccm list-all'))
+    ccm_commands.cmd_doctor(verbose=verbose)
+    out = capsys.readouterr().out
+    assert 'differs from the bundled text' in out and 'ccm setup-claude-md' in out
+    assert 'No issues found' not in out
+
+
+@pytest.mark.parametrize('verbose', [False, True])
+def test_a_file_that_only_mentions_ccm_has_no_section(healthy, capsys, verbose):
+    healthy.write_text('I use ccm every day.\n')
+    ccm_commands.cmd_doctor(verbose=verbose)
+    out = capsys.readouterr().out
+    assert 'ccm section absent' in out
+    assert 'No issues found' not in out
+
+
+@pytest.mark.parametrize('verbose', [False, True])
+def test_damaged_section_markers_are_reported(healthy, capsys, verbose):
+    healthy.write_text(ccm_claude_md.BEGIN + '\ntext\n')
+    ccm_commands.cmd_doctor(verbose=verbose)
+    out = capsys.readouterr().out
+    assert 'markers' in out
+    assert 'No issues found' not in out

@@ -578,7 +578,7 @@ That section teaches every Claude Code session two things.
 
 **Sending prompts with `ccm send`** — worth knowing before you run the command, because this one *writes*: it types a prompt into another project's Claude session. The instructions include the state policy that keeps it safe, above all that a session showing a permission dialog is never typed into, even with `--force`.
 
-`ccm setup-claude-md` prints the full text and asks for confirmation before writing anything, so you can read exactly what will be added.
+`ccm setup-claude-md` prints the full text and asks for confirmation before writing anything, so you can read exactly what will be added. When the file already has a ccm section with another text, such as one an earlier version added, it shows the difference and asks before replacing that section; `ccm doctor` reports such a section.
 
 ### Organize Projects by Category with tmux Sessions
 

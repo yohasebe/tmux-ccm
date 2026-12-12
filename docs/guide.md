@@ -407,7 +407,7 @@ The state check is not the only gate. State detection cannot see a half-typed dr
 |---|---|
 | `--file <path>` | Read message from a file |
 | `--stdin` (or bare `-`) | Read message from stdin |
-| `--no-enter` | Send the text without the final Enter (useful for prefilling a prompt) |
+| `--no-enter` | Send the text without the final Enter (useful for prefilling a prompt). A queued message is submitted when it is delivered: add `--now` to prefill only |
 | `--now` | Fail instead of queueing when the target cannot take the message now |
 | `--force` | Allow sending to a BUSY target (queues into Claude's input buffer) |
 | `--start` | Auto-launch Claude if the target is in SHELL state. The launch re-reads the window first: nothing is typed when a pane already hosts Claude (the message is then delivered to it) or when no pane can be verified as a shell prompt (the send is refused with the reason) |
@@ -1094,8 +1094,8 @@ user's trust review; installation alone does not establish that they run.
 Removal disables loaded ccm hooks and cancels pending notices; restart/review
 Codex as appropriate. Reinstalling restores the adapter; window preferences
 remain as configured. `ccm setup-claude-md` adds the recipient guidance when it is
-not there yet; to replace a section already installed, run `ccm remove-claude-md`
-and then `ccm setup-claude-md` (keep a copy of anything you edited inside it).
+not there yet; when the installed section has another text, it shows the
+difference and asks before replacing it (keep a copy of anything you edited inside it).
 
 Only the hook payload's cwd identifies the project: exactly one registered
 window must contain it, and that window must host exactly one Codex pane.

@@ -96,6 +96,76 @@ teardown() {
     ! grep -qF "<!-- ccm:begin -->" "${MOCK_DIR}/cfg/CLAUDE.md"
 }
 
+# A CLAUDE.md with the user's own text around a ccm section whose text
+# is not this ccm's.
+_claude_md_with_another_section() {
+    {
+        echo "# Mine"
+        echo ""
+        printf '%s\n' "<!-- ccm:begin -->" "another text" "<!-- ccm:end -->"
+        echo ""
+        echo "## After"
+    } > "${MOCK_DIR}/.claude/CLAUDE.md"
+}
+
+@test "setup-claude-md: a section with this ccm's text is left as it is" {
+    run bash -c 'source "$1/lib/common.sh"; echo y | ccm_setup_claude_md' _ "$CCM_ROOT"
+    [ "$status" -eq 0 ]
+    cp "${MOCK_DIR}/.claude/CLAUDE.md" "${MOCK_DIR}/before.md"
+    run bash -c 'source "$1/lib/common.sh"; echo y | ccm_setup_claude_md' _ "$CCM_ROOT"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"up to date"* ]]
+    cmp "${MOCK_DIR}/before.md" "${MOCK_DIR}/.claude/CLAUDE.md"
+}
+
+@test "setup-claude-md: a section with another text is shown and replaced on yes" {
+    _claude_md_with_another_section
+    run bash -c 'source "$1/lib/common.sh"; echo y | ccm_setup_claude_md' _ "$CCM_ROOT"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"-another text"* ]]
+    [[ "$output" == *"replaced"* ]]
+    run bash -c 'source "$1/lib/common.sh"; _ccm_claude_md status "$2"' _ "$CCM_ROOT" "${MOCK_DIR}/.claude/CLAUDE.md"
+    [ "$output" = "current" ]
+    [ "$(head -1 "${MOCK_DIR}/.claude/CLAUDE.md")" = "# Mine" ]
+    [ "$(tail -1 "${MOCK_DIR}/.claude/CLAUDE.md")" = "## After" ]
+    [ "$(grep -cF "<!-- ccm:begin -->" "${MOCK_DIR}/.claude/CLAUDE.md")" -eq 1 ]
+}
+
+@test "setup-claude-md: a section with another text stays without a yes" {
+    _claude_md_with_another_section
+    cp "${MOCK_DIR}/.claude/CLAUDE.md" "${MOCK_DIR}/before.md"
+    run bash -c 'source "$1/lib/common.sh"; echo n | ccm_setup_claude_md' _ "$CCM_ROOT"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"Cancelled."* ]]
+    cmp "${MOCK_DIR}/before.md" "${MOCK_DIR}/.claude/CLAUDE.md"
+}
+
+@test "setup-claude-md: a begin marker without its end changes nothing" {
+    printf '%s\n' "# Mine" "<!-- ccm:begin -->" "text" > "${MOCK_DIR}/.claude/CLAUDE.md"
+    cp "${MOCK_DIR}/.claude/CLAUDE.md" "${MOCK_DIR}/before.md"
+    run bash -c 'source "$1/lib/common.sh"; echo y | ccm_setup_claude_md' _ "$CCM_ROOT"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"marker"* ]]
+    cmp "${MOCK_DIR}/before.md" "${MOCK_DIR}/.claude/CLAUDE.md"
+}
+
+@test "remove-claude-md: a begin marker without its end changes nothing" {
+    printf '%s\n' "# Mine" "<!-- ccm:begin -->" "text" > "${MOCK_DIR}/.claude/CLAUDE.md"
+    cp "${MOCK_DIR}/.claude/CLAUDE.md" "${MOCK_DIR}/before.md"
+    run bash -c 'source "$1/lib/common.sh"; ccm_remove_claude_md' _ "$CCM_ROOT"
+    [ "$status" -ne 0 ]
+    cmp "${MOCK_DIR}/before.md" "${MOCK_DIR}/.claude/CLAUDE.md"
+}
+
+@test "remove-claude-md: the text around the section stays" {
+    _claude_md_with_another_section
+    run bash -c 'source "$1/lib/common.sh"; ccm_remove_claude_md' _ "$CCM_ROOT"
+    [ "$status" -eq 0 ]
+    ! grep -qF "ccm:begin" "${MOCK_DIR}/.claude/CLAUDE.md"
+    [ "$(head -1 "${MOCK_DIR}/.claude/CLAUDE.md")" = "# Mine" ]
+    [ "$(tail -1 "${MOCK_DIR}/.claude/CLAUDE.md")" = "## After" ]
+}
+
 @test "setup-hooks: preserves existing settings" {
     echo '{"permissions":{"allow":["Read"]}}' > "${MOCK_DIR}/.claude/settings.json"
     run ccm_setup_hooks

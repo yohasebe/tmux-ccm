@@ -36,6 +36,7 @@ import ccm_window
 import ccm_agentview
 import ccm_canaries
 import ccm_claude_home
+import ccm_claude_md
 import ccm_commands
 import ccm_presentation
 import ccm_detection
@@ -988,20 +989,23 @@ def cmd_doctor(verbose=False):
                   "See `ccm doctor --verbose` before removing them.")
     claude_md = ccm_claude_home.user_claude_md()
     md_label = ccm_core.shorten_home(claude_md)
-    if os.path.exists(claude_md):
-        try:
-            with open(claude_md, encoding="utf-8") as f:
-                has_ccm = "ccm" in f.read().lower()
-        except (OSError, UnicodeError):
-            has_ccm = None
-        if has_ccm is None:
-            row(WARN, md_label,
-                "could not read — check file permissions and encoding")
-        elif has_ccm:
-            row(OK, md_label, "ccm section present")
-        else:
-            row(WARN, md_label,
-                "ccm section absent — run `ccm setup-claude-md`")
+    md_state = ccm_claude_md.status(claude_md)
+    if md_state == "current":
+        row(OK, md_label, "ccm section present")
+    elif md_state == "outdated":
+        row(WARN, md_label,
+            "ccm section differs from the bundled text — run "
+            "`ccm setup-claude-md` to review the difference")
+    elif md_state == "damaged":
+        row(WARN, md_label,
+            "ccm section markers are not one begin and one end — "
+            "fix them by hand")
+    elif md_state == "unreadable":
+        row(WARN, md_label,
+            "could not read — check file permissions and encoding")
+    elif os.path.exists(claude_md):
+        row(WARN, md_label,
+            "ccm section absent — run `ccm setup-claude-md`")
     else:
         row(WARN, md_label, "missing — run `ccm setup-claude-md`")
 
