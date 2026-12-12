@@ -27,7 +27,7 @@ When choosing between adding a new state, a new rule, or a new suffix, ask the p
 | `DOWN` | `○` | No pane process at all (window deleted while ccm was running). |
 | `IDLE` | `●` | Claude is running and waiting for the next user input (`❯` prompt visible). |
 | `BUSY` | `◉` | Claude is processing — thinking, streaming a response, running a tool, or paused mid-turn for a tool result. Any state where the ball is on Claude's side. |
-| `PERMIT` | `⚠` | A permission dialog or confirmation modal is on screen waiting for the user. `ccm send` never types into it, even with `--force`: the message is queued and delivered once the window is IDLE with an empty input box, or refused with `--now`. A PERMIT that comes only from a subagent's request follows the IDLE or BUSY rule for the main screen instead ([guide](guide.md#sending-prompts-between-projects)). |
+| `PERMIT` | `⚠` | A permission request or confirmation is waiting for the user, on screen or in an external approval tool. `ccm send` never types into it, even with `--force`: the message is queued and delivered once the window is IDLE with an empty input box, or refused with `--now` or `--no-enter`. A PERMIT that comes only from a subagent's request follows the IDLE or BUSY rule for the main screen instead ([guide](guide.md#sending-prompts-between-projects)). |
 | `IGNORED` | `⊘` | Every pane hosting `claude` is excluded via `@ccm_ignore` and no visible pane hosts one. Not a rung of the ladder — a visibility verdict: ccm cannot answer. `ccm send` always refuses (never queued, never auto-started) and points at `ccm unignore`. |
 
 `STATE_PRIORITY` (used for dashboard sorting and status-bar collapsed indicator): `PERMIT < BUSY < IDLE < SHELL < DOWN`. Smaller number = higher priority.

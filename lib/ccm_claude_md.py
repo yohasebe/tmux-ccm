@@ -99,11 +99,10 @@ Use the following commands to discover, inspect, and coordinate other projects:
   of what its own sidekick is doing. Two senders typing into one
   composer interleave into a single garbled prompt.
 
-  Other flags: `--no-enter` (type without submitting; a queued message
-  is submitted when it is delivered, so add `--now` to prefill only),
-  `-y` / `--yes`
-  (skip the interactive confirmation), `--` (end of flag parsing, for
-  messages that start with `-`). Confirmation is auto-skipped when
+  Other flags: `--no-enter` (type without submitting; refused, never
+  queued, when it cannot be typed at once), `-y` / `--yes` (skip the
+  interactive confirmation), `--` (end of flag parsing, for messages
+  that start with `-`). Confirmation is auto-skipped when
   stdin or stdout is not a TTY, so `echo "..." | ccm send <name> --stdin`
   works from shell pipelines and MCP server hooks.
 

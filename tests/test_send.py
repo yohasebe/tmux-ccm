@@ -531,6 +531,71 @@ class TestCmdSend:
         with patch("ccm_core.tmux_cmd", return_value=""), pytest.raises(SystemExit):
             ccm_send.cmd_send(["demo", "--now", "hello"])
 
+    @pytest.mark.parametrize("state", ["BUSY", "SHELL", "PERMIT"])
+    def test_no_enter_is_refused_instead_of_queued(self, monkeypatch, state):
+        """Delivery from the queue submits the message, so a message
+        that must not be submitted is refused where another would be
+        queued."""
+        project = self._make_project(state=state)
+        self._patch_resolution(monkeypatch, project=project)
+        with patch("ccm_core.tmux_cmd", return_value=""), \
+                patch("ccm_spool.enqueue", return_value=("id", 1)) as enqueue, \
+                patch("ccm_send._type_body") as body, \
+                pytest.raises(SystemExit) as exit_info:
+            ccm_send.cmd_send(["demo", "--no-enter", "hello"])
+        assert exit_info.value.code != 0
+        enqueue.assert_not_called()
+        body.assert_not_called()
+
+    def test_busy_refusal_for_no_enter_names_force(self, monkeypatch, capsys):
+        project = self._make_project(state="BUSY")
+        self._patch_resolution(monkeypatch, project=project)
+        with patch("ccm_core.tmux_cmd", return_value=""), \
+                pytest.raises(SystemExit):
+            ccm_send.cmd_send(["demo", "--no-enter", "hello"])
+        err = capsys.readouterr().err
+        assert "--force" in err
+        assert "without submitting" in err
+        assert "mix with Claude's current turn" not in err
+
+    def test_busy_refusal_without_no_enter_is_unchanged(
+            self, monkeypatch, capsys):
+        project = self._make_project(state="BUSY")
+        self._patch_resolution(monkeypatch, project=project)
+        with patch("ccm_core.tmux_cmd", return_value=""), \
+                pytest.raises(SystemExit):
+            ccm_send.cmd_send(["demo", "--now", "hello"])
+        err = capsys.readouterr().err
+        assert "mix with Claude's current turn" in err
+
+    @pytest.mark.parametrize("flag", ["--now", "--no-enter"])
+    def test_permit_held_by_an_external_tool_names_the_tool(
+            self, monkeypatch, capsys, flag):
+        """With no dialog on screen, the refusal points at the tool
+        that reports the request, not at the pane."""
+        project = self._make_project(state="PERMIT")
+        project.permit_where = "approver"
+        self._patch_resolution(monkeypatch, project=project)
+        with patch("ccm_core.tmux_cmd", return_value="\u276f\u00a0\n"), \
+                pytest.raises(SystemExit):
+            ccm_send.cmd_send(["demo", flag, "hello"])
+        err = capsys.readouterr().err
+        assert "Classification: external-approval" in err
+        assert "answer it in approver" in err
+        assert "inspect the dialog" not in err
+
+    def test_dialog_on_screen_is_named_even_with_an_external_tool(
+            self, monkeypatch, capsys):
+        project = self._make_project(state="PERMIT")
+        project.permit_where = "approver"
+        self._patch_resolution(monkeypatch, project=project)
+        tail = ("Do you want to proceed?\n"
+                "Esc to cancel \u00b7 Tab to amend")
+        with patch("ccm_core.tmux_cmd", return_value=tail), \
+                pytest.raises(SystemExit):
+            ccm_send.cmd_send(["demo", "--now", "hello"])
+        assert "Classification: permission-request" in capsys.readouterr().err
+
     def test_send_busy_allowed_with_force(self, monkeypatch):
         project = self._make_project(state="BUSY")
         self._patch_resolution(monkeypatch, project=project)
@@ -1852,13 +1917,25 @@ class TestSendPreTypeRecheck:
         ccm_send.cmd_send(["demo", "--start", "hi"])
         assert self._literal_sent(calls, "hi")
 
-    def test_recheck_busy_refused_without_force(self, monkeypatch):
+    def test_recheck_busy_refused_without_force(self, monkeypatch, capsys):
         """A target that became BUSY during confirmation gets the
         same policy as the initial gate: refuse without --force."""
         calls = self._patch(monkeypatch, "BUSY")
         with pytest.raises(SystemExit):
             ccm_send.cmd_send(["demo", "--now", "hello"])
         assert not self._literal_sent(calls)
+        assert "mix with Claude's current turn" in capsys.readouterr().err
+
+    def test_recheck_busy_refusal_for_no_enter_names_force(
+            self, monkeypatch, capsys):
+        calls = self._patch(monkeypatch, "BUSY")
+        with pytest.raises(SystemExit):
+            ccm_send.cmd_send(["demo", "--no-enter", "hello"])
+        assert not self._literal_sent(calls)
+        err = capsys.readouterr().err
+        assert "became BUSY" in err
+        assert "--force" in err
+        assert "without submitting" in err
 
     def test_recheck_busy_sends_with_force(self, monkeypatch):
         calls = self._patch(monkeypatch, "BUSY")

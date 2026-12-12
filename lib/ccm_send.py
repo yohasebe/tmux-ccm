@@ -2,29 +2,14 @@
 Claude Code session.
 
 This is the most state-aware of the ccm commands and the only one
-that mutates a *different* project's pane via `send-keys`. The
-state-based gating policy is the safety story:
-
-  - **IDLE / DONE**: send immediately
-  - **BUSY**: refuse without `--force`. With `--force`, the message
-    queues into Claude's input buffer (mixes with the current turn,
-    user must want this)
-  - **PERMIT**: ALWAYS refuse — typing into a permission dialog
-    could accidentally approve or deny a tool call. The classifier
-    in `ccm_constants.classify_permit_modal` distinguishes
-    permission dialogs from safer modals (session-resume, /model
-    picker) but the refusal is still unconditional; the
-    classification only shapes the guidance message
-  - **SHELL**: refuse without `--start`. With `--start`, launch
-    Claude (`claude --continue ...`) and poll until the target
-    reaches IDLE before sending. A fixed wait would mis-deliver
-    the message when `claude --continue` triggers a follow-on
-    action — most commonly an auto `/compact` on resume of a
-    long session, or a session-resume picker (PERMIT modal) —
-    because the keystrokes would land mid-modal and be eaten or
-    queued into a dialog. Polling refuses with the captured pane
-    tail so the operator can see exactly what happened and finish
-    by hand
+that mutates a *different* project's pane via `send-keys`. What each
+target state does with a message (sent, queued, refused) is the
+table in docs/guide.md, "Sending prompts between projects". Two
+rules hold whatever the flags: a PERMIT target is never typed into,
+since a key could answer its dialog (`classify_permit_modal` only
+shapes the refusal's guidance), and `--start` polls until the
+launched Claude reaches IDLE rather than waiting a fixed time, since
+a resume can open a picker or compact first.
 
 The gating snapshot can go stale while the interactive confirmation
 prompt blocks, so the delivery pane's raw state is re-checked via
@@ -33,7 +18,7 @@ prompt blocks, so the delivery pane's raw state is re-checked via
 aborts the send instead of receiving the body.
 
 Multi-line messages (`\\n` in body) are converted to `M-Enter`
-between lines + a final `Enter`, matching Claude Code's "newline
+between lines + the submit `Enter` (unless `--no-enter`), matching Claude Code's "newline
 without submit" key convention so a multi-line prompt arrives as
 one turn rather than several.
 
@@ -631,6 +616,8 @@ def _composer_draft_fragment(pane_target):
 _SEND_USAGE = (
     "Usage: ccm send <name|#idx> <message> "
     "[--file path] [--stdin|-] [--force] [--start] [--now] [--no-enter] [-y|--yes]\n"
+    "       --now refuses instead of queueing; --no-enter types without\n"
+    "       submitting and is never queued\n"
     # `--` is the only way to send a message that starts with a dash,
     # and a user who needs it is by definition looking at a message
     # ccm just tried to parse as flags — so it belongs in the usage
@@ -667,6 +654,19 @@ def _queue_message(project_name, message, reason):
         f"  Inspect: `ccm spool list` · withdraw: "
         f"`ccm spool cancel {msg_id} {project_name}`"
     )
+
+
+def _busy_refusal(project_name, when, no_enter):
+    """The refusal for a BUSY target that got no `--force`."""
+    if no_enter:
+        return (
+            f"{project_name} {when} — send refused. Wait until it is "
+            "idle, or add --force to type the text into its input box "
+            "now, still without submitting.")
+    return (
+        f"{project_name} {when}. The message would queue in the input "
+        "buffer and mix with Claude's current turn. Use --force if "
+        "that is what you want.")
 
 
 def _agents_tui_blocks_send(pane_target, project_name, message, now):
@@ -710,7 +710,8 @@ def cmd_send(args):
       ccm send <name|#idx> <message>       Send literal message + Enter
       ccm send <name> --file <path>        Read message from file
       ccm send <name> --stdin              Read message from stdin
-      ccm send <name> --no-enter <msg>     Send without submitting
+      ccm send <name> --no-enter <msg>     Send without submitting;
+                                           never spooled
       ccm send <name> --force <msg>        Send to a BUSY project (queued)
       ccm send <name> --start <msg>        Auto-launch Claude if SHELL
       ccm send <name> --now <msg>          Fail instead of spooling when
@@ -770,6 +771,11 @@ def cmd_send(args):
 
     if not target:
         ccm_core.ccm_die(_SEND_USAGE)
+
+    # Delivery from the queue submits the message, so a message that
+    # must not be submitted is never queued.
+    if no_enter:
+        now = True
 
     # Resolve message source (exactly one of the three)
     positional_message = " ".join(positional_parts) if positional_parts else None
@@ -973,6 +979,13 @@ def cmd_send(args):
             ) or ""
         tail_lines = [l for l in raw_tail.split("\n") if l.strip()][-8:]
         category, guidance = ccm_core.classify_permit_modal(raw_tail)
+        if category == "unknown-permit" and matched.permit_where:
+            # No dialog was recognized: name the tool reporting the request.
+            category = "external-approval"
+            guidance = (
+                f"{matched.permit_where} reports a permission request "
+                "waiting for an answer.\n"
+                f"User action required: answer it in {matched.permit_where}.")
         lines = [
             f"{project_name} is in PERMIT state — send refused.",
             f"  Classification: {category}",
@@ -1109,11 +1122,7 @@ def cmd_send(args):
         if not now:
             _queue_message(project_name, message, "target is BUSY")
             return
-        ccm_core.ccm_die(
-            f"{project_name} is BUSY. The message would queue in the "
-            "input buffer and mix with Claude's current turn. Use --force "
-            "if that is what you want."
-        )
+        ccm_core.ccm_die(_busy_refusal(project_name, "is BUSY", no_enter))
 
     if state == "IDLE" and _agents_tui_blocks_send(
             pane_target, project_name, message, now):
@@ -1197,12 +1206,9 @@ def cmd_send(args):
             _queue_message(project_name, message,
                            "target became BUSY mid-send")
             return
-        ccm_core.ccm_die(
-            f"{project_name} became BUSY after the initial state "
-            "check. The message would queue in the input buffer and "
-            "mix with Claude's current turn. Use --force if that is "
-            "what you want."
-        )
+        ccm_core.ccm_die(_busy_refusal(
+            project_name, "became BUSY after the initial state check",
+            no_enter))
 
     # Defensively exit any tmux mode on the target pane. Without this,
     # a pane stuck in copy-mode would interpret the message characters
