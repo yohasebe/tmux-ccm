@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Changed
 
 - **`ccm status` shows how long background work has run**, as `(bg 9h)` like the dashboard, and `ccm status --json` gives the estimated start time of the oldest recorded task as `bg_since`. A stale PERMIT keeps its age; the STATUS column widens instead.
+- **The dashboard settles sooner after it opens**: its first paint already shows pane counts, sidekick names and permission modes, and the full state follows without a pause.
 - **`ccm send --no-enter` is refused instead of queued** when the target cannot take the text at once, since a queued message is submitted when it is delivered.
 - **`ccm setup-claude-md` replaces a ccm section whose text differs from the current one**, after showing the difference and asking, and `ccm doctor` reports such a section. Run `ccm setup-claude-md` once after updating.
 

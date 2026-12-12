@@ -1367,7 +1367,7 @@ def _codex_hook_activity(strict=False):
 
 
 def build_project_list(fast=False, *, by_window=False, window_id=None,
-                       windows=None, strict=False):
+                       windows=None, strict=False, panes=False):
     """Build the active project list from tmux state.
 
     One Project per project directory, the first window that has it
@@ -1392,9 +1392,17 @@ def build_project_list(fast=False, *, by_window=False, window_id=None,
       - fast=False → slow path. Runs the full detection pipeline
                      (process tree + capture-pane + JSONL + event log)
                      and refreshes git/port caches.
+
+    `panes` adds to the fast path a row's pane count and the names of
+    its external agents, from one pane listing, and its permission
+    mode, from the session's event log. For a first paint that the
+    slow path's result replaces a moment later. A row's ignored panes
+    and its sidekicks' states stay with the slow path. A mock state
+    shows none of them, on every build alike.
     """
     if _force_mock_state():
         fast = True
+        panes = False
 
     raw = (windows if windows is not None
            else tmux_cmd("list-windows", "-a", "-F", _WINDOW_FORMAT))
@@ -1404,6 +1412,10 @@ def build_project_list(fast=False, *, by_window=False, window_id=None,
 
     ps_lines = [] if fast else ps_snapshot().strip().split("\n")
     panes_cache = [] if fast else _build_panes_cache()
+    # What a row shows of its panes. Detection reads `panes_cache`
+    # only, which the fast path leaves empty.
+    shown_panes = (panes_cache if not fast
+                   else _build_panes_cache() if panes else [])
     import ccm_roles
     for pc in panes_cache:
         if len(pc) >= 8 and pc[7] and (only is None or pc[0] in only):
@@ -1457,11 +1469,11 @@ def build_project_list(fast=False, *, by_window=False, window_id=None,
         proj_dir = row["proj_dir"]
         branch = read_cache_file(CCM_GIT_CACHE_DIR, proj_dir) if proj_dir else ""
         ports = read_cache_file(CCM_PORT_CACHE_DIR, proj_dir) if proj_dir else ""
-        pane_count = 1 if fast else _count_panes(panes_cache, row["window_id"])
+        pane_count = _count_panes(shown_panes, row["window_id"])
         ignored_panes = (0 if fast else _resolve_ignored_panes(
             panes_cache, row["window_id"], ps_lines))
-        external_agents = (() if fast else _resolve_external_agent_panes(
-            panes_cache, row["window_id"]))
+        external_agents = _resolve_external_agent_panes(
+            shown_panes, row["window_id"])
         if attention_markers is None:
             attention_markers = {}
             # The reader runs even when the display is toggled off,
@@ -1489,15 +1501,15 @@ def build_project_list(fast=False, *, by_window=False, window_id=None,
         busy_agents = tuple(sorted(
             {name for name, st in pane_states.values() if st == "BUSY"}))
 
-        # Permission-mode badge (slow path, live sessions only). The
-        # events tail was just read by detection for this same cycle,
-        # so this is a cache hit, not extra I/O. `or ""` collapses the
+        # Permission-mode badge (live sessions only; the fast path
+        # shows it with `panes`). On the slow path, detection may
+        # already have cached the event tail. `or ""` collapses the
         # None-vs-"" session_id semantics to the authoritative "no
         # session" form — a legacy window without the bulk field must
         # not trigger a per-project tmux lookup here (display-only
         # data is not worth a subprocess; it self-heals next cycle).
         permission_mode = ""
-        if not fast and state in ("BUSY", "IDLE", "PERMIT"):
+        if (not fast or panes) and state in ("BUSY", "IDLE", "PERMIT"):
             try:
                 permission_mode = ccm_signals.read_latest_permission_mode(
                     proj_dir, session_id=row["cached_session_id"] or "")

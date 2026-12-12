@@ -119,8 +119,6 @@ class RefreshMixin:
 
     def _refresh_loop(self):
         """Background thread: periodic state refresh."""
-        # First refresh: fast (no git/port)
-        time.sleep(0.3)
         try:
             projects = build_project_list(fast=False)
             # Skip the bg-section roster read when the section is

@@ -321,7 +321,7 @@ class Dashboard(RefreshMixin, InputMixin, ActionsMixin, RenderMixin, MenuMixin,
 
         # Instant first paint from cached state. This first build
         # establishes the frozen display order for the popup's lifetime.
-        self._set_projects_stable(build_project_list(fast=True))
+        self._set_projects_stable(build_project_list(fast=True, panes=True))
         self._select_current_project()
         # Fetch bg sessions synchronously on initial paint when the
         # section is visible, so the user doesn't see "Background

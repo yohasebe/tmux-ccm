@@ -320,6 +320,88 @@ class TestBuildProjectListIsolation:
 
 
 
+class TestBuildProjectListFastWithPanes:
+    """`panes` gives the fast path's rows what one pane listing and
+    the event files hold, and nothing detection would have to run for."""
+
+    WINDOWS = (
+        "0:1\tproj-a\t/p/a\tIDLE\t0\t1234567890" + "\t" * 9 + "@1\n"
+        "0:2\tproj-b\t/p/b\tSHELL\t0\t1234567890" + "\t" * 9 + "@2"
+    )
+    PANES = (
+        "@1\t100\t%1\tclaude\t1\t40\t\t"
+        '{"role":"primary","agent":"claude","ignore":false}' "\t\n"
+        "@1\t101\t%2\tcodex\t0\t40\t\t\t\n"
+        "@2\t102\t%3\tzsh\t1\t40\t\t\t"
+    )
+
+    def _build(self, monkeypatch, **kwargs):
+        calls = []
+
+        def tmux(*args, **kw):
+            calls.append(args[0])
+            return self.PANES if args[0] == "list-panes" else self.WINDOWS
+
+        monkeypatch.setattr(ccm_core, "tmux_cmd", tmux)
+        monkeypatch.setattr(
+            ccm_rules, "evaluate_fast",
+            lambda prev_state, proj_dir, now=None, **kw: prev_state)
+        monkeypatch.setattr(
+            ccm_signals, "read_latest_permission_mode",
+            lambda proj_dir, session_id=None: "auto")
+        monkeypatch.setattr(
+            ccm_core, "ps_snapshot",
+            lambda: pytest.fail("the fast path must not read ps"))
+        self.detection_panes = []
+        resolve = ccm_core._resolve_window_state
+
+        def resolve_state(row, fast, panes_cache, *rest):
+            self.detection_panes.append(list(panes_cache))
+            return resolve(row, fast, panes_cache, *rest)
+
+        monkeypatch.setattr(ccm_core, "_resolve_window_state", resolve_state)
+        with patch("ccm_roles.reconcile") as reconcile:
+            projects = ccm_core.build_project_list(fast=True, **kwargs)
+        return {p.name: p for p in projects}, calls, reconcile
+
+    def test_rows_carry_pane_count_agents_and_mode(self, monkeypatch):
+        rows, calls, _ = self._build(monkeypatch, panes=True)
+        assert rows["proj-a"].pane_count == 2
+        assert rows["proj-a"].external_agents == ("codex",)
+        assert rows["proj-a"].permission_mode == "auto"
+        assert rows["proj-b"].pane_count == 1
+        assert rows["proj-b"].external_agents == ()
+        assert calls.count("list-panes") == 1
+
+    def test_mode_is_shown_for_live_sessions_only(self, monkeypatch):
+        rows, _, _ = self._build(monkeypatch, panes=True)
+        assert rows["proj-b"].permission_mode == ""
+
+    def test_the_pane_listing_does_not_reach_detection(self, monkeypatch):
+        """Detection and the role records need ps beside the listing;
+        without it they would take every pane for a shell."""
+        _, _, reconcile = self._build(monkeypatch, panes=True)
+        reconcile.assert_not_called()
+        assert self.detection_panes == [[], []]
+
+    def test_a_mock_state_shows_no_pane_details(self, monkeypatch):
+        """Every build of a mock state is a fast one, so the first
+        paint must not show what the next would take away."""
+        monkeypatch.setattr(ccm_core, "_force_mock_state", lambda: True)
+        rows, calls, _ = self._build(monkeypatch, panes=True)
+        assert "list-panes" not in calls
+        assert rows["proj-a"].pane_count == 1
+        assert rows["proj-a"].external_agents == ()
+        assert rows["proj-a"].permission_mode == ""
+
+    def test_without_panes_the_fast_path_lists_no_panes(self, monkeypatch):
+        rows, calls, _ = self._build(monkeypatch)
+        assert "list-panes" not in calls
+        assert rows["proj-a"].pane_count == 1
+        assert rows["proj-a"].external_agents == ()
+        assert rows["proj-a"].permission_mode == ""
+
+
 class TestBuildProjectListSubprocessCount:
     """Regression guard against the N+1 tmux subprocess class of
     perf bug. `build_project_list` should issue a bounded number of

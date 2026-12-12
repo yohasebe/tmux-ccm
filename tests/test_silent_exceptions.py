@@ -181,7 +181,9 @@ class TestDashboardRefreshLoopSmoke:
         import dashboard
         # Speed up the loop's sleep waits.
         monkeypatch.setattr("dashboard_refresh.REFRESH_INTERVAL", 0.0)
-        monkeypatch.setattr("dashboard_refresh.time.sleep", lambda *_: None)
+        steps = []
+        monkeypatch.setattr("dashboard_refresh.time.sleep",
+                            lambda *_: steps.append("sleep"))
 
         # The loop's own `except Exception: log_caught_exception(...)`
         # would swallow exactly the NameError/AttributeError class of
@@ -229,6 +231,7 @@ class TestDashboardRefreshLoopSmoke:
         # Exit after one body cycle: the data-source stub flips
         # `running` off so the next outer-loop check terminates.
         def stop_loop(*_a, **_kw):
+            steps.append("build")
             d.running = False
             return []
 
@@ -236,6 +239,8 @@ class TestDashboardRefreshLoopSmoke:
 
         # The loop must complete without swallowing any exception.
         d._refresh_loop()
+        # Detection starts at once: the first paint's rows wait for it.
+        assert steps[0] == "build"
         assert caught == [], (
             f"_refresh_loop silently caught exception(s) in scope(s) "
             f"{caught} — the smoke test scaffold is missing an "

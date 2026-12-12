@@ -2469,8 +2469,13 @@ class TestInitialProjectSelection:
                                  window_id="@4"),
                 ccm_core.Project("popup:2", "2", "beta", "/tmp/b", "IDLE",
                                  window_id="@6")]
-        _patch_dashboard(monkeypatch, "build_project_list",
-                         lambda fast=False: rows if projects else [])
+        self.builds = []
+
+        def build(**kw):
+            self.builds.append(kw)
+            return rows if projects else []
+
+        _patch_dashboard(monkeypatch, "build_project_list", build)
         _patch_dashboard(monkeypatch, "get_session", lambda: "popup")
 
         def tmux(*args):
@@ -2491,6 +2496,11 @@ class TestInitialProjectSelection:
         monkeypatch.setattr(d, "_render_current", lambda s: painted.append(d.selected))
         d.run(_make_mock_stdscr())
         return d, painted
+
+    def test_first_paint_rows_come_from_stored_state_with_pane_details(
+            self, monkeypatch):
+        self._open(monkeypatch)
+        assert self.builds == [{"fast": True, "panes": True}]
 
     def test_first_paint_selects_opening_project_in_popup(self, monkeypatch):
         d, painted = self._open(monkeypatch)
