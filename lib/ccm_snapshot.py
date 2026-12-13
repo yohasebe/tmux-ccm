@@ -365,19 +365,21 @@ def cmd_snapshot_list():
         print("No snapshots.")
         return
 
-    print(f"{ccm_core._C_BOLD}{'NAME':<20} {'CREATED':<24} "
+    # The file name is the name `ccm start` and `snapshot delete` take.
+    names = [os.path.splitext(os.path.basename(fp))[0] for fp in files]
+    width = max([20] + [ccm_render.display_width(n) for n in names])
+    print(f"{ccm_core._C_BOLD}{'NAME':<{width}} {'CREATED':<24} "
           f"{'PROJECTS'}{ccm_core._C_RESET}")
-    print(f"{'----':<20} {'-------':<24} {'--------'}")
+    print(f"{'----':<{width}} {'-------':<24} {'--------'}")
 
-    for fp in files:
+    for fp, name in zip(files, names):
         try:
             with open(fp, encoding="utf-8") as f:
                 data = json.load(f)
-            name = data.get("name", os.path.splitext(os.path.basename(fp))[0])
             created = data.get("created", "-")
             count = len(data.get("projects", []))
             print(
-                f"{ccm_render.pad_to_width(name, 20)} "
+                f"{ccm_render.pad_to_width(name, width)} "
                 f"{ccm_render.pad_to_width(created, 24)} {count}"
             )
         except (json.JSONDecodeError, OSError):

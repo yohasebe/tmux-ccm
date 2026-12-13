@@ -284,3 +284,51 @@ class TestTmuxBatchFailureLogging:
         with patch("ccm_core.subprocess.run", return_value=fake):
             ccm_core.tmux_batch(("set", "-g", "status", "5"))
         assert self._read_log() == []
+
+
+class TestAutosaveTriggerRetry:
+    """A capture that saw the windows change is tried again before the
+    failure is reported."""
+
+    def _changed(self):
+        return ccm_snapshot.store.CaptureChanged("changed")
+
+    @patch("ccm_commands.time.sleep")
+    @patch("ccm_core.ccm_warn")
+    def test_changed_capture_is_retried_without_a_warning(self, mock_warn, mock_sleep):
+        with patch("ccm_snapshot.cmd_snapshot_save",
+                   side_effect=[self._changed(), True]) as mock_save:
+            ccm_commands._autosave_trigger()
+        assert mock_save.call_count == 2
+        mock_sleep.assert_called_once_with(ccm_commands._AUTOSAVE_RETRY_SEC)
+        mock_warn.assert_not_called()
+
+    @patch("ccm_commands.time.sleep")
+    @patch("ccm_core.ccm_warn")
+    def test_third_attempt_that_saves_does_not_warn(self, mock_warn, mock_sleep):
+        with patch("ccm_snapshot.cmd_snapshot_save",
+                   side_effect=[self._changed(), self._changed(), True]) as mock_save:
+            ccm_commands._autosave_trigger()
+        assert mock_save.call_count == 3
+        assert mock_sleep.call_count == 2
+        mock_warn.assert_not_called()
+
+    @patch("ccm_commands.time.sleep")
+    @patch("ccm_core.ccm_warn")
+    def test_capture_that_keeps_changing_warns_once(self, mock_warn, mock_sleep):
+        with patch("ccm_snapshot.cmd_snapshot_save",
+                   side_effect=[self._changed() for _ in range(3)]) as mock_save:
+            ccm_commands._autosave_trigger()
+        assert mock_save.call_count == 3
+        assert mock_sleep.call_count == 2
+        mock_warn.assert_called_once()
+        assert "Autosave failed" in mock_warn.call_args.args[0]
+
+    @patch("ccm_commands.time.sleep")
+    @patch("ccm_core.ccm_warn")
+    @patch("ccm_snapshot.cmd_snapshot_save", side_effect=OSError("disk full"))
+    def test_other_failures_are_not_retried(self, mock_save, mock_warn, mock_sleep):
+        ccm_commands._autosave_trigger()
+        mock_save.assert_called_once()
+        mock_sleep.assert_not_called()
+        mock_warn.assert_called_once()

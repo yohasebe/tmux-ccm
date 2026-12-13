@@ -633,3 +633,37 @@ def test_checkpoint_refuses_an_unknown_agent_value(env, monkeypatch, agent):
     data['projects'][0]['restore']['panes'][1]['agent'] = agent
     with pytest.raises(store.SnapshotError):
         store.validate(data)
+
+
+def test_list_names_each_snapshot_by_its_file(env, capsys):
+    seed(env)
+    kept = '_autosave-held-back-0123abcd'
+    (env / f'{kept}.json').write_bytes((env / '_autosave.json').read_bytes())
+    snapshot.cmd_snapshot_list()
+    lines = capsys.readouterr().out.splitlines()[2:]
+    rows = [line.split() for line in lines]
+    assert sorted(r[0] for r in rows) == ['_autosave', kept]
+    assert all(len(r) == 3 for r in rows)
+    assert len({line.index(r[1]) for line, r in zip(lines, rows)}) == 1
+
+
+@pytest.mark.parametrize('nth, blank', [(2, True), (3, False)])
+def test_autosave_trigger_saves_after_a_capture_that_changed(env, monkeypatch, nth, blank):
+    # Query `nth` of the first capture differs: the pane listing comes
+    # back empty, or the second window listing shows another layout.
+    seed(env)
+    query = ccm_core.tmux_query
+    calls, waits, warnings = [0], [], []
+    def changing(command, *args, **kwargs):
+        calls[0] += 1
+        raw = query(command)
+        if calls[0] == nth:
+            return '' if blank else raw.replace('80x24', '81x24')
+        return raw
+    monkeypatch.setattr(ccm_core, 'tmux_query', changing)
+    monkeypatch.setattr(ccm_commands.time, 'sleep', waits.append)
+    monkeypatch.setattr(ccm_core, 'ccm_warn', warnings.append)
+    ccm_commands._autosave_trigger()
+    assert warnings == []
+    assert waits == [ccm_commands._AUTOSAVE_RETRY_SEC]
+    assert store.read(env / '_autosave.json')['projects'][0]['name'] == 'alpha'

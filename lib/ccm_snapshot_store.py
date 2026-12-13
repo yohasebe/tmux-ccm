@@ -14,7 +14,8 @@ import re
 import tempfile
 import time
 
-from ccm_snapshot_errors import EmptySnapshot, SnapshotError, TmuxFailure, WindowProblem  # noqa: F401
+from ccm_snapshot_errors import (CaptureChanged, EmptySnapshot, SnapshotError,  # noqa: F401
+                                 TmuxFailure, WindowProblem)
 import ccm_core
 import ccm_detection
 import ccm_pane_state
@@ -278,7 +279,7 @@ def collect(name, sealed=False, seen=None):
         wp = sorted((p for p in panes if p['window_id'] == w['window_id']),
                     key=lambda p: int(p['pane_index']))
         if len(wp) != int(w['window_panes']):
-            raise SnapshotError('Pane count changed during capture; retry')
+            raise CaptureChanged('Pane count changed during capture; retry')
         # The docked dashboard is ccm's own, passing through: the checkpoint
         # describes the window as it is without it.
         layout = normalize_layout(w['window_layout'])
@@ -335,7 +336,7 @@ def collect(name, sealed=False, seen=None):
         if state in ('PERMIT', 'BUSY'):
             interrupted.append({'name': w['@ccm_project'], 'state': state})
     if _inventory() != before:
-        raise SnapshotError('Window or pane state changed during capture; retry')
+        raise CaptureChanged('Window or pane state changed during capture; retry')
     for pane, raw, agent in observed_roles:
         ccm_roles.reconcile(pane, raw, agent)
     data = validate({'version': 2, 'name': name,

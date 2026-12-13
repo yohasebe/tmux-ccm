@@ -13,6 +13,11 @@ class EmptySnapshot(SnapshotError):
     pass
 
 
+class CaptureChanged(SnapshotError):
+    """Windows or panes changed while they were being read. Nothing was
+    written; the same capture may succeed a moment later."""
+
+
 class TmuxFailure(SnapshotError):
     """A tmux command or listing failed. A restore asks a fresh listing
     whether the window it was working on is gone before blaming it alone."""

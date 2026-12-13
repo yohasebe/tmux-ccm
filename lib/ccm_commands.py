@@ -27,6 +27,7 @@ import os
 import shlex
 import subprocess
 import sys
+import time
 from datetime import datetime
 
 # `ccm_core` is imported for its (mockable) helpers AND for the runtime
@@ -57,6 +58,9 @@ from ccm_core import _C_BOLD, _C_RESET
 # ─── Session commands ───
 
 
+_AUTOSAVE_RETRY_SEC = 0.5
+
+
 def _autosave_trigger():
     """Save synchronously through the shared snapshot writer.
 
@@ -64,10 +68,20 @@ def _autosave_trigger():
     caller. We do, however, surface the failure as a warning so
     the user is not left silently believing a snapshot exists.
     """
-    try:
-        ccm_snapshot.cmd_snapshot_save("_autosave", quiet=True)
-    except Exception as exc:
-        ccm_core.ccm_warn(f"Autosave failed: {exc}")
+    # The command that asks for the save has often just changed a window
+    # (a shell or Claude starting in it), so a capture that saw the
+    # windows change is tried again.
+    for last in (False, False, True):
+        try:
+            ccm_snapshot.cmd_snapshot_save("_autosave", quiet=True)
+        except ccm_snapshot.store.CaptureChanged as exc:
+            if not last:
+                time.sleep(_AUTOSAVE_RETRY_SEC)
+                continue
+            ccm_core.ccm_warn(f"Autosave failed: {exc}")
+        except Exception as exc:
+            ccm_core.ccm_warn(f"Autosave failed: {exc}")
+        return
 
 
 def cmd_add(directory, name="", start_claude=True, _loading=False,
