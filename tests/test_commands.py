@@ -741,6 +741,25 @@ class TestCmdAdd:
         with pytest.raises(SystemExit):
             ccm_commands.cmd_add(str(proj_dir), "existing")
 
+    @pytest.mark.parametrize("registered, given", [("fall", "Fall"), ("Fall", "fall")])
+    @patch("ccm_core.tmux_cmd")
+    @patch("ccm_core.require_session", return_value="main")
+    def test_add_refuses_a_directory_registered_in_another_letter_case(
+            self, mock_session, mock_tmux, tmp_path, registered, given):
+        (tmp_path / "Fall").mkdir()
+        if ccm_core._F_GETPATH is None or not (tmp_path / "fall").is_dir():
+            pytest.skip("needs a case-insensitive volume and F_GETPATH")
+
+        def tmux(*args, **kwargs):
+            if args[0] == "list-windows":
+                return f"1\tw\tw\t{tmp_path / registered}\t@1"
+            if args[0] == "new-window":
+                pytest.fail("a window was created for a registered directory")
+            return ""
+        mock_tmux.side_effect = tmux
+        with pytest.raises(SystemExit):
+            ccm_commands.cmd_add(str(tmp_path / given), "other")
+
     @patch("ccm_commands._autosave_trigger")
     @patch("ccm_core.hooks_configured", return_value=True)
     @patch("ccm_core.tmux_batch")

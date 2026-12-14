@@ -174,12 +174,9 @@ def cmd_add(directory, name="", start_claude=True, _loading=False,
         ccm_core.ccm_die(f"Project window already exists: {name}")
 
     # Check for duplicate directory
+    same = ccm_core.canonical_dir(directory)
     for _idx, _wn, _proj, existing_dir, _wid in ccm_core.list_windows_raw(session):
-        try:
-            real_existing = os.path.realpath(os.path.expanduser(existing_dir))
-        except OSError:
-            real_existing = existing_dir
-        if directory == real_existing:
+        if ccm_core.canonical_dir(existing_dir) == same:
             ccm_core.ccm_die(f"Directory already registered as project '{_proj}': {existing_dir}")
 
     # Create new window. `-c` expands tmux formats. Addressed by id from

@@ -7,6 +7,8 @@ ambiguity refuses, and delivery is confirmed by capture. Where ccm
 reads a sidekick's screen (Codex, Antigravity), a dialog waiting for
 a key refuses too."""
 
+import os
+
 import pytest
 
 import ccm_core
@@ -326,6 +328,20 @@ class TestSidekickSend:
         calls = self._stub(monkeypatch,
                            panes=(("%2", "kimi", "/example/proj/sub"),),
                            capture=_MSG)
+        ccm_send.cmd_sidekick_send([_MSG])
+        assert self._keys(calls, "-l", "--", _MSG)
+
+    def test_project_dir_in_another_letter_case_allowed(self, monkeypatch, tmp_path):
+        """On a volume that ignores case, the window's registered
+        directory and the pane's cwd may spell the same folder
+        differently."""
+        (tmp_path / "Fall").mkdir()
+        typed = tmp_path / "fall"
+        if ccm_core._F_GETPATH is None or not typed.is_dir():
+            pytest.skip("needs a case-insensitive volume and F_GETPATH")
+        stored = os.path.realpath(str(tmp_path / "Fall"))
+        calls = self._stub(monkeypatch, ccm_dir=str(typed),
+                           panes=(("%2", "kimi", stored),), capture=_MSG)
         ccm_send.cmd_sidekick_send([_MSG])
         assert self._keys(calls, "-l", "--", _MSG)
 

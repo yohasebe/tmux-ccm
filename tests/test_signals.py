@@ -128,6 +128,28 @@ class TestCleanupProjectRuntimeFiles:
         (tmp_path / "port-cache" / cwd_key).write_text("3000")
         return cwd_key
 
+    def test_branch_and_port_caches_use_the_reader_key(self, tmp_path, monkeypatch):
+        # The hooks key the marker on realpath; the branch and port
+        # caches use `canonical_dir`, which also takes the stored letter
+        # case on macOS. A typed spelling below may differ from both.
+        self._setup_tmp(tmp_path, monkeypatch)
+        stored = tmp_path / "Proj"
+        stored.mkdir()
+        typed = tmp_path / "proj"
+        project = str(typed if typed.is_dir() else stored)
+        monkeypatch.setattr(ccm_signals, "_session_id_from_tmux", lambda d: None)
+        marker = ccm_core.md5_hash(os.path.realpath(project))
+        cache = ccm_core.md5_hash(ccm_core.canonical_dir(project))
+        (tmp_path / "notified" / marker).write_text("0 COMPLETED")
+        for key in (marker, cache):
+            (tmp_path / "git-cache" / key).write_text("main")
+            (tmp_path / "port-cache" / key).write_text("3000")
+        ccm_signals.cleanup_project_runtime_files(project, "", "@1")
+        assert not (tmp_path / "notified" / marker).exists()
+        for key in (marker, cache):
+            assert not (tmp_path / "git-cache" / key).exists()
+            assert not (tmp_path / "port-cache" / key).exists()
+
     def test_removes_all_runtime_files(self, tmp_path, monkeypatch):
         self._setup_tmp(tmp_path, monkeypatch)
         project = "/x/proj-a"

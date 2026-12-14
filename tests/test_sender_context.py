@@ -294,3 +294,27 @@ def test_ancestor_verifies_pane_even_with_unreadable_cwd(context, monkeypatch):
 
     monkeypatch.setattr(ccm_core.os, 'getcwd', missing)
     assert ccm_core.caller_context() == ('old', '%1')
+
+
+def _case_insensitive(directory):
+    other = directory.parent / directory.name.swapcase()
+    if ccm_core._F_GETPATH is None or not other.is_dir():
+        pytest.skip("needs a case-insensitive volume and F_GETPATH")
+    return other
+
+
+def test_registered_directory_in_another_letter_case_matches_the_cwd(context):
+    # No process ancestry (ps is empty): the cwd must prove the pane.
+    state, old, current = context
+    typed = _case_insensitive(current)
+    state.update(pane_dir=str(typed), pane_name='current')
+    assert ccm_core.caller_context(resolve_project=False) == ('current', '%1')
+    state.update(pane_dir=str(old), pane_name='old', windows=f'@2\tcurrent\t{typed}')
+    assert ccm_core.caller_context() == ('current', '')
+
+
+def test_two_windows_of_one_directory_in_two_spellings_stay_ambiguous(context):
+    state, old, current = context
+    typed = _case_insensitive(current)
+    state['windows'] = f'@2\tcurrent\t{current}\n@3\tcopy\t{typed}'
+    assert ccm_core.caller_context() == ('unknown', '')

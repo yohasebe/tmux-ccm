@@ -1246,3 +1246,48 @@ def test_a_malformed_registry_session_id_resolves_to_no_session(bad, monkeypatch
 @pytest.mark.parametrize("value,flag", [("1", True), ("yes", True), ("0", False), ("", False)])
 def test_stored_bg_flag_reads_alike_everywhere(value, flag):
     assert ccm_core.bg_flag_set(value) is flag
+
+
+class TestCanonicalDir:
+    """`canonical_dir` gives one form for every spelling of a directory."""
+
+    @staticmethod
+    def _other_case(tmp_path):
+        stored = tmp_path / "Fall"
+        stored.mkdir()
+        typed = tmp_path / "fall"
+        if ccm_core._F_GETPATH is None or not typed.is_dir():
+            pytest.skip("needs a case-insensitive volume and F_GETPATH")
+        return stored, typed
+
+    def test_other_letter_case_takes_the_stored_spelling(self, tmp_path):
+        stored, typed = self._other_case(tmp_path)
+        assert ccm_core.canonical_dir(str(typed)) == ccm_core.canonical_dir(str(stored))
+        assert os.path.basename(ccm_core.canonical_dir(str(typed))) == "Fall"
+
+    def test_missing_directory_is_resolved_as_before(self, tmp_path):
+        missing = str(tmp_path / "gone" / "here")
+        assert ccm_core.canonical_dir(missing) == os.path.realpath(missing)
+
+    def test_a_file_is_resolved_as_before(self, tmp_path):
+        f = tmp_path / "notes.txt"
+        f.write_text("x")
+        assert ccm_core.canonical_dir(str(f)) == os.path.realpath(str(f))
+
+    def test_without_the_stored_spelling_realpath_stands(self, tmp_path, monkeypatch):
+        monkeypatch.setattr(ccm_core, "_F_GETPATH", None)
+        typed = str(tmp_path / "fall")
+        assert ccm_core.canonical_dir(typed) == os.path.realpath(typed)
+
+    def test_a_failed_lookup_keeps_realpath_and_closes(self, tmp_path, monkeypatch):
+        closed = []
+        real_close = os.close
+        monkeypatch.setattr(ccm_core, "_F_GETPATH", ccm_core._F_GETPATH or 50)
+        def fail(*a):
+            raise OSError("no path")
+        monkeypatch.setattr(ccm_core.fcntl, "fcntl", fail)
+        monkeypatch.setattr(ccm_core.os, "close", lambda fd: closed.append(fd) or real_close(fd))
+        d = tmp_path / "Dir"
+        d.mkdir()
+        assert ccm_core.canonical_dir(str(d)) == os.path.realpath(str(d))
+        assert len(closed) == 1

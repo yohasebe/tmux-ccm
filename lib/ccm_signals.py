@@ -691,16 +691,19 @@ def cleanup_project_runtime_files(project_dir, session_id, window_id):
             except OSError:
                 pass
 
-    # Caches keyed on cwd: notification marker, git branch, ports.
+    # Caches keyed on cwd. The notification marker shares the hooks' key
+    # (realpath). Git branch and ports use `read_cache_file`'s, which is
+    # the realpath one again whenever the stored spelling cannot be read,
+    # so both are removed.
     if not project_dir:
         return
-    cwd_key = ccm_core.md5_hash(_resolve_project_dir(project_dir))
-    for directory in (
-        ccm_core.CCM_NOTIFY_MARKER_DIR,
-        ccm_core.CCM_GIT_CACHE_DIR,
-        ccm_core.CCM_PORT_CACHE_DIR,
-    ):
+    marker_key = ccm_core.md5_hash(_resolve_project_dir(project_dir))
+    cache_key = ccm_core.md5_hash(ccm_core.canonical_dir(project_dir))
+    targets = [(ccm_core.CCM_NOTIFY_MARKER_DIR, marker_key)]
+    for directory in (ccm_core.CCM_GIT_CACHE_DIR, ccm_core.CCM_PORT_CACHE_DIR):
+        targets += [(directory, key) for key in {marker_key, cache_key}]
+    for directory, key in targets:
         try:
-            os.unlink(os.path.join(directory, cwd_key))
+            os.unlink(os.path.join(directory, key))
         except OSError:
             pass

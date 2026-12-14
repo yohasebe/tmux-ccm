@@ -22,6 +22,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **On case-insensitive macOS volumes, a project directory typed in another letter case is the same project**: `ccm sidekick-send` no longer refuses a sidekick as outside the project, and `ccm add` refuses a folder already registered under another spelling.
 - **`ccm snapshot list` names each snapshot as `ccm start` takes it**: a checkpoint kept by `ccm finish-restore` is listed as `_autosave-held-back-<id>`, not as a second `_autosave`.
 - **`ccm add` and other project commands retry autosave up to twice** if windows or panes change during capture, and warn if the save still fails.
 - **The CLAUDE.md section from `ccm setup-claude-md` describes `ccm send` as it works**: a message to a busy or stopped Claude, or one with a permission dialog open, is queued, and `--now` refuses instead.

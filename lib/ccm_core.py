@@ -12,6 +12,7 @@ either has I/O side effects (`tmux_cmd`, `ps_snapshot`,
 from collections import namedtuple
 import contextlib
 from contextvars import ContextVar
+import fcntl
 import hashlib
 import json
 import os
@@ -562,7 +563,7 @@ def _canonical_directory(path):
         if not os.path.isabs(path):
             return None
         resolved = str(Path(path).resolve(strict=True))
-        return resolved if os.path.isdir(resolved) else None
+        return _stored_spelling(resolved) if os.path.isdir(resolved) else None
     except (OSError, ValueError, RuntimeError):
         return None
 
@@ -790,9 +791,16 @@ class Project:
         return self.window_id or self.win_target
 
 
+# macOS only. Gives a directory's path as the file system spells it.
+_F_GETPATH = getattr(fcntl, "F_GETPATH", None)
+
+
 def canonical_dir(path):
     """Canonical form of a project directory for equality checks
     (expanduser + realpath, falling back to the raw path on error).
+    On macOS an existing directory also takes the letter case stored
+    on disk, since the default volume ignores case and realpath keeps
+    the case it was given.
 
     Single source for the identity `build_project_list`'s same-dir
     dedup (`seen_dirs`) uses; the same-dir fallback lookups in
@@ -801,9 +809,29 @@ def canonical_dir(path):
     key."""
     expanded = os.path.expanduser(path)
     try:
-        return os.path.realpath(expanded)
+        real = os.path.realpath(expanded)
     except OSError:
         return expanded
+    return _stored_spelling(real)
+
+
+def _stored_spelling(real):
+    """`real` (an absolute, resolved path) as the file system spells it
+    when it names a directory and the platform can say; else `real`."""
+    if _F_GETPATH is None:
+        return real
+    try:
+        fd = os.open(real, os.O_RDONLY | os.O_DIRECTORY | os.O_NONBLOCK
+                     | getattr(os, "O_EVTONLY", 0))
+    except OSError:
+        return real
+    try:
+        stored = fcntl.fcntl(fd, _F_GETPATH, bytes(1024)).split(b"\0", 1)[0]
+        return os.fsdecode(stored) or real
+    except OSError:
+        return real
+    finally:
+        os.close(fd)
 
 
 def read_cache_file(cache_dir, directory):
