@@ -10,6 +10,10 @@
             refX="11" refY="4.5" orient="auto" markerUnits="userSpaceOnUse">
       <path d="M0,0 L11,4.5 L0,9 z" class="marker-fill"/>
     </marker>
+    <marker id="arrow-in" viewBox="0 0 11 9" markerWidth="11" markerHeight="9"
+            refX="11" refY="4.5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,0 L11,4.5 L0,9 z" class="marker-in"/>
+    </marker>
 
     <symbol id="badge-busy" overflow="visible">
       <circle cx="0" cy="0" r="8" class="badge-busy-fill"/>
@@ -76,9 +80,13 @@
       .lbl, .lbl-key, .dim { fill: #cbd5e1; }
       .aside-box  { fill: none; stroke: #64748b; }
       .aside-key, .aside-text { fill: #cbd5e1; }
-      .badge-presence-stroke { stroke: #cbd5e1; }
-      .sidekick-text { fill: #e2e8f0; }
     }
+    /* The boxes keep their light fills in dark mode, so what sits on them
+       keeps its colours too. */
+    .edge-in      { stroke: #94a3b8; stroke-width: 1.5; fill: none; }
+    .marker-in    { fill: #94a3b8; }
+    .lbl-in       { fill: #475569; font-size: 13px; }
+    .dim-in       { fill: #64748b; font-size: 12px; }
     .ccm-mini-bg   { fill: #ffffff; }
     .ccm-c1-dot    { fill: #E8967D; }
     .ccm-c2-dot    { fill: #E5A84B; }
@@ -107,13 +115,13 @@
        vertically centred on it. The pairing has to survive a glance:
        label and line at the same height, on the side the arrow points
        away from, so neither reading order nor colour is load-bearing. -->
-  <path class="edge" d="M170,262 V184" marker-end="url(#arrow)"/>
-  <text class="lbl" x="158" y="216" text-anchor="end" dominant-baseline="central"><tspan class="accent-ccm">ccm send</tspan></text>
-  <text class="dim" x="158" y="234" text-anchor="end" dominant-baseline="central">state-gated</text>
+  <path class="edge-in" d="M170,262 V184" marker-end="url(#arrow-in)"/>
+  <text class="lbl-in" x="158" y="216" text-anchor="end" dominant-baseline="central"><tspan class="accent-ccm">ccm send</tspan></text>
+  <text class="dim-in" x="158" y="234" text-anchor="end" dominant-baseline="central">state-gated</text>
 
-  <path class="edge" d="M230,184 V262" marker-end="url(#arrow)"/>
-  <text class="lbl" x="242" y="216" dominant-baseline="central"><tspan class="accent-ccm">ccm sidekick-send</tspan></text>
-  <text class="dim" x="242" y="234" dominant-baseline="central">after <tspan class="accent-ccm">ccm capture</tspan></text>
+  <path class="edge-in" d="M230,184 V262" marker-end="url(#arrow-in)"/>
+  <text class="lbl-in" x="242" y="216" dominant-baseline="central"><tspan class="accent-ccm">ccm sidekick-send</tspan></text>
+  <text class="dim-in" x="242" y="234" dominant-baseline="central">after <tspan class="accent-ccm">ccm capture</tspan></text>
 
   <!-- ── untracked pane ─────────────────────────────────────────────── -->
   <rect class="sidekick-box" x="70" y="270" width="300" height="56" rx="6"/>
@@ -125,7 +133,8 @@
        hangs panes off a window. A legend block floating in white space
        would leave the reader to guess which line describes which pane —
        which is exactly the ambiguity this figure is about. -->
-  <path class="edge" d="M370,148 H452" marker-end="url(#arrow)"/>
+  <path class="edge-in" d="M370,148 H400"/>
+  <path class="edge" d="M400,148 H452" marker-end="url(#arrow)"/>
   <text class="lbl-key" x="466" y="140" dominant-baseline="central">tracked</text>
   <text class="lbl" x="466" y="160" dominant-baseline="central">its state becomes the window’s</text>
 
@@ -149,7 +158,8 @@
        a Claude sidekick goes looking for the badge this figure draws. -->
   <text class="dim" x="482" y="259" dominant-baseline="central">or a second Claude Code — ⊘ via CCM_IGNORE</text>
 
-  <path class="edge" d="M370,298 H452" marker-end="url(#arrow)"/>
+  <path class="edge-in" d="M370,298 H400"/>
+  <path class="edge" d="M400,298 H452" marker-end="url(#arrow)"/>
   <text class="lbl-key" x="466" y="290" dominant-baseline="central">a badge of its own</text>
   <text class="lbl" x="466" y="310" dominant-baseline="central">not part of the window’s state</text>
 
