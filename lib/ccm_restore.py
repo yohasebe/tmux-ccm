@@ -39,7 +39,27 @@ def run(*args):
 
 
 def canonical(path):
+    """The directory as the restore writes it (a window's cwd and
+    `@ccm_dir`): resolved, in the spelling it was saved with."""
     return os.path.realpath(os.path.expanduser(path))
+
+
+# Comparisons use `same`: tmux reports a pane's cwd in the spelling stored
+# on disk, which a case-insensitive volume may not share with the saved one.
+same = ccm_core.canonical_dir
+
+
+def moved(path):
+    """True when a path the restore resolved earlier now resolves
+    elsewhere (a link put in its place, say)."""
+    return os.path.realpath(path) != path
+
+
+def recorded(path):
+    """A path the restore resolved earlier, for comparison: only its
+    letter case may follow the disk. One that now resolves elsewhere is
+    kept as recorded, so it cannot match the new place."""
+    return path if moved(path) else ccm_core._stored_spelling(path)
 
 
 def job_path():
@@ -253,7 +273,7 @@ def released(w, project):
     the project's name and directory in place. Only meaningful while the
     job records that publication began."""
     return (w['@ccm_restore_pending'] == '0' and w['@ccm_project'] == project['name']
-            and bool(w['@ccm_dir']) and canonical(w['@ccm_dir']) == canonical(project['dir']))
+            and bool(w['@ccm_dir']) and same(w['@ccm_dir']) == same(project['dir']))
 
 
 def owned_window(job, key, session_id, live):
@@ -279,7 +299,7 @@ def panes(window):
     # Only this window's panes: the restore polls this while shells start,
     # and a whole-server listing grows with every window already restored.
     rows = [p for p in store._query('list-panes', PF, target=window) if p['window_id'] == window]
-    return {p['pane_id']: {'cwd': canonical(p['pane_current_path']),
+    return {p['pane_id']: {'cwd': same(p['pane_current_path']),
                           'rect': [int(p[k]) for k in ('pane_left', 'pane_top', 'pane_width', 'pane_height')],
                           'command': p['pane_current_command'], 'pid': p['pane_pid']} for p in rows}
 
@@ -392,36 +412,36 @@ def preflight(data, session, job):
 def _preflight_project(project, key, job, live, all_panes, target_session):
     token = job['id'] + ':' + key
     state = job.get('windows', {}).get(key) or {}
-    paths = {canonical(project['dir'])} | {canonical(p['cwd']) for p in project['restore']['panes']}
+    paths = {same(project['dir'])} | {same(p['cwd']) for p in project['restore']['panes']}
     # A published window is the user's now; a directory removed since then
     # does not turn it back into a failure.
     if state.get('publish') not in ('started', 'done'):
         for path in paths:
             if not os.path.isdir(path):
                 raise WindowProblem('Directory not found: ' + roles.clean(path))
-    same = []
+    retained = []
     for w in live:
         if w['@ccm_restore_job'] == token:
             if w['session_id'] != target_session:
                 raise WindowProblem('Restore window moved to another session')
-            same.append(w)
+            retained.append(w)
             continue
         name, directory = w['@ccm_project'], w['@ccm_dir']
         if name:
-            if name == project['name'] and canonical(directory) == canonical(project['dir']):
-                same.append(w)
-            elif name == project['name'] or directory and canonical(directory) == canonical(project['dir']):
+            if name == project['name'] and same(directory) == same(project['dir']):
+                retained.append(w)
+            elif name == project['name'] or directory and same(directory) == same(project['dir']):
                 raise WindowProblem('Registered window conflicts with ' + roles.clean(project['name']))
         else:
-            overlap = any(p['window_id'] == w['window_id'] and canonical(p['pane_current_path']) in paths for p in all_panes)
+            overlap = any(p['window_id'] == w['window_id'] and same(p['pane_current_path']) in paths for p in all_panes)
             # Other windows of this job can share cwd with a saved sidekick.
             if w['@ccm_restore_job'].startswith(job['id'] + ':'):
                 continue
             if w['window_name'] in (project['name'], roles.clean(project['name'])) or overlap:
                 raise WindowProblem('Unregistered window overlaps ' + roles.clean(project['name']) + '; inspect/register it explicitly')
-    if len(same) > 1:
+    if len(retained) > 1:
         raise WindowProblem('Multiple windows match ' + roles.clean(project['name']))
-    return same[0] if same else None
+    return retained[0] if retained else None
 
 
 def _create(session, project, index, job):
@@ -544,7 +564,7 @@ def _initialize(w, project, job, key):
     cwd_by_leaf = {p['layout_id']: canonical(p['cwd']) for p in project['restore']['panes']}
     ops, leaf_keys = layout.plan(tree, cwd_by_leaf)
     first_cwd = cwd_by_leaf[layout.leaves(tree)[0]['id']]
-    if next(iter(current.values()))['cwd'] != first_cwd:
+    if next(iter(current.values()))['cwd'] != same(first_cwd):
         raise WindowProblem('New shell did not start in its saved directory')
     state = {'window': w['window_id'], 'tree': tree, 'ops': ops,
              'leaves': {str(k): v for k, v in leaf_keys.items()},
@@ -562,6 +582,9 @@ def _split(state, op, job):
     target = state['keys'][op['key']]
     new = set(current) - set(before)
     if current == before:
+        if moved(op['cwd']):
+            raise WindowProblem('Split cwd differs from the restore plan: '
+                                + roles.clean(op['cwd']) + ' now resolves elsewhere')
         run('split-window', '-d', '-P', '-F', '#{pane_id}', '-t', target,
             '-h' if op['axis'] == '{' else '-v', '-l', str(op['size']),
             '-c', ccm_core.tmux_literal(op['cwd']), *job['shell'])
@@ -573,7 +596,7 @@ def _split(state, op, job):
     new_id = new.pop()
     expected = copy.deepcopy(before)
     expected[target]['rect'] = op['old_rect']
-    expected[new_id] = {'cwd': op['cwd'], 'rect': op['new_rect']}
+    expected[new_id] = {'cwd': recorded(op['cwd']), 'rect': op['new_rect']}
     if current != expected:
         raise WindowProblem(_split_mismatch(window, state, current, expected))
     state['keys'][op['new_key']] = new_id
@@ -665,6 +688,11 @@ def _upgrade_job(job):
         job['version'] = JOB_VERSION
     job.setdefault('windows', {})
     job.setdefault('failed', {})
+    # The panes a window should have are compared with `panes()`, whose cwd
+    # is in the stored spelling; a record may hold another one.
+    for state in job['windows'].values():
+        for pane in (state.get('expected') or {}).values():
+            pane['cwd'] = recorded(pane['cwd'])
     return job
 
 
@@ -692,7 +720,7 @@ def _restore_and_publish(job, key, project, session_id, created):
         if mark != '1':
             raise WindowProblem('Restore window pending mark changed; inspect it before retrying')
         if (w['@ccm_project'] not in ('', project['name'])
-                or w['@ccm_dir'] and canonical(w['@ccm_dir']) != canonical(project['dir'])):
+                or w['@ccm_dir'] and same(w['@ccm_dir']) != same(project['dir'])):
             raise WindowProblem('Restore window registration changed while being published; inspect it before retrying')
         # Not yet released: the structure may have changed meanwhile.
         _verify(state['window'], state)
@@ -789,10 +817,10 @@ def finish_plan():
     if finishing:
         return {'job': job, 'data': data, 'source': source,
                 'dropped': finishing['dropped'], 'archive': finishing.get('archive')}
-    live = {(w['@ccm_project'], canonical(w['@ccm_dir'])) for w in windows()
+    live = {(w['@ccm_project'], same(w['@ccm_dir'])) for w in windows()
             if w['@ccm_project'] and w['@ccm_restore_pending'] != '1'}
     dropped = [p['name'] for p in data['projects']
-               if (p['name'], canonical(p['dir'])) not in live]
+               if (p['name'], same(p['dir'])) not in live]
     return {'job': job, 'data': data, 'source': source, 'dropped': dropped, 'archive': archive_name(job)}
 
 
@@ -888,7 +916,7 @@ def _release_marks(job, data):
         try:
             if w['@ccm_project'] == project['name']:
                 run('set-option', '-wu', '-t', target, '@ccm_project')
-            if w['@ccm_dir'] and canonical(w['@ccm_dir']) == canonical(project['dir']):
+            if w['@ccm_dir'] and same(w['@ccm_dir']) == same(project['dir']):
                 run('set-option', '-wu', '-t', target, '@ccm_dir')
             # resize-window sets manual; another value is the user's.
             if run('show-option', '-wqv', '-t', target, 'window-size') == 'manual':

@@ -1,5 +1,6 @@
 """Restore contracts that must hold before tmux mutations or agent launch."""
 import copy
+import os
 from pathlib import Path
 import json
 from unittest.mock import Mock, call
@@ -960,3 +961,169 @@ def test_a_size_fix_left_by_a_failed_command_is_tried_again(monkeypatch, failing
     restore._release_size(job, '0', state)
     assert state['size_released']
     assert call('set-option', '-wu', '-t', '@1', 'window-size') in writes.call_args_list
+
+
+def _spellings(tmp_path):
+    """(stored, typed): one directory in the case it was made with and in
+    another case. Needs a volume that ignores letter case."""
+    stored = tmp_path / 'Proj'
+    stored.mkdir()
+    typed = tmp_path / 'proj'
+    if ccm_core._F_GETPATH is None or not typed.is_dir():
+        pytest.skip('needs a case-insensitive volume and F_GETPATH')
+    return stored, typed
+
+
+@pytest.mark.parametrize('kind', ['retained', 'tag-cwd', 'untag-cwd'])
+def test_preflight_reads_another_spelling_as_the_same_directory(checkpoint, monkeypatch, tmp_path, kind):
+    stored, typed = _spellings(tmp_path)
+    data = copy.deepcopy(checkpoint)
+    data['projects'][0]['dir'] = str(typed)
+    data['projects'][0]['restore']['panes'][0]['cwd'] = str(typed)
+    w = {field: '' for field in restore.WF}
+    w.update(session_id='$1', window_id='@2', window_name='unrelated')
+    pc = {field: '' for field in restore.PF}
+    pc['window_id'] = '@2'
+    if kind == 'retained':
+        w.update({'@ccm_project': 'alpha', '@ccm_dir': str(stored)})
+    elif kind == 'tag-cwd':
+        w.update({'@ccm_project': 'beta', '@ccm_dir': str(stored)})
+    else:
+        pc['pane_current_path'] = str(stored)
+    monkeypatch.setattr(restore, 'windows', lambda: [w])
+    monkeypatch.setattr(store, '_query', lambda *a: [pc])
+    monkeypatch.setattr(restore, 'run', Mock(return_value='$1'))
+    existing, problems = restore.preflight(data, 'test', {'id': 'test-job'})
+    if kind == 'retained':
+        assert (list(existing), problems) == (['0'], {})
+    else:
+        assert (existing, list(problems)) == ({}, ['0'])
+
+
+@pytest.mark.parametrize('elsewhere', [False, True])
+def test_first_shell_in_the_stored_spelling_is_in_its_saved_directory(checkpoint, monkeypatch, tmp_path, elsewhere):
+    # tmux reports a pane's cwd as the file system spells it.
+    stored, typed = _spellings(tmp_path)
+    other = tmp_path / 'other'
+    other.mkdir()
+    project = copy.deepcopy(checkpoint['projects'][0])
+    project['dir'] = str(typed)
+    project['restore']['panes'][0]['cwd'] = str(typed)
+    pc = {field: '' for field in restore.PF}
+    pc.update(window_id='@5', pane_id='%9', pane_pid='1', pane_current_command='zsh',
+              pane_current_path=str(other if elsewhere else stored),
+              pane_left='0', pane_top='0', pane_width='80', pane_height='24')
+    monkeypatch.setattr(store, '_query', lambda *a, **kw: [pc])
+    monkeypatch.setattr(restore, 'idle_shells', lambda rows: True)
+    monkeypatch.setattr(restore, 'SHELL_QUIET_INTERVAL', 0)
+    monkeypatch.setattr(restore, 'layout_geometry', lambda window, rows: rows)
+    monkeypatch.setattr(restore, '_pin', lambda *a: None)
+    monkeypatch.setattr(restore, 'save_job', lambda job: None)
+    w = {'window_id': '@5', 'window_width': '80', 'window_height': '24'}
+    job = {'windows': {}}
+    if elsewhere:
+        with pytest.raises(restore.WindowProblem, match='saved directory'):
+            restore._initialize(w, project, job, '0')
+    else:
+        restore._initialize(w, project, job, '0')
+        assert job['windows']['0']['window'] == '@5'
+
+
+def test_split_and_verify_compare_in_the_stored_spelling(monkeypatch, tmp_path):
+    # Two panes saved under one spelling while tmux reports the other: the
+    # split opens the saved spelling and both checks accept the result.
+    stored, typed = _spellings(tmp_path)
+    rows = {'%1': {'cwd': restore.same(str(stored)), 'rect': [0, 0, 80, 24]}}
+    opened = []
+
+    def split(*args):
+        if args[0] == 'display-message':
+            raise store.TmuxFailure('no size')
+        opened.append(args[args.index('-c') + 1])
+        rows['%1']['rect'] = [0, 0, 40, 24]
+        rows['%2'] = {'cwd': restore.same(str(stored)), 'rect': [41, 0, 39, 24]}
+        return '%2'
+    monkeypatch.setattr(restore, 'stable_panes', lambda window: copy.deepcopy(rows))
+    monkeypatch.setattr(restore, 'panes', lambda window: copy.deepcopy(rows))
+    monkeypatch.setattr(restore, 'layout_geometry', lambda window, r: r)
+    monkeypatch.setattr(restore, 'run', split)
+    monkeypatch.setattr(restore, 'save_job', lambda job: None)
+    state = {'window': '@5', 'keys': {'0': '%1'}, 'next': 0,
+             'expected': {'%1': {'cwd': restore.same(str(stored)), 'rect': [0, 0, 80, 24]}}}
+    op = {'key': '0', 'new_key': '1', 'axis': '{', 'size': 39, 'cwd': restore.canonical(str(typed)),
+          'old_rect': [0, 0, 40, 24], 'new_rect': [41, 0, 39, 24]}
+    restore._split(state, op, {'shell': []})
+    assert opened == [ccm_core.tmux_literal(restore.canonical(str(typed)))]
+    restore._verify('@5', state)
+
+
+def test_a_resumed_job_compares_its_recorded_panes_in_the_stored_spelling(tmp_path):
+    stored, typed = _spellings(tmp_path)
+    job = {'version': restore.JOB_VERSION, 'windows': {'0': {
+        'expected': {'%1': {'cwd': str(typed), 'rect': [0, 0, 80, 24]}}}}}
+    restore._upgrade_job(job)
+    assert job['windows']['0']['expected']['%1']['cwd'] == restore.same(str(stored))
+
+
+def test_a_recorded_directory_replaced_by_a_link_does_not_match_its_target(tmp_path):
+    # Letter case may follow the disk; a link put in the place does not.
+    original = tmp_path / 'original'
+    other = tmp_path / 'other'
+    original.mkdir()
+    other.mkdir()
+    recorded = os.path.realpath(original)
+    original.rename(tmp_path / 'moved')
+    original.symlink_to(other)
+    job = {'version': restore.JOB_VERSION, 'windows': {'0': {
+        'expected': {'%1': {'cwd': recorded, 'rect': [0, 0, 80, 24]}}}}}
+    restore._upgrade_job(job)
+    assert job['windows']['0']['expected']['%1']['cwd'] == recorded
+    assert restore.same(str(other)) != recorded
+
+
+def test_split_refuses_a_planned_directory_replaced_by_a_link(monkeypatch, tmp_path):
+    planned = tmp_path / 'planned'
+    other = tmp_path / 'other'
+    planned.mkdir()
+    other.mkdir()
+    cwd = os.path.realpath(planned)
+    planned.rename(tmp_path / 'moved')
+    planned.symlink_to(other)
+    rows = {'%1': {'cwd': restore.same(str(other)), 'rect': [0, 0, 80, 24]}}
+    monkeypatch.setattr(restore, 'stable_panes', lambda window: copy.deepcopy(rows))
+    monkeypatch.setattr(restore, 'run', lambda *a: pytest.fail('split-window ran'))
+    state = {'window': '@5', 'keys': {'0': '%1'}, 'next': 0, 'expected': copy.deepcopy(rows)}
+    op = {'key': '0', 'new_key': '1', 'axis': '{', 'size': 39, 'cwd': cwd,
+          'old_rect': [0, 0, 40, 24], 'new_rect': [41, 0, 39, 24]}
+    with pytest.raises(restore.WindowProblem, match='resolves elsewhere'):
+        restore._split(state, op, {'shell': []})
+
+
+def test_a_split_made_before_a_stop_is_held_back_when_its_directory_became_a_link(monkeypatch, tmp_path):
+    # The pane exists already, so no split runs; the recorded path must not
+    # match the link's target either.
+    planned = tmp_path / 'planned'
+    other = tmp_path / 'other'
+    planned.mkdir()
+    other.mkdir()
+    cwd = os.path.realpath(planned)
+    planned.rename(tmp_path / 'moved')
+    planned.symlink_to(other)
+    first = restore.same(str(tmp_path))
+    rows = {'%1': {'cwd': first, 'rect': [0, 0, 40, 24]},
+            '%2': {'cwd': restore.same(str(other)), 'rect': [41, 0, 39, 24]}}
+
+    def run(*args):
+        if args[0] == 'display-message':
+            raise store.TmuxFailure('no size')
+        pytest.fail('split-window ran')
+    monkeypatch.setattr(restore, 'stable_panes', lambda window: copy.deepcopy(rows))
+    monkeypatch.setattr(restore, 'run', run)
+    monkeypatch.setattr(restore, 'save_job', lambda job: pytest.fail('progress saved'))
+    state = {'window': '@5', 'keys': {'0': '%1'}, 'next': 0,
+             'expected': {'%1': {'cwd': first, 'rect': [0, 0, 80, 24]}}}
+    op = {'key': '0', 'new_key': '1', 'axis': '{', 'size': 39, 'cwd': cwd,
+          'old_rect': [0, 0, 40, 24], 'new_rect': [41, 0, 39, 24]}
+    with pytest.raises(restore.WindowProblem, match='Split cwd differs'):
+        restore._split(state, op, {'shell': []})
+    assert state['next'] == 0
