@@ -1458,7 +1458,7 @@ class TestResolvePreviewPane:
         captured = []
         monkeypatch.setattr("dashboard_render.tmux_cmd",
                             lambda *a, **k: captured.append(a) or "text")
-        d._update_preview()
+        d._update_preview(d.projects[0])
         assert captured[0][3] == "%9"
 
     def test_window_the_pass_missed_is_looked_up_once(self, monkeypatch):
@@ -1524,7 +1524,7 @@ class TestProjectKeySelectionGuard:
         d = self._dash(monkeypatch, selected=1)
         calls = []
         monkeypatch.setattr(Dashboard, method,
-                            lambda self, stdscr: calls.append(method))
+                            lambda self, stdscr, project=None: calls.append(method))
         action = d._handle_key(key, _make_mock_stdscr())  # must not raise
         assert action == ""
         assert calls == [], f"{method} must not run on a bg row"
@@ -1537,7 +1537,7 @@ class TestProjectKeySelectionGuard:
         d = self._dash(monkeypatch, selected=1, bg_count=0)
         calls = []
         monkeypatch.setattr(Dashboard, method,
-                            lambda self, stdscr: calls.append(method))
+                            lambda self, stdscr, project=None: calls.append(method))
         d._handle_key(key, _make_mock_stdscr())  # must not raise
         assert calls == []
 
@@ -1547,9 +1547,180 @@ class TestProjectKeySelectionGuard:
         d = self._dash(monkeypatch, selected=0)
         calls = []
         monkeypatch.setattr(Dashboard, method,
-                            lambda self, stdscr: calls.append(method))
+                            lambda self, stdscr, project=None: calls.append(method))
         d._handle_key(key, _make_mock_stdscr())
         assert calls == [method]
+
+
+class TestRowKeysActOnTheMarkedRow:
+    """A row key acts on the row the last paint marked, taken once."""
+
+    def _dash(self, monkeypatch, selected=1):
+        _stub_dashboard_environment(monkeypatch)
+        import ccm_core
+        import ccm_agentview
+        d = Dashboard(initial_mode="dashboard")
+        d.projects = [ccm_core.Project(f"s:{i}", str(i), f"p{i}", f"projects/p{i}",
+                                       "IDLE", window_id=f"@{i}")
+                      for i in range(3)]
+        d._display_order = [p.window_ref for p in d.projects]
+        d.bg_visible = True
+        d.bg_sessions = [ccm_agentview.BgSession(
+            short="abcd1234", pid=100, cwd="projects/bg", name="x",
+            state="WORKING", raw_state="working", tempo="active",
+            cli_version="", session_id="session-a", created_at=None,
+            updated_at=None, source="")]
+        d.selected = selected
+        return d
+
+    @staticmethod
+    def _close(d, window):
+        with d.lock:
+            d._set_projects_stable([p for p in d.projects if p.window_ref != window])
+
+    def _attached(self, monkeypatch):
+        attached = []
+        monkeypatch.setattr(Dashboard, "_do_attach", lambda self, s, project=None: (
+            attached.append(project.window_ref), "")[1])
+        return attached
+
+    def test_a_refresh_during_the_paint_marks_and_targets_one_row(
+            self, monkeypatch):
+        d = self._dash(monkeypatch)
+        real = d._header_notices
+
+        def notices():  # @0 closes while the header is drawn
+            self._close(d, "@0")
+            return real()
+        monkeypatch.setattr(d, "_header_notices", notices)
+        stdscr = _make_mock_stdscr()
+        d.render(stdscr)
+        drawn = [c.args[2] for c in stdscr.addstr.call_args_list]
+        assert drawn[drawn.index("  ▶ ") + 1] == "#1"
+        attached = self._attached(monkeypatch)
+        d._handle_key(10, _make_mock_stdscr())
+        assert attached == ["@1"]
+
+    @pytest.mark.parametrize("selected", [1, 3])  # a project, a background row
+    def test_a_marker_that_could_not_be_written_takes_no_row_key(
+            self, monkeypatch, selected):
+        import curses as _curses
+        d = self._dash(monkeypatch, selected=selected)
+        stdscr = _make_mock_stdscr()
+
+        def addstr(y, x, text, attr=0):
+            if text == "  ▶ ":
+                raise _curses.error("cannot write")
+        stdscr.addstr.side_effect = addstr
+        d.render(stdscr)
+        acted = []
+        monkeypatch.setattr(Dashboard, "_do_attach", lambda self, s, row: (
+            acted.append(row), "")[1])
+        monkeypatch.setattr(Dashboard, "_do_attach_bg", lambda self, s, row: (
+            acted.append(row), "")[1])
+        d._handle_key(10, _make_mock_stdscr())
+        assert acted == []
+
+    def test_the_preview_shows_the_marked_row(self, monkeypatch):
+        d = self._dash(monkeypatch)
+        d.preview_enabled, d.preview_position = True, "right"
+        monkeypatch.setattr(d, "_resolve_preview_pane", lambda ref: ref)
+        captured = []
+        monkeypatch.setattr("dashboard_render.tmux_cmd", lambda *a, **k: (
+            captured.append(a[a.index("-t") + 1]) if a[0] == "capture-pane"
+            else None) or "text")
+        real = d._header_notices
+
+        def notices():  # @1 closes while the header is drawn
+            self._close(d, "@1")
+            return real()
+        monkeypatch.setattr(d, "_header_notices", notices)
+        stdscr = _make_mock_stdscr()
+        d.render(stdscr)
+        drawn = [c.args[2] for c in stdscr.addstr.call_args_list]
+        assert drawn[drawn.index("  ▶ ") + 1] == "#1"
+        assert captured == ["@1"]
+
+    @pytest.mark.parametrize("height, marked", [(14, False), (24, True)])
+    def test_a_background_row_below_the_screen_takes_no_row_key(
+            self, monkeypatch, height, marked):
+        import dataclasses
+        d = self._dash(monkeypatch)
+        d.bg_sessions = [dataclasses.replace(
+            d.bg_sessions[0], short=f"abcd123{i}", session_id=f"session-{i}")
+            for i in range(9)]
+        d.selected = len(d.projects) + 8  # the last background row
+        d.render(_make_mock_stdscr(height=height))
+        asked = []
+        monkeypatch.setattr(Dashboard, "_do_attach_bg", lambda self, s, row: (
+            asked.append(row.short), "")[1])
+        d._handle_key(10, _make_mock_stdscr())
+        assert asked == (["abcd1238"] if marked else [])
+
+    def test_a_screen_too_small_for_the_list_takes_no_row_key(
+            self, monkeypatch):
+        d = self._dash(monkeypatch)
+        d.render(_make_mock_stdscr(width=30))
+        attached = self._attached(monkeypatch)
+        d._handle_key(10, _make_mock_stdscr())
+        assert attached == []
+
+    def test_a_list_change_after_the_check_keeps_the_target(self, monkeypatch):
+        d = self._dash(monkeypatch)
+        d.render(_make_mock_stdscr())
+        real = d._row_target
+
+        def target():
+            row = real()
+            self._close(d, "@1")  # published right after the check
+            return row
+        monkeypatch.setattr(d, "_row_target", target)
+        toggled = []
+        monkeypatch.setattr(d, "_toggle_project_ignore", lambda s, p: (
+            toggled.append(p.window_ref), False)[1])
+        d._handle_key(ord("i"), _make_mock_stdscr())
+        assert toggled == ["@1"]
+
+    def test_a_background_row_replaced_after_the_check_keeps_the_target(
+            self, monkeypatch):
+        import dataclasses
+        d = self._dash(monkeypatch, selected=3)
+        d.render(_make_mock_stdscr())
+        real = d._row_target
+
+        def target():
+            row = real()
+            with d.lock:
+                d.bg_sessions = [dataclasses.replace(
+                    d.bg_sessions[0], short="bbbbbbbb", session_id="session-b")]
+            return row
+        monkeypatch.setattr(d, "_row_target", target)
+        asked = []
+        monkeypatch.setattr(dashboard_actions, "get_session", lambda: "s")
+        monkeypatch.setattr(d, "_find_bg_attach_windows", lambda session, short: (
+            asked.append(short), ("unknown", []))[1])
+        d._handle_key(10, _make_mock_stdscr())
+        assert asked == ["abcd1234"]
+
+    def test_a_background_row_replaced_before_the_key_takes_no_key(
+            self, monkeypatch):
+        import dataclasses
+        d = self._dash(monkeypatch, selected=3)
+        d.render(_make_mock_stdscr())
+        d.bg_sessions = [dataclasses.replace(
+            d.bg_sessions[0], short="bbbbbbbb", session_id="session-b")]
+        attached = []
+        monkeypatch.setattr(Dashboard, "_do_attach_bg", lambda self, s, row: (
+            attached.append(row.short), "")[1])
+        d._handle_key(10, _make_mock_stdscr())
+        assert attached == []
+
+    def test_any_key_after_the_list_emptied_is_safe(self, monkeypatch):
+        d = self._dash(monkeypatch)
+        d.render(_make_mock_stdscr())
+        d.projects, d.bg_sessions = [], []
+        for key in (10, ord("i"), ord("j"), ord("q")):
+            d._handle_key(key, _make_mock_stdscr())  # must not raise
 
 
 # ─── _do_exit_all pane targeting ───
@@ -2661,7 +2832,7 @@ class TestNavigationPreviewHold:
                                              real_current(s, **kw)))
         if capture is None:
             monkeypatch.setattr(d, "_update_preview",
-                                lambda: captures.append(d.selected))
+                                lambda p: captures.append(d.selected))
         else:
             monkeypatch.setattr(d, "_resolve_preview_pane", lambda ref: ref)
 
@@ -2681,6 +2852,10 @@ class TestNavigationPreviewHold:
             if not script:
                 return ord("q")
             key = script.pop(0)
+            if callable(key):  # the refresh thread changed rows unseen
+                with d.lock:
+                    key(d)
+                key = -1
             if key == "publish":  # the refresh thread published new rows
                 d.data_dirty = True
                 key = -1
@@ -2770,6 +2945,35 @@ class TestNavigationPreviewHold:
         assert r.renders == [0, 0]
         assert r.captures == [0]
         assert r.d._nav_deadline == 0.0
+
+    @staticmethod
+    def _close(window):
+        return lambda d: d._set_projects_stable(
+            [p for p in d.projects if p.window_ref != window])
+
+    def test_enter_waits_for_a_repaint_when_the_selected_window_closed(
+            self, monkeypatch):
+        attached = []
+        monkeypatch.setattr(Dashboard, "_do_attach", lambda self, s, project=None: (
+            attached.append(project.window_ref), "")[1])
+        r = self._run(monkeypatch, [ord("j"), -1, self._close("@1"), 10, -1, 10],
+                      preview=False)
+        # The first Enter found the cursor on @2 with @1 still marked; its
+        # repaint marked @2, and the second Enter opened it.
+        assert attached == ["@2"]
+        assert r.renders == [0, 1, 1, 1]
+
+    @pytest.mark.parametrize("key, action", [
+        (ord("r"), "_do_remove"), (ord("n"), "_do_rename"),
+        (ord("p"), "_do_preview"), (ord("i"), "_do_ignore_toggle")])
+    def test_row_keys_wait_for_a_repaint_when_the_selected_window_closed(
+            self, monkeypatch, key, action):
+        acted = []
+        monkeypatch.setattr(Dashboard, action, lambda self, s, project: acted.append(
+            project.window_ref))
+        self._run(monkeypatch, [ord("j"), -1, self._close("@1"), key, -1, key],
+                  preview=False)
+        assert acted == ["@2"]
 
     @pytest.mark.parametrize("search", [None, ""])
     def test_the_refresh_thread_reads_options_live(self, monkeypatch, search):

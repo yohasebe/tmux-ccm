@@ -284,7 +284,7 @@ def test_a_new_background_attach_window_is_created_unselected(monkeypatch):
     d.bg_sessions = [SimpleNamespace(short='a1b2c3d4', cwd='', state='working')]
     d.projects = []
     monkeypatch.setattr(dashboard_actions, 'get_session', lambda: 'w')
-    assert d._do_attach_bg(None, 0) == 'attached'
+    assert d._do_attach_bg(None, d.bg_sessions[0]) == 'attached'
     assert order.index('mark') < order.index('select-window')
     assert order.index('new-window') < order.index('mark')
 
@@ -314,7 +314,7 @@ def test_a_background_attach_window_opens_its_directory_literally(monkeypatch, t
     d.bg_sessions = [SimpleNamespace(short='a1b2c3d4', cwd=str(cwd), state='working')]
     d.projects = []
     monkeypatch.setattr(dashboard_actions, 'get_session', lambda: 'w')
-    d._do_attach_bg(None, 0)
+    d._do_attach_bg(None, d.bg_sessions[0])
     args = created[0]
     assert args[args.index('-c') + 1] == str(cwd).replace('#', '##')
 

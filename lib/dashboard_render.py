@@ -136,15 +136,13 @@ class RenderMixin:
             return live[0].pane_id
         return window
 
-    def _update_preview(self):
-        """Fetch preview content for the selected project."""
-        with self.lock:
-            projects = list(self.projects)
-        if not projects or self.selected >= len(projects):
+    def _update_preview(self, p):
+        """Fetch preview content for project `p`, the project this paint
+        read as selected (None when the selection is not a project)."""
+        if p is None:
             self.preview_cache = ""
             self._preview_lines = []
             return
-        p = projects[self.selected]
         if p.window_ref == self._last_preview_target and self._preview_lines:
             return  # Already cached for this target
         self._last_preview_target = p.window_ref
@@ -266,18 +264,14 @@ class RenderMixin:
         self._bg_tasks[proj.window_ref] = tasks
         return bg_note(tasks, now_ts)
 
-    def _preview_bg_lines(self, room):
-        """Lines naming the selected project's background tasks, at
-        most `room` of them: `bg: <kind> <age>  <description>`, the
-        last one `bg: +N more` when they do not all fit."""
+    def _preview_bg_lines(self, room, project):
+        """Lines naming `project`'s background tasks, at most `room` of
+        them: `bg: <kind> <age>  <description>`, the last one
+        `bg: +N more` when they do not all fit."""
         by_window = getattr(self, "_bg_tasks", None)
-        if room <= 0 or not by_window:
+        if room <= 0 or not by_window or project is None:
             return []
-        with self.lock:
-            projects = list(self.projects)
-        if self.selected >= len(projects):
-            return []
-        tasks = by_window.get(projects[self.selected].window_ref)
+        tasks = by_window.get(project.window_ref)
         if not tasks:
             return []
         now_ts = int(time.time())
@@ -305,8 +299,9 @@ class RenderMixin:
                              truncate_to_width(label, rest),
                              curses.color_pair(C_DIM), max_col=edge)
 
-    def _render_preview(self, stdscr, start_col, start_row, panel_width, panel_height):
-        """Render preview panel with ANSI color support."""
+    def _render_preview(self, stdscr, start_col, start_row, panel_width,
+                        panel_height, project=None):
+        """Render preview panel with ANSI color support, for `project`."""
         # Draw vertical separator
         for r in range(start_row, start_row + panel_height):
             try:
@@ -317,7 +312,7 @@ class RenderMixin:
         content_col = start_col + 2
         max_w = panel_width - 3
         bg_lines = self._preview_bg_lines(
-            min(self._BG_PREVIEW_MAX_LINES, panel_height // 3))
+            min(self._BG_PREVIEW_MAX_LINES, panel_height // 3), project)
         self._render_bg_lines(stdscr, start_row, content_col, max_w, bg_lines)
         start_row += len(bg_lines)
         panel_height -= len(bg_lines)
@@ -357,8 +352,10 @@ class RenderMixin:
                     display_used += ch_w
                     pos += 1
 
-    def _render_preview_bottom(self, stdscr, start_row, panel_width, panel_height):
-        """Render preview panel at the bottom with horizontal separator."""
+    def _render_preview_bottom(self, stdscr, start_row, panel_width,
+                               panel_height, project=None):
+        """Render preview panel at the bottom with horizontal separator,
+        for `project`."""
         # Draw horizontal separator
         sep_str = "─" * (panel_width - 1)
         try:
@@ -368,7 +365,7 @@ class RenderMixin:
 
         max_w = panel_width - 2
         bg_lines = self._preview_bg_lines(
-            min(self._BG_PREVIEW_MAX_LINES, (panel_height - 1) // 3))
+            min(self._BG_PREVIEW_MAX_LINES, (panel_height - 1) // 3), project)
         self._render_bg_lines(stdscr, start_row + 1, 1, max_w, bg_lines)
         start_row += len(bg_lines)
         panel_height -= len(bg_lines)
@@ -442,11 +439,13 @@ class RenderMixin:
         return min(wanted, room)
 
     def _render_bg_section(self, stdscr, start_row, bg_sessions,
-                           body_end, effective_width):
-        """Render the background-sessions block starting at `start_row`.
+                           body_end, effective_width, selected):
+        """Render the background-sessions block starting at `start_row`,
+        marking the session at index `selected`.
 
         Returns the next available row after the block (so the help-
-        line layout can resume below it). When the daemon isn't
+        line layout can resume below it) and the marked session, or
+        None if none was drawn. When the daemon isn't
         running, the header is shown as a gentle hint rather than
         an empty list — the user pressed `b` (or set the always
         flag) intentionally and deserves feedback.
@@ -454,11 +453,11 @@ class RenderMixin:
         # Below `body_end` are the help and footer rows.
         max_row = body_end
         if start_row >= max_row:
-            return start_row
+            return start_row, None
 
         row = start_row + 1  # spacer
         if row >= max_row:
-            return start_row
+            return start_row, None
 
         header = f"Background sessions ({len(bg_sessions)})"
         self._addstr(stdscr, row, 2, header,
@@ -474,7 +473,7 @@ class RenderMixin:
                 )
                 self._addstr(stdscr, row, 2, hint, curses.color_pair(C_DIM))
                 row += 1
-            return row
+            return row, None
 
         # Fixed columns for the bg rows. Designed to align with the
         # project rows above without forcing them into a sub-grid.
@@ -484,17 +483,19 @@ class RenderMixin:
         # Reserve a few cols for age before the cwd.
         AGE_W = 6
 
-        # Unified selection: bg rows occupy indices [n_projects,
-        # n_projects + len(bg_sessions)) so the ▶ marker can move
-        # smoothly between the two sections with ↑/↓.
-        n_projects = len(self.projects)
+        # Unified selection: bg rows follow the project rows, so the
+        # caller passes the selection less the project count and the ▶
+        # marker moves smoothly between the two sections with ↑/↓.
+        marked = None
         for bg_i, s in enumerate(bg_sessions):
             if row >= max_row:
                 break
 
-            is_selected = (self.selected - n_projects) == bg_i
+            is_selected = selected == bg_i
             prefix = "  ▶ " if is_selected else "    "
-            self._addstr(stdscr, row, 0, prefix, curses.color_pair(C_DIM))
+            if (self._addstr(stdscr, row, 0, prefix, curses.color_pair(C_DIM))
+                    and is_selected):
+                marked = s
             self._addstr(stdscr, row, COL_SHORT, s.short, curses.color_pair(C_DIM))
 
             icon = ccm_agentview.STATE_ICONS.get(s.state, "?")
@@ -543,7 +544,7 @@ class RenderMixin:
 
             row += 1
 
-        return row
+        return row, marked
 
     def _collect_header_notices(self, projects):
         """The session named in the header and the canary warnings shown
@@ -590,6 +591,8 @@ class RenderMixin:
             return self._header_cache
 
     def render(self, stdscr):
+        # The row marked below, if any; row keys act only on it.
+        self._drawn_row = None
         try:
             stdscr.erase()
             height, width = stdscr.getmaxyx()
@@ -600,14 +603,19 @@ class RenderMixin:
             # leave `self.selected` pointing past the last bg row and
             # silently hide the ▶ marker until the user pressed a
             # nav key.
+            # The rows, the selection and the marked row all come from
+            # this one reading, taken while the refresh thread is held
+            # off: it moves the selection when it publishes.
             with self.lock:
-                n_proj = len(self.projects)
-                bg_count = len(self.bg_sessions) if self.bg_visible else 0
-            total = n_proj + bg_count
-            if total > 0 and self.selected >= total:
-                self.selected = total - 1
-            if self.selected < 0:
-                self.selected = 0
+                projects = list(self.projects)
+                bg_sessions = list(self.bg_sessions)
+                total = len(projects) + (len(bg_sessions) if self.bg_visible else 0)
+                if total > 0 and self.selected >= total:
+                    self.selected = total - 1
+                if self.selected < 0:
+                    self.selected = 0
+                selected = self.selected
+            marked = None
 
             if height < self.MIN_HEIGHT or width < self.MIN_WIDTH:
                 self._nav_deadline = 0.0  # no panel to bring back
@@ -639,9 +647,9 @@ class RenderMixin:
                 self._addstr(stdscr, row, header_col, "Syncing...", curses.color_pair(C_SYNCING))
             else:
                 if session and not session.isdigit():
-                    header = f"{session} — {len(self.projects)} project(s)"
+                    header = f"{session} — {len(projects)} project(s)"
                 else:
-                    header = f"{len(self.projects)} project(s)"
+                    header = f"{len(projects)} project(s)"
                 self._addstr(stdscr, row, header_col, header, curses.color_pair(C_DIM))
             row += 1
 
@@ -649,11 +657,6 @@ class RenderMixin:
             if recovery_line:
                 self._addstr(stdscr, row, 2, recovery_line, curses.color_pair(C_YELLOW))
                 row += 1
-
-            # Snapshot the project list once so the global banners and
-            # the per-project canary below see the same data.
-            with self.lock:
-                projects = list(self.projects)
 
             # Hooks: OFF banner (shown once above project list)
             if not self.hooks_on:
@@ -692,8 +695,6 @@ class RenderMixin:
             # section that never appears. So when the block is
             # visible its rows are reserved first, and the list
             # scrolls within what is left.
-            with self.lock:
-                bg_sessions = list(self.bg_sessions)
             # Rows below `row` (header and banners drawn) down to the
             # help line, estimated one row short so the layout errs
             # towards leaving the help line room. Banners come out of
@@ -732,11 +733,11 @@ class RenderMixin:
                 visible_lines = available - bg_reserved
                 scroll_offset = getattr(self, '_scroll_offset', 0)
                 if visible_lines <= 0:
-                    scroll_offset = self.selected
-                elif self.selected >= scroll_offset + visible_lines:
-                    scroll_offset = self.selected - visible_lines + 1
-                if self.selected < scroll_offset:
-                    scroll_offset = self.selected
+                    scroll_offset = selected
+                elif selected >= scroll_offset + visible_lines:
+                    scroll_offset = selected - visible_lines + 1
+                if selected < scroll_offset:
+                    scroll_offset = selected
                 if scroll_offset < 0:
                     scroll_offset = 0
                 self._scroll_offset = scroll_offset
@@ -886,12 +887,14 @@ class RenderMixin:
                     if row >= body_end - 1 - bg_reserved:
                         break
 
-                    is_selected = i == self.selected
+                    is_selected = i == selected
                     y = row + 1
 
                     # Prefix
                     prefix = "  ▶ " if is_selected else "    "
-                    self._addstr(stdscr, y, 0, prefix, curses.color_pair(C_DIM))
+                    if (self._addstr(stdscr, y, 0, prefix, curses.color_pair(C_DIM))
+                            and is_selected):
+                        marked = p
 
                     # Window index (right-aligned in column)
                     idx_str = f"#{p.win_idx}"
@@ -1066,10 +1069,12 @@ class RenderMixin:
             # so it competes with neither the preview nor the help
             # line layout.
             if self.bg_visible:
-                row = self._render_bg_section(
+                row, marked_bg = self._render_bg_section(
                     stdscr, row, bg_sessions, body_end,
                     list_width if preview_width > 0 else width,
+                    selected - len(projects),
                 )
+                marked = marked or marked_bg
 
             for hi, hline in enumerate(help_lines):
                 hr = body_end + 1 + hi
@@ -1108,11 +1113,17 @@ class RenderMixin:
             elif preview_height > 0:
                 self._nav_deadline = 0.0
                 self._hold_for_sync = False
-                self._update_preview()
+                # Use the same selection as the list, even if the marker
+                # could not be drawn.
+                project = (projects[selected] if selected < len(projects)
+                           else None)
+                self._update_preview(project)
                 if self.preview_position == "right":
-                    self._render_preview(stdscr, preview_col, 0, preview_width, preview_height)
+                    self._render_preview(stdscr, preview_col, 0, preview_width,
+                                         preview_height, project)
                 elif self.preview_position == "bottom":
-                    self._render_preview_bottom(stdscr, preview_row, width, preview_height)
+                    self._render_preview_bottom(stdscr, preview_row, width,
+                                                preview_height, project)
 
             # Non-blocking message overlay
             if self._msg_text and time.monotonic() < self._msg_expires:
@@ -1122,6 +1133,8 @@ class RenderMixin:
                 self._msg_text = ""
 
             stdscr.refresh()
+            if marked is not None:
+                self._drawn_row = self._row_id(marked)
         except curses.error:
             pass
 

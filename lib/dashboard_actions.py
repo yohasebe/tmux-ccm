@@ -228,7 +228,7 @@ class ActionsMixin:
             return None
         return idx
 
-    def _do_attach_bg(self, stdscr, bg_idx):
+    def _do_attach_bg(self, stdscr, s):
         """Open a new tmux window and run `claude attach <short>` for
         the selected background session.
 
@@ -241,7 +241,6 @@ class ActionsMixin:
         from. The user can close the window with `prefix + &` after
         detaching from claude.
         """
-        s = self.bg_sessions[bg_idx]
         # Defence-in-depth: ccm_agentview already filters non-matching
         # shorts at the reader, but we re-check here because the value
         # is about to be embedded in a shell-bound `claude attach
@@ -428,8 +427,8 @@ class ActionsMixin:
             msg = f"Save failed: {str(e)[:50]}"
         self._show_message(stdscr, msg, 1.5)
 
-    def _do_preview(self, stdscr):
-        p = self.projects[self.selected]
+    def _do_preview(self, stdscr, project=None):
+        p = project if project is not None else self.projects[self.selected]
         pane = self._resolve_preview_pane(p.window_ref)
         captured = tmux_cmd("capture-pane", "-t", pane, "-p", "-S", "-30")
         if not captured or not captured.strip():
@@ -493,8 +492,8 @@ class ActionsMixin:
                          create_dir=create_dir):
             self._trigger_rebuild()
 
-    def _do_rename(self, stdscr):
-        p = self.projects[self.selected]
+    def _do_rename(self, stdscr, project=None):
+        p = project if project is not None else self.projects[self.selected]
         window = self._picked_window(stdscr, p)
         if not window:
             return
@@ -506,8 +505,8 @@ class ActionsMixin:
         self._show_message(stdscr, f"Renamed: {p.name} → {new_name}", 1)
         self._trigger_rebuild()
 
-    def _do_remove(self, stdscr):
-        p = self.projects[self.selected]
+    def _do_remove(self, stdscr, project=None):
+        p = project if project is not None else self.projects[self.selected]
         window = self._picked_window(stdscr, p)
         if not window:
             return
@@ -539,13 +538,13 @@ class ActionsMixin:
         if ok:
             self._trigger_rebuild()
 
-    def _do_ignore_toggle(self, stdscr):
+    def _do_ignore_toggle(self, stdscr, project=None):
         """Toggle CCM_IGNORE on the selected project's window. Ignoring
         hides every claude pane of the window from ccm (state,
         session tracking, `ccm send`, idle auto-exit) and silences its
         hooks/notifications; un-ignoring restores it. The current
         `ignored_panes` count decides the direction."""
-        p = self.projects[self.selected]
+        p = project if project is not None else self.projects[self.selected]
         if self._toggle_project_ignore(stdscr, p):
             self._trigger_rebuild()
 

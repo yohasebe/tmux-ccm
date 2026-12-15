@@ -2,6 +2,7 @@
 import curses
 from unittest.mock import Mock
 import pytest
+import ccm_core
 import dashboard
 import dashboard_menu
 import ccm_menu_help as help_text
@@ -58,7 +59,7 @@ def test_displayed_key_performs_dashboard_operation(monkeypatch, action, method)
     assert x + display_width(hint) == 99
     assert attr == curses.color_pair(dashboard.C_DIM)
     d.mode = 'dashboard'
-    d.projects = [{}]
+    d.projects = [ccm_core.Project('0:1', '1', 'p', 'projects/p', 'IDLE')]
     d.selected = 0
     handler = Mock(return_value='')
     if method:

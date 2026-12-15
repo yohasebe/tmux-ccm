@@ -51,6 +51,7 @@ IDLE_KEY_WAIT_MS = 250
 NAV_SETTLE_SEC = 0.1
 # The longest the preview waits for the first full pass after opening.
 FIRST_PREVIEW_WAIT_SEC = 1.0
+_NOT_DRAWN = object()
 # Global options the dashboard reads before its first paint, read in
 # one tmux call at open (see main and run).
 OPEN_OPTIONS = (
@@ -236,6 +237,10 @@ class Dashboard(RefreshMixin, InputMixin, ActionsMixin, RenderMixin, MenuMixin,
     # update with no side effects beyond `self.selected`,
     # `self.tree_selected`, or `self.menu_selected`.
     NAV_KEYS = frozenset((curses.KEY_UP, curses.KEY_DOWN, ord("j"), ord("k")))
+    # Keys that act on the selected row (with the ignore key, which is
+    # configurable; see _handle_key).
+    ROW_KEYS = frozenset((curses.KEY_ENTER, 10, 13, ord("p"), ord("P"),
+                          ord("n"), ord("N"), ord("r"), ord("R")))
     # The longest a run of moves goes without a full repaint (see
     # _render_current).
     REPAIR_SEC = 2.0
@@ -292,6 +297,9 @@ class Dashboard(RefreshMixin, InputMixin, ActionsMixin, RenderMixin, MenuMixin,
         self._hold_for_sync = False
         # When the whole screen was last re-emitted (see _render_current).
         self._last_full_paint = 0.0
+        # The row the last paint marked as selected (see _row_target);
+        # _NOT_DRAWN until the list is first painted.
+        self._drawn_row = _NOT_DRAWN
         # Menu mode state
         self.menu_items = []  # Built dynamically by _build_menu()
         self.menu_selected = 0
@@ -593,75 +601,105 @@ class Dashboard(RefreshMixin, InputMixin, ActionsMixin, RenderMixin, MenuMixin,
 
     def _addstr(self, stdscr, y, x, text, attr=0, max_col=0):
         """Safe addstr that handles wide characters and boundary clipping.
-        max_col: if >0, clip text to this column. Falls back to _render_max_col."""
+        max_col: if >0, clip text to this column. Falls back to _render_max_col.
+        Returns whether the whole text was written."""
         try:
             height, width = stdscr.getmaxyx()
             if y < 0 or y >= height or x >= width:
-                return
+                return False
             effective_max = max_col or getattr(self, '_render_max_col', 0) or width
             avail = effective_max - x - 1
             if avail <= 0:
-                return
+                return False
             clipped = truncate_to_width(text, avail)
             stdscr.addstr(y, x, clipped, attr)
+            return clipped == text
         except curses.error:
-            pass
+            return False
+
+    @staticmethod
+    def _row_id(row):
+        """A dashboard row as the screen marks it: a project by its
+        window, a background session by its short and full ids."""
+        if isinstance(row, ccm_core.Project):
+            return ("project", row.window_ref)
+        return ("bg", row.short, row.session_id)
+
+    def _row_target(self):
+        """The selected row (a Project or a BgSession) if it is the one
+        the last paint marked, else None.
+
+        A refresh can take the selected row away after the paint,
+        leaving the selection on a row the screen does not mark yet;
+        a row key then does nothing, and the repaint that follows the
+        key marks the current row. Before the first paint nothing is
+        compared."""
+        with self.lock:
+            n = len(self.projects)
+            if 0 <= self.selected < n:
+                row = self.projects[self.selected]
+            else:
+                idx = self._selected_bg_index()
+                if idx is None:
+                    return None
+                row = self.bg_sessions[idx]
+        if self._drawn_row is not _NOT_DRAWN and self._drawn_row != self._row_id(row):
+            return None
+        return row
 
     def _handle_key(self, key, stdscr):
-        n = len(self.projects)
-        # Unified selection: indices [0, n) address projects;
-        # indices [n, n+m) address bg sessions when bg is visible.
-        # Hidden bg never participates in navigation, so the
-        # window=project mental model stays clean for users who
-        # never toggle bg on.
-        bg_count = len(self.bg_sessions) if self.bg_visible else 0
-        total = n + bg_count
+        row = None
+        if (key in self.ROW_KEYS or ccm_menu_help.matches_key("ignore", key)):
+            row = self._row_target()
+        project = row if isinstance(row, ccm_core.Project) else None
 
         if key in (curses.KEY_UP, ord("k"), curses.KEY_DOWN, ord("j")):
             step = -1 if key in (curses.KEY_UP, ord("k")) else 1
-            if total > 0 and (self.selected + step) % total != self.selected:
-                self.selected = (self.selected + step) % total
+            # Unified selection: indices [0, n) address projects;
+            # indices [n, n+m) address bg sessions when bg is visible.
+            # Hidden bg never participates in navigation, so the
+            # window=project mental model stays clean for users who
+            # never toggle bg on.
+            with self.lock:
+                total = len(self.projects) + (
+                    len(self.bg_sessions) if self.bg_visible else 0)
+                moved = total > 0 and (self.selected + step) % total != self.selected
+                if moved:
+                    self.selected = (self.selected + step) % total
+            if moved:
                 self._last_preview_target = ""  # Force preview refresh
                 self._nav_deadline = time.monotonic() + NAV_SETTLE_SEC
                 self._hold_for_sync = False  # the move's own wait applies
         elif key in (curses.KEY_ENTER, 10, 13):
-            bg_idx = self._selected_bg_index()
-            if bg_idx is not None:
-                return self._do_attach_bg(stdscr, bg_idx)
-            # Guard against a stale selection that points past the
-            # project list. The race: user selects a bg row, a refresh
-            # tick removes the bg session, render() hasn't fired yet
-            # (its clamp would otherwise normalise self.selected), and
-            # Enter arrives in the 50 ms gap. Without the bound check
-            # we'd index projects[N] and crash.
-            if 0 <= self.selected < n:
-                return self._do_attach(stdscr)
+            if project is not None:
+                return self._do_attach(stdscr, project)
+            if row is not None:
+                return self._do_attach_bg(stdscr, row)
         elif ccm_menu_help.matches_key("quit", key) or key in (27, curses.KEY_F1):
             return "quit"
         elif ccm_menu_help.matches_key("spool", key):
             return self._do_spool(stdscr)
         elif ccm_menu_help.matches_key("save", key):
             self._do_save(stdscr)
-        # The project-scoped action keys (p/n/r/i) share the Enter
-        # key's stale-selection guard above: when a bg row is
-        # selected, self.selected >= n and indexing projects[]
-        # would raise IndexError.
+        # The project-scoped action keys (p/n/r/i) act on the project
+        # taken with the Enter key's check above, and on nothing when a
+        # background row is selected.
         elif key in (ord("p"), ord("P")):
-            if 0 <= self.selected < n:
-                self._do_preview(stdscr)
+            if project is not None:
+                self._do_preview(stdscr, project)
         elif ccm_menu_help.matches_key("add", key):
             self._do_add(stdscr)
         elif key in (ord("n"), ord("N")):
-            if 0 <= self.selected < n:
-                self._do_rename(stdscr)
+            if project is not None:
+                self._do_rename(stdscr, project)
         elif key in (ord("r"), ord("R")):
-            if 0 <= self.selected < n:
-                self._do_remove(stdscr)
+            if project is not None:
+                self._do_remove(stdscr, project)
         elif key in (ord("g"), ord("G")):
             self._do_register(stdscr)
         elif ccm_menu_help.matches_key("ignore", key):
-            if 0 <= self.selected < n:
-                self._do_ignore_toggle(stdscr)
+            if project is not None:
+                self._do_ignore_toggle(stdscr, project)
         elif key in (ord("x"), ord("X")):
             self._do_exit_all(stdscr)
         elif key == ord("/"):
@@ -709,11 +747,14 @@ class Dashboard(RefreshMixin, InputMixin, ActionsMixin, RenderMixin, MenuMixin,
                 # state.json files) and bounded.
                 with self.lock:
                     self.bg_sessions = self._fetch_bg_sessions()
-            elif self.selected >= n:
+            else:
                 # Clamp selection back into the project list if we
                 # just hid a bg row that was selected. Otherwise the
                 # ▶ indicator would point at no visible row.
-                self.selected = max(0, n - 1)
+                with self.lock:
+                    n = len(self.projects)
+                    if self.selected >= n:
+                        self.selected = max(0, n - 1)
 
         return ""
 
