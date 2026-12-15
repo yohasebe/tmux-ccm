@@ -365,8 +365,9 @@ class ActionsMixin:
             return "none", []
         return ("one" if len(live) == 1 else "many"), live
 
-    def _do_attach(self, stdscr):
-        p = self.projects[self.selected]
+    def _do_attach(self, stdscr, project=None):
+        """Attach to `project`, or to the selected row."""
+        p = project if project is not None else self.projects[self.selected]
         import ccm_roles
         target = attach_target(p)
         if target is None:

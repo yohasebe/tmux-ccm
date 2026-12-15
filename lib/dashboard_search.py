@@ -74,9 +74,18 @@ class SearchMixin:
                         return ""
                     if wch in ("\n", "\r"):         # Enter
                         if filtered:
-                            original_idx, _ = filtered[sel]
-                            self.selected = original_idx
-                            return self._do_attach(stdscr)
+                            # The list may have changed while the key
+                            # was awaited: find the row shown in it now,
+                            # and draw again if it has gone.
+                            _, shown = filtered[sel]
+                            with self.lock:
+                                for i, p in enumerate(self.projects):
+                                    if p.window_ref == shown.window_ref:
+                                        self.selected = i
+                                        break
+                                else:
+                                    continue
+                            return self._do_attach(stdscr, p)
                         continue
                     if wch in ("\x7f", "\b"):       # Backspace / C-h
                         if buf:

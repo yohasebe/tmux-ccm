@@ -2159,10 +2159,27 @@ class TestDoSearch:
         ]
         d.selected = 0
         attached = []
+        self.chosen = []
         monkeypatch.setattr(
             Dashboard, "_do_attach",
-            lambda self, s: attached.append(self.selected) or "attached")
+            lambda self_, s, project=None: (
+                self.chosen.append(project.name if project else None),
+                attached.append(self_.selected))[1] or "attached")
         return d, attached
+
+    def _keys_changing_rows(self, d, keys, drop):
+        """get_wch that, on the first key, drops the named rows from the
+        list, as a refresh published while the key was awaited."""
+        keys = iter(keys)
+
+        def get_wch():
+            if drop:
+                d.projects = [p for p in d.projects if p.name not in drop]
+                drop.clear()
+            return next(keys)
+        stdscr = _make_mock_stdscr()
+        stdscr.get_wch.side_effect = get_wch
+        return stdscr
 
     def _stdscr(self, keys):
         stdscr = _make_mock_stdscr()
@@ -2227,6 +2244,56 @@ class TestDoSearch:
         assert action == ""
         assert attached == []
         assert d.selected == 0
+
+    def test_enter_attaches_the_shown_window_after_rows_move(self, monkeypatch):
+        import ccm_core
+        d, attached = self._dash(monkeypatch)
+        d.projects = [ccm_core.Project("s:1", "1", "alpha", "a", "IDLE",
+                                       window_id="@1"),
+                      ccm_core.Project("s:2", "2", "beta", "b", "IDLE",
+                                       window_id="@2")]
+        moved = ccm_core.Project("s:3", "3", "alpha", "a", "BUSY",
+                                 window_id="@1")
+        stdscr = _make_mock_stdscr()
+        keys = iter(["\n"])
+
+        def get_wch():
+            # While Enter was awaited, alpha's window moved to index 3 and
+            # beta's took its old index.
+            d.projects = [ccm_core.Project("s:1", "1", "beta", "b", "IDLE",
+                                           window_id="@2"), moved]
+            return next(keys)
+        stdscr.get_wch.side_effect = get_wch
+        attach = []
+        monkeypatch.setattr(Dashboard, "_do_attach",
+                            lambda self_, s, project=None: (
+                                attach.append((project, self_.selected)),
+                                "attached")[1])
+        action = d._do_search(stdscr)
+
+        assert action == "attached"
+        assert attach == [(moved, 1)]
+
+    def test_enter_on_a_row_that_went_away_draws_again(self, monkeypatch):
+        d, attached = self._dash(monkeypatch)
+        from unittest.mock import Mock
+        monkeypatch.setattr(d, "_render_search", Mock(wraps=d._render_search))
+        action = d._do_search(
+            self._keys_changing_rows(d, ["\n", "\n"], {"alpha"}))
+
+        # The first Enter found alpha gone; the second took the new top row.
+        assert action == "attached"
+        assert d._render_search.call_count == 2
+        assert self.chosen == ["beta"]
+        assert attached == [0]
+
+    def test_enter_after_every_row_went_away_attaches_nothing(self, monkeypatch):
+        d, attached = self._dash(monkeypatch)
+        action = d._do_search(self._keys_changing_rows(
+            d, ["\n", "\x1b"], {"alpha", "beta", "gamma"}))
+
+        assert action == ""
+        assert attached == []
 
     def test_backspace_narrows_then_widens_filter(self, monkeypatch):
         """'be' would match beta only; deleting back to 'b' keeps beta

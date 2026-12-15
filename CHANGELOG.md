@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **Enter in the dashboard's live-filter search follows the selected window when rows move.** If the window is no longer listed, the filter refreshes and stays open.
 - **On case-insensitive macOS volumes, a project directory typed in another letter case is the same project**: `ccm sidekick-send` no longer refuses a sidekick as outside the project, `ccm add` refuses a folder already registered under another spelling, and a restore accepts a matching pane directory and keeps an existing window when the project name also matches.
 - **`ccm snapshot list` names each snapshot as `ccm start` takes it**: a checkpoint kept by `ccm finish-restore` is listed as `_autosave-held-back-<id>`, not as a second `_autosave`.
 - **`ccm add` and other project commands retry autosave up to twice** if windows or panes change during capture, and warn if the save still fails.
