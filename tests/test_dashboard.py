@@ -2551,7 +2551,7 @@ class TestNavigationPreviewHold:
     panel that was held back is painted again afterwards."""
 
     def _run(self, monkeypatch, keys, preview, width=200, rows=3,
-             capture=None, synced=True, first_paint_sec=0.0):
+             capture=None, synced=True, first_paint_sec=0.0, search=None):
         from types import SimpleNamespace
         import ccm_core
 
@@ -2569,8 +2569,12 @@ class TestNavigationPreviewHold:
         for module in _dashboard_modules():
             if hasattr(module, "time"):
                 monkeypatch.setattr(module.time, "monotonic", lambda: clock["t"])
-        d = Dashboard(initial_mode="dashboard")
+        d = Dashboard(initial_mode="dashboard", start_in_search=search is not None)
         monkeypatch.setattr(d, "_init_colors", lambda: None)
+        searched = []
+        if search is not None:  # the search's result
+            monkeypatch.setattr(d, "_do_search", lambda s: (
+                searched.append((list(renders), list(captures))), search)[1])
         d.preview_enabled = preview
         d.preview_position = "right"
         d.initial_load = not synced  # the first full pass has run already
@@ -2623,7 +2627,8 @@ class TestNavigationPreviewHold:
         stdscr.getch.side_effect = getch
         d.run(stdscr)
         return SimpleNamespace(d=d, renders=renders, captures=captures,
-                               waited=waited, dirty=dirty, stdscr=stdscr)
+                               waited=waited, dirty=dirty, stdscr=stdscr,
+                               searched=searched)
 
     def test_without_a_panel_a_move_is_painted_once(self, monkeypatch):
         r = self._run(monkeypatch, [ord("j"), -1, -1, -1, -1], preview=False)
@@ -2694,6 +2699,30 @@ class TestNavigationPreviewHold:
         # The first paint shows the list only; the pass's paint adds the
         # preview.
         assert r.renders == [0, 0]
+        assert r.captures == [0]
+        assert r.d._nav_deadline == 0.0
+
+    def test_opening_in_search_paints_nothing_behind_it(self, monkeypatch):
+        r = self._run(monkeypatch, [], preview=True, synced=False,
+                      search="attached")
+        assert r.searched == [([], [])]
+        assert r.renders == []
+        assert r.captures == []
+
+    def test_leaving_the_search_shows_the_list_before_the_preview(
+            self, monkeypatch):
+        r = self._run(monkeypatch, [-1, "sync", -1, -1], preview=True,
+                      synced=False, search="")
+        assert r.searched == [([], [])]
+        assert r.renders == [0, 0]
+        assert r.captures == [0]
+        assert r.d._nav_deadline == 0.0
+
+    def test_leaving_the_search_after_the_first_pass_shows_the_preview(
+            self, monkeypatch):
+        r = self._run(monkeypatch, [-1, -1], preview=True, search="")
+        assert r.searched == [([], [])]
+        assert r.renders == [0]
         assert r.captures == [0]
         assert r.d._nav_deadline == 0.0
 

@@ -307,6 +307,22 @@ class Dashboard(RefreshMixin, InputMixin, ActionsMixin, RenderMixin, MenuMixin,
         # render never scans transcripts on the key-handling thread.
         self.handoff_warnings = []
 
+    def _first_paint(self, stdscr):
+        """Paint the dashboard for the first time.
+
+        Until the first full pass, which resolves every window's pane,
+        has run, the list comes first and the preview waits for it, so
+        a paint at open runs no ps or capture-pane. Once that pass has
+        run, the preview comes with the list. FIRST_PREVIEW_WAIT_SEC,
+        counted from when the list is on screen, bounds the wait if the
+        pass is slow; a paint with no panel to hold clears the deadline.
+        """
+        self._hold_for_sync = True
+        self._nav_deadline = math.inf
+        self._render_current(stdscr)
+        if self._nav_deadline:
+            self._nav_deadline = time.monotonic() + FIRST_PREVIEW_WAIT_SEC
+
     def run(self, stdscr):
         # Curses setup
         curses.curs_set(0)
@@ -348,30 +364,25 @@ class Dashboard(RefreshMixin, InputMixin, ActionsMixin, RenderMixin, MenuMixin,
             self._build_tree()
         elif self.mode == "menu":
             self._build_menu()
-        # The list comes first: the preview waits for the first full
-        # pass, which resolves every window's pane, so the first paint
-        # runs no ps or capture-pane. FIRST_PREVIEW_WAIT_SEC, counted
-        # from when the list is on screen, bounds the wait if that pass
-        # is slow; a paint with no panel to hold clears the deadline.
-        self._hold_for_sync = True
-        self._nav_deadline = math.inf
-        self._render_current(stdscr)
-        if self._nav_deadline:
-            self._nav_deadline = time.monotonic() + FIRST_PREVIEW_WAIT_SEC
+        # If launched with --search, open straight in the live-filter
+        # search, without painting the dashboard behind it. Only
+        # meaningful in dashboard mode — tree and menu have their own
+        # navigation.
+        searching = self.start_in_search and self.mode == "dashboard"
+        if not searching:
+            self._first_paint(stdscr)
 
         # Start background refresh
         bg = threading.Thread(target=self._refresh_loop, daemon=True)
         bg.start()
 
-        # If launched with --search, jump straight into the live-filter
-        # search. Only meaningful in dashboard mode — tree and menu have
-        # their own navigation. If the user attaches from the filter,
-        # skip the main loop entirely so the popup closes immediately.
-        if self.start_in_search and self.mode == "dashboard":
+        # If the user attaches from the filter, skip the main loop
+        # entirely so the popup closes immediately.
+        if searching:
             action = self._do_search(stdscr)
             if self._should_stop(action):
                 return
-            self._render_current(stdscr)
+            self._first_paint(stdscr)
 
         # Main event loop
         while self.running:
