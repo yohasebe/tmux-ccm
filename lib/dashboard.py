@@ -5,6 +5,7 @@ import contextlib
 import curses
 import io
 import locale
+import math
 import os
 import signal
 import subprocess
@@ -45,6 +46,9 @@ MSG_MAX_LEN = 200
 # normally, longer when idle (a key still arrives at once; only the
 # redraw of newly fetched data waits up to this long).
 IDLE_KEY_WAIT_MS = 250
+# How long the preview stays held back after a move, so a burst of moves
+# repaints only the list.
+NAV_SETTLE_SEC = 0.1
 
 from dashboard_shared import (  # noqa: E402
     C_BUSY,
@@ -355,19 +359,18 @@ class Dashboard(RefreshMixin, InputMixin, ActionsMixin, RenderMixin, MenuMixin,
 
             # Other views set their own waits and return; this is set
             # each pass so the main loop's wait is always its own.
-            stdscr.timeout(IDLE_KEY_WAIT_MS if self._idle() else 50)
+            stdscr.timeout(self._key_wait_ms())
             key = stdscr.getch()
             if key == -1:
-                # Deferred preview restore: if a navigation burst just
-                # ended (deadline passed), do one full render to bring
-                # the preview panel back. Without this the preview
-                # would stay blank until the next background refresh.
+                # Deferred preview restore: render() held the preview
+                # back during a navigation burst and left the deadline
+                # set; once it passes, one render brings the panel back.
+                # Without this the preview would stay blank until the
+                # next background refresh.
                 if self._nav_deadline and time.monotonic() >= self._nav_deadline:
                     self._nav_deadline = 0.0
                     self._render_current(stdscr)
                 elif self.data_dirty:
-                    with self.lock:
-                        self.data_dirty = False
                     self._render_current(stdscr)
                 continue
 
@@ -413,6 +416,15 @@ class Dashboard(RefreshMixin, InputMixin, ActionsMixin, RenderMixin, MenuMixin,
                     break
 
             self._render_current(stdscr)
+
+    def _key_wait_ms(self):
+        """How long the main loop waits for a key: its usual wait, cut
+        short so a held-back preview comes back when its deadline passes."""
+        wait = IDLE_KEY_WAIT_MS if self._idle() else 50
+        if self._nav_deadline:
+            left = math.ceil((self._nav_deadline - time.monotonic()) * 1000)
+            wait = max(1, min(wait, left))
+        return wait
 
     def _closes_on_open(self):
         return self.docked and tmux_cmd(
@@ -474,6 +486,12 @@ class Dashboard(RefreshMixin, InputMixin, ActionsMixin, RenderMixin, MenuMixin,
         # re-emit of an 80%×60% popup over the local socket is
         # negligible.
         stdscr.redrawwin()
+        # This render shows every update published so far; one that
+        # arrives while it runs sets the flag again.
+        with self.lock:
+            self.data_dirty = False
+        if self.mode != "dashboard":
+            self._nav_deadline = 0.0  # only the dashboard holds a preview back
         if self.mode == "dashboard":
             self.render(stdscr)
         elif self.mode == "tree":
@@ -551,16 +569,12 @@ class Dashboard(RefreshMixin, InputMixin, ActionsMixin, RenderMixin, MenuMixin,
         bg_count = len(self.bg_sessions) if self.bg_visible else 0
         total = n + bg_count
 
-        if key in (curses.KEY_UP, ord("k")):
-            if total > 0:
-                self.selected = (self.selected - 1) % total
+        if key in (curses.KEY_UP, ord("k"), curses.KEY_DOWN, ord("j")):
+            step = -1 if key in (curses.KEY_UP, ord("k")) else 1
+            if total > 0 and (self.selected + step) % total != self.selected:
+                self.selected = (self.selected + step) % total
                 self._last_preview_target = ""  # Force preview refresh
-                self._nav_deadline = time.monotonic() + 0.1
-        elif key in (curses.KEY_DOWN, ord("j")):
-            if total > 0:
-                self.selected = (self.selected + 1) % total
-                self._last_preview_target = ""  # Force preview refresh
-                self._nav_deadline = time.monotonic() + 0.1
+                self._nav_deadline = time.monotonic() + NAV_SETTLE_SEC
         elif key in (curses.KEY_ENTER, 10, 13):
             bg_idx = self._selected_bg_index()
             if bg_idx is not None:

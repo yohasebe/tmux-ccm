@@ -187,10 +187,11 @@ class RefreshMixin:
                     self.handoff_warnings = handoff_warnings
                     self._header_cache = header
                     self._preview_pane_cache = preview_panes
+                    # Under the lock with the flag: a render that takes
+                    # the flag must also see the preview as stale.
+                    if self.preview_enabled and self.mode == "dashboard":
+                        self._last_preview_target = ""  # Force refresh
                     self.data_dirty = True
-                # Refresh preview content if enabled
-                if self.preview_enabled and self.mode == "dashboard":
-                    self._last_preview_target = ""  # Force refresh
             except Exception:
                 log_caught_exception("dashboard._refresh_loop")
 

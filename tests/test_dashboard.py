@@ -2528,6 +2528,169 @@ class TestInitialProjectSelection:
         assert d._selected_bg_index() == 0
 
 
+class TestNavigationPreviewHold:
+    """A move holds the preview back until the moves settle; only a
+    panel that was held back is painted again afterwards."""
+
+    def _run(self, monkeypatch, keys, preview, width=200, rows=3,
+             capture=None):
+        from types import SimpleNamespace
+        import ccm_core
+
+        _stub_dashboard_environment(monkeypatch)
+        projects = [ccm_core.Project(f"0:{i}", str(i), f"p{i}", f"projects/p{i}",
+                                     "IDLE", window_id=f"@{i}")
+                    for i in range(rows)]
+        _patch_dashboard(monkeypatch, "build_project_list",
+                         lambda **kw: list(projects))
+        for name in ("curs_set", "use_default_colors", "set_escdelay"):
+            monkeypatch.setattr(dashboard.curses, name, lambda *a: None)
+        monkeypatch.setattr(dashboard.threading, "Thread",
+                            lambda **kw: SimpleNamespace(start=lambda: None))
+        clock = {"t": 1000.0}
+        for module in _dashboard_modules():
+            if hasattr(module, "time"):
+                monkeypatch.setattr(module.time, "monotonic", lambda: clock["t"])
+        d = Dashboard(initial_mode="dashboard")
+        monkeypatch.setattr(d, "_init_colors", lambda: None)
+        d.preview_enabled = preview
+        d.preview_position = "right"
+        renders, captures, waited, dirty = [], [], [], []
+        real_render, real_current = d.render, d._render_current
+        monkeypatch.setattr(d, "render",
+                            lambda s: (renders.append(d.selected), real_render(s)))
+        monkeypatch.setattr(d, "_render_current",
+                            lambda s: (dirty.append(d.data_dirty), real_current(s)))
+        if capture is None:
+            monkeypatch.setattr(d, "_update_preview",
+                                lambda: captures.append(d.selected))
+        else:
+            monkeypatch.setattr(d, "_resolve_preview_pane", lambda ref: ref)
+
+            def tmux(*args, **kw):
+                if args[0] == "capture-pane":
+                    captures.append(args[args.index("-t") + 1])
+                    return capture
+                return ""
+            _patch_dashboard(monkeypatch, "tmux_cmd", tmux)
+        script = list(keys)
+        stdscr = _make_mock_stdscr(width=width)
+        wait = {"ms": 50, "nodelay": False}
+        stdscr.timeout.side_effect = lambda ms: wait.update(ms=ms, nodelay=False)
+        stdscr.nodelay.side_effect = lambda flag: wait.update(nodelay=flag)
+
+        def getch():
+            if not script:
+                return ord("q")
+            key = script.pop(0)
+            if key == "publish":  # the refresh thread published new rows
+                d.data_dirty = True
+                key = -1
+            if key == -1 and not wait["nodelay"]:
+                waited.append(wait["ms"])
+                clock["t"] += wait["ms"] / 1000  # waited the whole timeout
+            return key
+
+        stdscr.getch.side_effect = getch
+        d.run(stdscr)
+        return SimpleNamespace(d=d, renders=renders, captures=captures,
+                               waited=waited, dirty=dirty)
+
+    def test_without_a_panel_a_move_is_painted_once(self, monkeypatch):
+        r = self._run(monkeypatch, [ord("j"), -1, -1, -1, -1], preview=False)
+        assert r.renders == [0, 1]
+        assert r.captures == []
+        assert r.d._nav_deadline == 0.0
+
+    def test_a_panel_too_narrow_to_show_is_not_painted_again(self, monkeypatch):
+        r = self._run(monkeypatch, [ord("j"), -1, -1, -1, -1], preview=True,
+                      width=60)
+        assert r.renders == [0, 1]
+        assert r.captures == []
+
+    def test_a_held_back_panel_comes_back_once_at_the_deadline(self, monkeypatch):
+        monkeypatch.setattr(dashboard, "NAV_SETTLE_SEC", 0.07)
+        # The first -1 ends the read of queued moves without waiting.
+        r = self._run(monkeypatch, [ord("j"), -1, -1, -1, -1], preview=True)
+        assert r.renders == [0, 1, 1]
+        assert r.captures == [0, 1]
+        # The second wait is cut to the deadline instead of a full 50 ms.
+        assert r.waited[0] == 50
+        assert 20 <= r.waited[1] <= 21  # rounded up to whole milliseconds
+        assert r.d._nav_deadline == 0.0
+
+    def test_a_move_that_stays_on_the_same_row_keeps_the_capture(self, monkeypatch):
+        r = self._run(monkeypatch, [ord("j"), -1, -1, -1, -1], preview=True,
+                      rows=1, capture="hello\n")
+        assert r.renders == [0, 0]
+        assert r.captures == ["@0"]
+        assert r.d._nav_deadline == 0.0
+
+    def test_an_update_and_the_deadline_together_paint_once(self, monkeypatch):
+        monkeypatch.setattr(dashboard, "NAV_SETTLE_SEC", 0.07)
+        r = self._run(monkeypatch, [ord("j"), -1, -1, "publish", -1, -1],
+                      preview=True)
+        assert r.renders == [0, 1, 1]
+        # The move painted before the update; the deadline's paint took it.
+        assert r.dirty == [False, False, True]
+        assert r.d.data_dirty is False
+
+    def test_an_update_published_during_a_render_is_kept(self, monkeypatch):
+        _stub_dashboard_environment(monkeypatch)
+        d = Dashboard(initial_mode="dashboard")
+        d.projects = []
+        d.data_dirty = True
+        real_render = d.render
+
+        def render(s):
+            assert d.data_dirty is False
+            d.data_dirty = True  # the refresh thread published again
+            real_render(s)
+        monkeypatch.setattr(d, "render", render)
+        d._render_current(_make_mock_stdscr())
+        assert d.data_dirty is True
+
+
+class TestPeriodicRefreshPublish:
+    def test_preview_is_marked_stale_with_the_update(self, monkeypatch):
+        """A render that takes the update flag must also find the
+        preview stale, or it keeps the old capture until the next pass."""
+        _stub_dashboard_environment(monkeypatch)
+        d = Dashboard(initial_mode="dashboard")
+        d.preview_enabled = True
+        monkeypatch.setattr(dashboard_refresh, "REFRESH_INTERVAL", 0.0)
+        monkeypatch.setattr(dashboard_refresh.time, "sleep", lambda *_: None)
+        builds = []
+
+        def build(**kw):
+            builds.append(kw)
+            if len(builds) == 2:
+                d.running = False  # this pass publishes, then the loop ends
+                d.data_dirty = False  # a render took the first pass's rows
+            return []
+        _patch_dashboard(monkeypatch, "build_project_list", build)
+        for name in ("_fetch_handoff_warnings", "_collect_header_notices"):
+            monkeypatch.setattr(d, name, lambda *a, **k: [])
+        monkeypatch.setattr(d, "_collect_preview_panes", lambda: {})
+        monkeypatch.setattr(d, "_fast_tick", lambda: None)
+        seen = []
+
+        class Lock:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *exc):
+                if len(builds) == 2:
+                    seen.append((d.data_dirty, d._last_preview_target))
+        d.lock = Lock()
+        d._last_preview_target = "@1"
+        d.running = True
+        d._refresh_loop()
+        published = [target for dirty, target in seen if dirty]
+        assert published
+        assert published == [""] * len(published)
+
+
 class TestIdlePace:
     """A dashboard left open and unused refreshes at a slower pace; the
     first key restores the normal one."""

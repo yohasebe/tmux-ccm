@@ -605,6 +605,7 @@ class RenderMixin:
                 self.selected = 0
 
             if height < self.MIN_HEIGHT or width < self.MIN_WIDTH:
+                self._nav_deadline = 0.0  # no panel to bring back
                 msg = f"Terminal too small ({width}x{height})"
                 try:
                     stdscr.addstr(0, 0, msg[:width - 1])
@@ -621,6 +622,8 @@ class RenderMixin:
 
             # Store list width for _addstr clipping in list area
             self._render_max_col = list_width if preview_width > 0 else 0
+            if preview_height <= 0:
+                self._nav_deadline = 0.0  # no panel to bring back
 
             row = 0
 
@@ -1093,7 +1096,10 @@ class RenderMixin:
             # ANSI-colored preview painting. The main loop
             # schedules a full redraw once the burst settles, which
             # restores the preview.
-            if preview_height > 0 and time.monotonic() >= self._nav_deadline:
+            if preview_height > 0 and time.monotonic() < self._nav_deadline:
+                pass  # held back; the main loop restores it at the deadline
+            elif preview_height > 0:
+                self._nav_deadline = 0.0
                 self._update_preview()
                 if self.preview_position == "right":
                     self._render_preview(stdscr, preview_col, 0, preview_width, preview_height)
