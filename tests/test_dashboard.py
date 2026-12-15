@@ -2,6 +2,7 @@
 
 import os
 import sys
+import time
 
 import pytest
 
@@ -125,7 +126,8 @@ class TestRenderSmoke:
         d.render(_make_mock_stdscr())  # must not raise
 
     def test_render_current_forces_full_repaint(self, monkeypatch):
-        """Every render must call stdscr.redrawwin() before drawing.
+        """A render calls stdscr.redrawwin() before drawing, unless it
+        follows a move in the dashboard list.
 
         tmux's popup overlay clipping (as of 3.7b) lets a pane
         streaming double-width CJK output behind the popup clobber
@@ -133,18 +135,33 @@ class TestRenderSmoke:
         of the physical screen, so without redrawwin() it believes
         the clobbered cells are still correct and never repaints
         them — the garbage sticks. redrawwin() marks the window
-        corrupted so the following refresh re-emits every cell,
-        self-healing within one render tick."""
+        corrupted so the following refresh re-emits every cell."""
         _stub_dashboard_environment(monkeypatch)
         for mode in ("dashboard", "tree", "menu"):
-            d = Dashboard(initial_mode=mode)
-            d.projects = []
+            for moved in (False, True):
+                d = Dashboard(initial_mode=mode)
+                d.projects = []
+                d._last_full_paint = time.monotonic()  # just repaired
+                stdscr = _make_mock_stdscr()
+                d._render_current(stdscr, moved=moved)
+                expected = not (moved and mode == "dashboard")
+                assert stdscr.redrawwin.called is expected, (
+                    f"mode={mode} moved={moved}")
+
+    def test_moves_still_get_a_full_repaint_every_repair_interval(
+            self, monkeypatch):
+        _stub_dashboard_environment(monkeypatch)
+        clock = {"t": 1000.0}
+        monkeypatch.setattr(dashboard.time, "monotonic", lambda: clock["t"])
+        d = Dashboard(initial_mode="dashboard")
+        d.projects = []
+        full = []
+        for step in range(12):  # a held key: a move every 0.25 s
             stdscr = _make_mock_stdscr()
-            d._render_current(stdscr)
-            assert stdscr.redrawwin.called, (
-                f"mode={mode}: _render_current must force a full "
-                "repaint via redrawwin()"
-            )
+            d._render_current(stdscr, moved=step > 0)
+            full.append(stdscr.redrawwin.called)
+            clock["t"] += 0.25
+        assert full == [True] + [False] * 7 + [True] + [False] * 3
 
     def test_render_with_projects(self, monkeypatch):
         """Renders a list with several state variations to walk
@@ -2493,7 +2510,8 @@ class TestInitialProjectSelection:
                             lambda **kw: SimpleNamespace(start=lambda: None))
         monkeypatch.setattr(d, "_fetch_bg_sessions", lambda: [SimpleNamespace()])
         painted = []
-        monkeypatch.setattr(d, "_render_current", lambda s: painted.append(d.selected))
+        monkeypatch.setattr(d, "_render_current",
+                            lambda s, **kw: painted.append(d.selected))
         d.run(_make_mock_stdscr())
         return d, painted
 
@@ -2560,7 +2578,8 @@ class TestNavigationPreviewHold:
         monkeypatch.setattr(d, "render",
                             lambda s: (renders.append(d.selected), real_render(s)))
         monkeypatch.setattr(d, "_render_current",
-                            lambda s: (dirty.append(d.data_dirty), real_current(s)))
+                            lambda s, **kw: (dirty.append(d.data_dirty),
+                                             real_current(s, **kw)))
         if capture is None:
             monkeypatch.setattr(d, "_update_preview",
                                 lambda: captures.append(d.selected))
@@ -2594,7 +2613,7 @@ class TestNavigationPreviewHold:
         stdscr.getch.side_effect = getch
         d.run(stdscr)
         return SimpleNamespace(d=d, renders=renders, captures=captures,
-                               waited=waited, dirty=dirty)
+                               waited=waited, dirty=dirty, stdscr=stdscr)
 
     def test_without_a_panel_a_move_is_painted_once(self, monkeypatch):
         r = self._run(monkeypatch, [ord("j"), -1, -1, -1, -1], preview=False)
@@ -2631,9 +2650,33 @@ class TestNavigationPreviewHold:
         r = self._run(monkeypatch, [ord("j"), -1, -1, "publish", -1, -1],
                       preview=True)
         assert r.renders == [0, 1, 1]
-        # The move painted before the update; the deadline's paint took it.
+        # The move painted before the update; the deadline's paint took it
+        # and repainted the whole screen, as any update does.
         assert r.dirty == [False, False, True]
         assert r.d.data_dirty is False
+        assert r.stdscr.redrawwin.call_count == 2
+
+    def test_an_update_drawn_with_a_move_repaints_the_whole_screen(
+            self, monkeypatch):
+        r = self._run(monkeypatch, [ord("j"), "publish", -1, -1, -1],
+                      preview=False)
+        # "publish" lands while the queued moves are read, before the
+        # move's paint.
+        assert r.renders == [0, 1]
+        assert r.dirty == [False, True]
+        assert r.stdscr.redrawwin.call_count == 2
+
+    def test_a_move_sends_only_what_changed(self, monkeypatch):
+        r = self._run(monkeypatch, [ord("j"), -1, -1, -1, -1], preview=True)
+        # The first paint, then neither the move nor the preview's return.
+        assert r.renders == [0, 1, 1]
+        assert r.stdscr.redrawwin.call_count == 1
+
+    def test_any_other_key_repaints_the_whole_screen(self, monkeypatch):
+        r = self._run(monkeypatch, [ord("j"), -1, -1, -1, ord("~"), -1],
+                      preview=False)
+        assert r.renders == [0, 1, 1]
+        assert r.stdscr.redrawwin.call_count == 2
 
     def test_an_update_published_during_a_render_is_kept(self, monkeypatch):
         _stub_dashboard_environment(monkeypatch)

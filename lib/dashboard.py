@@ -228,6 +228,9 @@ class Dashboard(RefreshMixin, InputMixin, ActionsMixin, RenderMixin, MenuMixin,
     # update with no side effects beyond `self.selected`,
     # `self.tree_selected`, or `self.menu_selected`.
     NAV_KEYS = frozenset((curses.KEY_UP, curses.KEY_DOWN, ord("j"), ord("k")))
+    # The longest a run of moves goes without a full repaint (see
+    # _render_current).
+    REPAIR_SEC = 2.0
 
     def __init__(self, initial_mode="dashboard", start_in_search=False, docked=False):
         self.projects = []
@@ -275,6 +278,8 @@ class Dashboard(RefreshMixin, InputMixin, ActionsMixin, RenderMixin, MenuMixin,
         # terminal auto-repeat. When the deadline passes, the main
         # loop triggers one full render to restore the preview.
         self._nav_deadline = 0.0
+        # When the whole screen was last re-emitted (see _render_current).
+        self._last_full_paint = 0.0
         # Menu mode state
         self.menu_items = []  # Built dynamically by _build_menu()
         self.menu_selected = 0
@@ -369,7 +374,7 @@ class Dashboard(RefreshMixin, InputMixin, ActionsMixin, RenderMixin, MenuMixin,
                 # next background refresh.
                 if self._nav_deadline and time.monotonic() >= self._nav_deadline:
                     self._nav_deadline = 0.0
-                    self._render_current(stdscr)
+                    self._render_current(stdscr, moved=True)
                 elif self.data_dirty:
                     self._render_current(stdscr)
                 continue
@@ -415,7 +420,8 @@ class Dashboard(RefreshMixin, InputMixin, ActionsMixin, RenderMixin, MenuMixin,
                 if self._should_stop(action):
                     break
 
-            self._render_current(stdscr)
+            # Only moves were applied (other keys were pushed back).
+            self._render_current(stdscr, moved=key in self.NAV_KEYS)
 
     def _key_wait_ms(self):
         """How long the main loop waits for a key: its usual wait, cut
@@ -470,26 +476,33 @@ class Dashboard(RefreshMixin, InputMixin, ActionsMixin, RenderMixin, MenuMixin,
         time.sleep(5)
         return True
 
-    def _render_current(self, stdscr):
-        # Self-heal external screen corruption. tmux's popup overlay
-        # clipping has (as of 3.7b) cases — notably a pane streaming
-        # double-width CJK output behind the popup — where background
-        # pane updates are drawn INTO the popup region, clobbering our
-        # cells (upstream churn: tmux PR #4920 fixed one shape in 3.7,
-        # PR #4997 another; wide-char cases persist). curses diffs
-        # against its own model of the physical screen, so it believes
-        # those cells are still correct and a normal refresh rewrites
-        # nothing — the garbage sticks forever. redrawwin() marks the
-        # whole window corrupted, forcing the next refresh to re-emit
-        # every cell. Renders run on every keypress and every
-        # REFRESH_INTERVAL tick, so damage heals within ~2 s. Full
-        # re-emit of an 80%×60% popup over the local socket is
-        # negligible.
-        stdscr.redrawwin()
+    def _render_current(self, stdscr, moved=False):
+        """Draw the current view. `moved`: the render follows a move
+        in the dashboard list, or brings back the preview it held back.
+
+        Every other render re-emits the whole screen to heal external
+        corruption. tmux's popup overlay clipping has (as of 3.7b) cases
+        — notably a pane streaming double-width CJK output behind the
+        popup — where background pane updates are drawn INTO the popup
+        region, clobbering our cells (upstream churn: tmux PR #4920 fixed
+        one shape in 3.7, PR #4997 another; wide-char cases persist).
+        curses diffs against its own model of the physical screen, so it
+        believes those cells are still correct and a normal refresh
+        rewrites nothing — the garbage sticks. redrawwin() marks the whole
+        window corrupted, forcing the next refresh to re-emit every cell.
+
+        A move sends only the cells that changed, unless an update is
+        drawn with it or REPAIR_SEC has passed since the last full
+        repaint: holding a key must not put off the healing."""
         # This render shows every update published so far; one that
         # arrives while it runs sets the flag again.
         with self.lock:
-            self.data_dirty = False
+            updated, self.data_dirty = self.data_dirty, False
+        now = time.monotonic()
+        if (updated or not moved or self.mode != "dashboard"
+                or now - self._last_full_paint >= self.REPAIR_SEC):
+            stdscr.redrawwin()
+            self._last_full_paint = now
         if self.mode != "dashboard":
             self._nav_deadline = 0.0  # only the dashboard holds a preview back
         if self.mode == "dashboard":
