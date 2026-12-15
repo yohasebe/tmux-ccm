@@ -237,6 +237,19 @@ def isolate_hook_silence_log(tmp_path, monkeypatch):
     yield
 
 
+#: The process group the code under test sees as its own: ccm ignores
+#: children in its own group, so keep the test runner's group distinct
+#: from the PGIDs in simulated ps output.
+OWN_PGID = 987654321
+
+
+@pytest.fixture(autouse=True)
+def fixed_own_process_group(monkeypatch):
+    """Give `os.getpgrp` a group no test's ps output uses."""
+    monkeypatch.setattr(os, "getpgrp", lambda: OWN_PGID)
+    yield
+
+
 # ─── JSONL helpers ───
 # Used by tests that simulate Claude Code's per-session JSONL log.
 
