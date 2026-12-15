@@ -3057,24 +3057,55 @@ class TestFirstPassNotices:
         d.projects = []
         calls = []
         monkeypatch.setattr(d, "_collect_header_notices",
-                            lambda projects: calls.append(1) or ("0", ["note"]))
+                            lambda projects, session=True: calls.append(session)
+                            or ("0", ["note"]))
         return d, calls
 
     def test_notices_are_collected_once_before_the_first_pass(self, monkeypatch):
         d, calls = self._board(monkeypatch)
         for _ in range(3):
             assert d._header_notices() == ("0", ["note"])
-        assert calls == [1]
+        assert calls == [False]  # no session name shown before the pass
 
     def test_a_pass_published_meanwhile_wins(self, monkeypatch):
         d, calls = self._board(monkeypatch)
         published = ("0", [])
 
-        def collect(projects):
+        def collect(projects, session=True):
             d._header_cache = published  # the pass published while collecting
             return ("0", ["old"])
         monkeypatch.setattr(d, "_collect_header_notices", collect)
         assert d._header_notices() is published
+
+    def test_after_the_first_pass_the_session_is_asked_for(self, monkeypatch):
+        d, calls = self._board(monkeypatch)
+        d.initial_load = False  # the pass ran but published no notices
+        d._header_notices()
+        assert calls == [True]
+
+    def test_a_first_pass_failing_meanwhile_keeps_nothing_without_the_name(
+            self, monkeypatch):
+        d, calls = self._board(monkeypatch)
+
+        def collect(projects, session=True):
+            calls.append(session)
+            if not session:  # the first pass fails while these are read
+                d._header_cache, d.initial_load = None, False
+            return ("work" if session else "", ["note"])
+        monkeypatch.setattr(d, "_collect_header_notices", collect)
+        assert d._header_notices() == ("", ["note"])
+        assert d._header_notices() == ("work", ["note"])
+        assert calls == [False, True]
+
+    def test_the_collector_asks_for_the_session_only_when_told(self, monkeypatch):
+        _stub_dashboard_environment(monkeypatch)
+        d = Dashboard(initial_mode="dashboard")
+        asked = []
+        _patch_dashboard(monkeypatch, "get_session",
+                         lambda: asked.append(1) or "work")
+        assert d._collect_header_notices([], session=False)[0] == ""
+        assert d._collect_header_notices([])[0] == "work"
+        assert asked == [1]
 
     def test_the_first_pass_marks_an_earlier_preview_stale(self, monkeypatch):
         _stub_dashboard_environment(monkeypatch)
@@ -3103,9 +3134,11 @@ class TestFirstPassNotices:
         _patch_dashboard(monkeypatch, "build_project_list", build)
         _patch_dashboard(monkeypatch, "log_caught_exception", lambda *a: None)
         d.data_dirty = False
+        d._header_cache = ("", [])  # collected before the pass, no session
         d._refresh_loop()
         assert d.initial_load is False
         assert d.data_dirty is True
+        assert d._header_cache is None
 
 
 class TestPassListingShared:

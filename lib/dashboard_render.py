@@ -552,13 +552,14 @@ class RenderMixin:
 
         return row, marked
 
-    def _collect_header_notices(self, projects):
+    def _collect_header_notices(self, projects, session=True):
         """The session named in the header and the canary warnings shown
         under it, in display order. Each asks tmux or reads a file, so
         the refresh thread gathers them once per detection pass
-        (`_header_cache`) rather than every frame. Never raises."""
+        (`_header_cache`) rather than every frame. With `session` false
+        the name is left empty and not asked for. Never raises."""
         try:
-            session = get_session()
+            session = get_session() if session else ""
         except Exception:
             log_caught_exception("dashboard._collect_header_notices:session")
             session = ""
@@ -584,17 +585,23 @@ class RenderMixin:
     def _header_notices(self):
         """The refresh thread's last `_collect_header_notices`, or one
         collected here before its first pass, kept until that pass
-        replaces it."""
+        replaces it. The header shows no session name until that pass
+        has run, so none is asked for before it."""
         with self.lock:
             cached = getattr(self, "_header_cache", None)
             if cached is not None:
                 return cached
             projects = list(self.projects)
-        collected = self._collect_header_notices(projects)
+            synced = not self.initial_load
+        collected = self._collect_header_notices(projects, session=synced)
         with self.lock:
-            if getattr(self, "_header_cache", None) is None:
+            if getattr(self, "_header_cache", None) is not None:
+                return self._header_cache
+            # A first pass that failed meanwhile wants the name read: show
+            # these once and keep nothing.
+            if synced or self.initial_load:
                 self._header_cache = collected
-            return self._header_cache
+            return collected
 
     def render(self, stdscr):
         # The row marked below, if any; row keys act only on it.

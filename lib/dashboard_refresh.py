@@ -154,6 +154,9 @@ class RefreshMixin:
         except Exception:
             log_caught_exception("dashboard._refresh_loop:initial")
             with self.lock:
+                # Notices collected before the pass left the session out;
+                # the next paint collects them again with it.
+                self._header_cache = None
                 self.initial_load = False
                 self.data_dirty = True  # release what waited for this pass
 
