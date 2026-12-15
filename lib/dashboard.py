@@ -49,6 +49,8 @@ IDLE_KEY_WAIT_MS = 250
 # How long the preview stays held back after a move, so a burst of moves
 # repaints only the list.
 NAV_SETTLE_SEC = 0.1
+# The longest the preview waits for the first full pass after opening.
+FIRST_PREVIEW_WAIT_SEC = 1.0
 
 from dashboard_shared import (  # noqa: E402
     C_BUSY,
@@ -278,6 +280,10 @@ class Dashboard(RefreshMixin, InputMixin, ActionsMixin, RenderMixin, MenuMixin,
         # terminal auto-repeat. When the deadline passes, the main
         # loop triggers one full render to restore the preview.
         self._nav_deadline = 0.0
+        # Whether the deadline also ends when the first full pass has run
+        # (see run); cleared once the preview is drawn or a move sets
+        # its own deadline.
+        self._hold_for_sync = False
         # When the whole screen was last re-emitted (see _render_current).
         self._last_full_paint = 0.0
         # Menu mode state
@@ -342,7 +348,16 @@ class Dashboard(RefreshMixin, InputMixin, ActionsMixin, RenderMixin, MenuMixin,
             self._build_tree()
         elif self.mode == "menu":
             self._build_menu()
+        # The list comes first: the preview waits for the first full
+        # pass, which resolves every window's pane, so the first paint
+        # runs no ps or capture-pane. FIRST_PREVIEW_WAIT_SEC, counted
+        # from when the list is on screen, bounds the wait if that pass
+        # is slow; a paint with no panel to hold clears the deadline.
+        self._hold_for_sync = True
+        self._nav_deadline = math.inf
         self._render_current(stdscr)
+        if self._nav_deadline:
+            self._nav_deadline = time.monotonic() + FIRST_PREVIEW_WAIT_SEC
 
         # Start background refresh
         bg = threading.Thread(target=self._refresh_loop, daemon=True)
@@ -588,6 +603,7 @@ class Dashboard(RefreshMixin, InputMixin, ActionsMixin, RenderMixin, MenuMixin,
                 self.selected = (self.selected + step) % total
                 self._last_preview_target = ""  # Force preview refresh
                 self._nav_deadline = time.monotonic() + NAV_SETTLE_SEC
+                self._hold_for_sync = False  # the move's own wait applies
         elif key in (curses.KEY_ENTER, 10, 13):
             bg_idx = self._selected_bg_index()
             if bg_idx is not None:

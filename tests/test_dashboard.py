@@ -2551,7 +2551,7 @@ class TestNavigationPreviewHold:
     panel that was held back is painted again afterwards."""
 
     def _run(self, monkeypatch, keys, preview, width=200, rows=3,
-             capture=None):
+             capture=None, synced=True, first_paint_sec=0.0):
         from types import SimpleNamespace
         import ccm_core
 
@@ -2573,10 +2573,16 @@ class TestNavigationPreviewHold:
         monkeypatch.setattr(d, "_init_colors", lambda: None)
         d.preview_enabled = preview
         d.preview_position = "right"
+        d.initial_load = not synced  # the first full pass has run already
         renders, captures, waited, dirty = [], [], [], []
         real_render, real_current = d.render, d._render_current
-        monkeypatch.setattr(d, "render",
-                            lambda s: (renders.append(d.selected), real_render(s)))
+
+        def render(s):
+            if not renders:
+                clock["t"] += first_paint_sec  # the first paint's own work
+            renders.append(d.selected)
+            real_render(s)
+        monkeypatch.setattr(d, "render", render)
         monkeypatch.setattr(d, "_render_current",
                             lambda s, **kw: (dirty.append(d.data_dirty),
                                              real_current(s, **kw)))
@@ -2603,6 +2609,10 @@ class TestNavigationPreviewHold:
                 return ord("q")
             key = script.pop(0)
             if key == "publish":  # the refresh thread published new rows
+                d.data_dirty = True
+                key = -1
+            elif key == "sync":  # the first full pass published
+                d.initial_load = False
                 d.data_dirty = True
                 key = -1
             if key == -1 and not wait["nodelay"]:
@@ -2678,6 +2688,43 @@ class TestNavigationPreviewHold:
         assert r.renders == [0, 1, 1]
         assert r.stdscr.redrawwin.call_count == 2
 
+    def test_the_first_preview_waits_for_the_first_full_pass(self, monkeypatch):
+        r = self._run(monkeypatch, [-1, -1, "sync", -1, -1], preview=True,
+                      synced=False)
+        # The first paint shows the list only; the pass's paint adds the
+        # preview.
+        assert r.renders == [0, 0]
+        assert r.captures == [0]
+        assert r.d._nav_deadline == 0.0
+
+    def test_a_slow_first_pass_still_brings_the_preview(self, monkeypatch):
+        monkeypatch.setattr(dashboard, "FIRST_PREVIEW_WAIT_SEC", 0.12)
+        r = self._run(monkeypatch, [-1, -1, -1, -1, -1], preview=True,
+                      synced=False)
+        assert r.renders == [0, 0]
+        assert r.captures == [0]
+        # The waits stop at the bound instead of overshooting it.
+        assert r.waited[:2] == [50, 50]
+        assert 20 <= r.waited[2] <= 21
+
+    def test_a_move_before_the_first_pass_shows_its_preview(self, monkeypatch):
+        r = self._run(monkeypatch, [-1, ord("j"), -1, -1, -1, -1], preview=True,
+                      synced=False)
+        assert r.renders == [0, 1, 1]
+        assert r.captures == [1]
+
+    def test_the_first_pass_does_not_cut_a_move_short(self, monkeypatch):
+        r = self._run(monkeypatch, [ord("j"), -1, "sync", ord("j"), -1, -1, -1, -1],
+                      preview=True, synced=False)
+        # Only the row the moves settle on is captured.
+        assert r.captures == [2]
+
+    def test_a_slow_first_paint_still_shows_the_list_first(self, monkeypatch):
+        r = self._run(monkeypatch, [-1, -1, -1], preview=True, synced=False,
+                      first_paint_sec=1.5)
+        assert r.renders[0] == 0
+        assert r.captures == []  # the bound counts from the list on screen
+
     def test_an_update_published_during_a_render_is_kept(self, monkeypatch):
         _stub_dashboard_environment(monkeypatch)
         d = Dashboard(initial_mode="dashboard")
@@ -2691,6 +2738,64 @@ class TestNavigationPreviewHold:
             real_render(s)
         monkeypatch.setattr(d, "render", render)
         d._render_current(_make_mock_stdscr())
+        assert d.data_dirty is True
+
+
+class TestFirstPassNotices:
+    def _board(self, monkeypatch):
+        _stub_dashboard_environment(monkeypatch)
+        d = Dashboard(initial_mode="dashboard")
+        d.projects = []
+        calls = []
+        monkeypatch.setattr(d, "_collect_header_notices",
+                            lambda projects: calls.append(1) or ("0", ["note"]))
+        return d, calls
+
+    def test_notices_are_collected_once_before_the_first_pass(self, monkeypatch):
+        d, calls = self._board(monkeypatch)
+        for _ in range(3):
+            assert d._header_notices() == ("0", ["note"])
+        assert calls == [1]
+
+    def test_a_pass_published_meanwhile_wins(self, monkeypatch):
+        d, calls = self._board(monkeypatch)
+        published = ("0", [])
+
+        def collect(projects):
+            d._header_cache = published  # the pass published while collecting
+            return ("0", ["old"])
+        monkeypatch.setattr(d, "_collect_header_notices", collect)
+        assert d._header_notices() is published
+
+    def test_the_first_pass_marks_an_earlier_preview_stale(self, monkeypatch):
+        _stub_dashboard_environment(monkeypatch)
+        d = Dashboard(initial_mode="dashboard")
+        d.preview_enabled = True
+
+        def build(**kw):
+            d.running = False
+            return []
+        _patch_dashboard(monkeypatch, "build_project_list", build)
+        for name in ("_fetch_handoff_warnings", "_collect_header_notices"):
+            monkeypatch.setattr(d, name, lambda *a, **k: [])
+        monkeypatch.setattr(d, "_collect_preview_panes", lambda: {"@0": "%2"})
+        d._last_preview_target = "@0"  # drawn from %1 before the pass
+        d._refresh_loop()
+        assert d._preview_pane_cache == {"@0": "%2"}
+        assert d._last_preview_target == ""
+
+    def test_a_failed_first_pass_releases_what_waited(self, monkeypatch):
+        _stub_dashboard_environment(monkeypatch)
+        d = Dashboard(initial_mode="dashboard")
+
+        def build(**kw):
+            d.running = False
+            raise RuntimeError("tmux went away")
+        _patch_dashboard(monkeypatch, "build_project_list", build)
+        _patch_dashboard(monkeypatch, "log_caught_exception", lambda *a: None)
+        d.data_dirty = False
+        d._refresh_loop()
+        assert d.initial_load is False
         assert d.data_dirty is True
 
 

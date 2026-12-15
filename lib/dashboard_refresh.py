@@ -145,11 +145,16 @@ class RefreshMixin:
                 self.handoff_warnings = handoff_warnings
                 self._header_cache = header
                 self._preview_pane_cache = preview_panes
+                # A preview drawn before this pass may show a pane the
+                # new map no longer picks.
+                self._last_preview_target = ""
                 self.initial_load = False
                 self.data_dirty = True
         except Exception:
             log_caught_exception("dashboard._refresh_loop:initial")
-            self.initial_load = False
+            with self.lock:
+                self.initial_load = False
+                self.data_dirty = True  # release what waited for this pass
 
         # Subsequent refreshes: hybrid loop. Fast ticks sample the
         # pushed-state channel between full (slow-path) detection

@@ -575,14 +575,19 @@ class RenderMixin:
         return session, notices
 
     def _header_notices(self):
-        """The refresh thread's last `_collect_header_notices`, or a
-        fresh one before its first pass."""
+        """The refresh thread's last `_collect_header_notices`, or one
+        collected here before its first pass, kept until that pass
+        replaces it."""
         with self.lock:
             cached = getattr(self, "_header_cache", None)
+            if cached is not None:
+                return cached
             projects = list(self.projects)
-        if cached is None:
-            cached = self._collect_header_notices(projects)
-        return cached
+        collected = self._collect_header_notices(projects)
+        with self.lock:
+            if getattr(self, "_header_cache", None) is None:
+                self._header_cache = collected
+            return self._header_cache
 
     def render(self, stdscr):
         try:
@@ -1093,13 +1098,16 @@ class RenderMixin:
 
             # Preview panel. Skip during a navigation burst so rapid
             # ↑/↓ presses don't each pay for character-by-character
-            # ANSI-colored preview painting. The main loop
-            # schedules a full redraw once the burst settles, which
-            # restores the preview.
-            if preview_height > 0 and time.monotonic() < self._nav_deadline:
+            # ANSI-colored preview painting, and right after opening until
+            # the first full pass (see run). The main loop schedules a
+            # redraw once the deadline passes, which restores the preview.
+            held = (time.monotonic() < self._nav_deadline
+                    and not (self._hold_for_sync and not self.initial_load))
+            if preview_height > 0 and held:
                 pass  # held back; the main loop restores it at the deadline
             elif preview_height > 0:
                 self._nav_deadline = 0.0
+                self._hold_for_sync = False
                 self._update_preview()
                 if self.preview_position == "right":
                     self._render_preview(stdscr, preview_col, 0, preview_width, preview_height)
