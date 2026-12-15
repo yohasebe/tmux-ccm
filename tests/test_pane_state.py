@@ -74,12 +74,25 @@ class TestFindClaudePid:
         ps = make_ps_lines((100, 50, 100, "zsh"))
         assert ccm_pane_state.find_claude_pid(100, ps) is None
 
-    def test_stops_at_the_first_child(self):
-        # Called per pane on every scan: lines after the match are not read.
-        def lines():
-            yield from make_ps_lines((200, 100, 100, "claude"))
-            raise AssertionError("read past the match")
-        assert ccm_pane_state.find_claude_pid(100, lines()) == "200"
+    def test_reads_a_listing_once_for_every_pane(self):
+        class Listing(list):
+            reads = 0
+
+            def __iter__(self):
+                self.reads += 1
+                return super().__iter__()
+        ps = Listing(make_ps_lines((200, 100, 200, "claude"),
+                                   (300, 1, 300, "claude")))
+        assert ccm_pane_state.find_claude_pid(100, ps) == "200"
+        assert ccm_pane_state.find_claude_pid(300, ps) == "300"
+        assert ccm_pane_state.find_claude_pid(400, ps) is None
+        assert ps.reads == 1
+
+    def test_a_new_listing_is_read_again(self):
+        ps = make_ps_lines((200, 100, 200, "claude"))
+        assert ccm_pane_state.find_claude_pid(100, ps) == "200"
+        ps = make_ps_lines((201, 100, 201, "claude"))
+        assert ccm_pane_state.find_claude_pid(100, ps) == "201"
 
 
 class TestClaudePidsByPane:

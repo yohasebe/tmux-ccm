@@ -71,6 +71,28 @@ def _claude_processes(ps_lines):
             yield parts[0], parts[1]
 
 
+# The claude processes of the listing asked about last, kept with the
+# listing itself: a detection pass asks about every pane of one listing,
+# and a new listing is a new object.
+_CLAUDE_INDEX = (None, None)
+
+
+def _claude_index(ps_lines):
+    """({ppid: the first claude pid under it}, {claude pids}) of a
+    `ps_snapshot` listing, built once per listing."""
+    global _CLAUDE_INDEX
+    cached, index = _CLAUDE_INDEX
+    if cached is ps_lines:
+        return index
+    children, pids = {}, set()
+    for pid, ppid in _claude_processes(ps_lines):
+        children.setdefault(ppid, pid)
+        pids.add(pid)
+    index = (children, pids)
+    _CLAUDE_INDEX = (ps_lines, index)
+    return index
+
+
 def find_claude_pid(parent_pid, ps_lines):
     """Return the pid of the `claude` process this pane hosts, or None
     when the pane is a bare shell.
@@ -86,13 +108,10 @@ def find_claude_pid(parent_pid, ps_lines):
     A child match wins when both shapes apply.
     """
     want = str(parent_pid)
-    self_match = None
-    for pid, ppid in _claude_processes(ps_lines):
-        if ppid == want:
-            return pid
-        if pid == want:
-            self_match = pid
-    return self_match
+    children, pids = _claude_index(ps_lines)
+    if want in children:
+        return children[want]
+    return want if want in pids else None
 
 
 def claude_pids_by_pane(pane_pids, ps_lines):
@@ -147,24 +166,25 @@ def enumerate_window_panes(win_target, ps_lines):
     return _pane_infos((raw or "").split("\n"), ps_lines)
 
 
-def enumerate_all_window_panes(ps_lines):
+def enumerate_all_window_panes(ps_lines, panes_cache=None):
     """`{window_id: [PaneInfo]}` for every window, from one
-    `list-panes -a` instead of one query per window. Keyed by id, so a
-    window renumbered meanwhile keeps its panes; a window linked into
-    several sessions is listed once per session, and each pane is kept
-    once."""
-    raw = ccm_core.tmux_cmd(
-        "list-panes", "-a", "-F",
-        "#{window_id}\t" + _PANE_FORMAT,
-    )
-    rows, seen = {}, set()
-    for line in (raw or "").split("\n"):
-        window_id, sep, rest = line.partition("\t")
-        pane = rest.partition("\t")[0]
-        if sep and pane not in seen:
-            seen.add(pane)
-            rows.setdefault(window_id, []).append(rest)
-    return {w: _pane_infos(r, ps_lines) for w, r in rows.items()}
+    `list-panes -a` (`ccm_core._build_panes_cache`, or the listing of
+    it the caller already holds) instead of one query per window. Keyed
+    by id, so a window renumbered meanwhile keeps its panes; a pane is
+    kept once, and ccm's docked dashboard is left out."""
+    if panes_cache is None:
+        panes_cache = ccm_core._build_panes_cache()
+    out = {}
+    for pc in panes_cache:
+        out.setdefault(pc[0], []).append(PaneInfo(
+            pane_id=pc[2],
+            pane_pid=pc[1],
+            active=pc[4] == "1",
+            current_command=pc[3],
+            ignored=ccm_core._pane_is_ignored(pc),
+            claude_pid=find_claude_pid(pc[1], ps_lines),
+        ))
+    return out
 
 
 _PANE_FORMAT = (

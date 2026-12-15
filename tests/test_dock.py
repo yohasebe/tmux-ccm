@@ -338,15 +338,16 @@ def test_window_enumeration_drops_the_dock(monkeypatch):
 
 def test_all_window_enumeration_groups_by_window_id_and_drops_the_dock(monkeypatch):
     import ccm_pane_state
-    rows = ['@1\t%1\t11\t1\tclaude\t\t',
-            '@1\t%5\t15\t0\tpython3\t\t1',
-            '@2\t%2\t12\t1\tzsh\t1\t',
-            '@2\t%2\t12\t1\tzsh\t1\t']      # @2 linked into a second session
+    # window, pane pid, pane, command, active, height, ignore, role, dock
+    rows = ['@1\t11\t%1\tclaude\t1\t40\t\t\t',
+            '@1\t15\t%5\tpython3\t0\t40\t\t\t1',
+            '@2\t12\t%2\tzsh\t1\t40\t1\t\t',
+            '@2\t12\t%2\tzsh\t1\t40\t1\t\t']      # @2 linked into a second session
     seen = []
     monkeypatch.setattr(ccm_core, 'tmux_cmd',
                         lambda *a, **k: seen.append(a) or '\n'.join(rows))
     panes = ccm_pane_state.enumerate_all_window_panes([])
-    assert seen[0][3].startswith('#{window_id}\t')
+    assert seen[0][:2] == ('list-panes', '-a')
     assert {w: [p.pane_id for p in ps] for w, ps in panes.items()} == {'@1': ['%1'], '@2': ['%2']}
     assert panes['@2'][0].ignored
 

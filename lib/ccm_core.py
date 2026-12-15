@@ -1395,7 +1395,7 @@ def _codex_hook_activity(strict=False):
 
 
 def build_project_list(fast=False, *, by_window=False, window_id=None,
-                       windows=None, strict=False, panes=False):
+                       windows=None, strict=False, panes=False, listing=None):
     """Build the active project list from tmux state.
 
     One Project per project directory, the first window that has it
@@ -1427,6 +1427,12 @@ def build_project_list(fast=False, *, by_window=False, window_id=None,
     slow path's result replaces a moment later. A row's ignored panes
     and its sidekicks' states stay with the slow path. A mock state
     shows none of them, on every build alike.
+
+    `listing`, a dict, receives the slow path's process and pane
+    listings as `ps_lines` and `panes` (`_build_panes_cache`), for a
+    caller that reads the same pass's panes again. The fast path and a
+    server with no windows leave it as it was, so pass an empty dict
+    for each build.
     """
     if _force_mock_state():
         fast = True
@@ -1440,6 +1446,8 @@ def build_project_list(fast=False, *, by_window=False, window_id=None,
 
     ps_lines = [] if fast else ps_snapshot().strip().split("\n")
     panes_cache = [] if fast else _build_panes_cache()
+    if listing is not None and not fast:
+        listing.update(ps_lines=ps_lines, panes=panes_cache)
     # What a row shows of its panes. Detection reads `panes_cache`
     # only, which the fast path leaves empty.
     shown_panes = (panes_cache if not fast

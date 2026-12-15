@@ -120,7 +120,8 @@ class RefreshMixin:
     def _refresh_loop(self):
         """Background thread: periodic state refresh."""
         try:
-            projects = build_project_list(fast=False)
+            listing = {}
+            projects = build_project_list(fast=False, listing=listing)
             # Skip the bg-section roster read when the section is
             # hidden — users who never use agent view should pay zero
             # I/O for it. When the user toggles bg on with `b` (or via
@@ -137,7 +138,7 @@ class RefreshMixin:
             handoff_warnings = self._fetch_handoff_warnings(
                 projects, bg_sessions if bg_visible else None)
             header = self._collect_header_notices(projects)
-            preview_panes = (self._collect_preview_panes()
+            preview_panes = (self._collect_preview_panes(listing)
                              if self.preview_enabled else {})
             with self.lock:
                 self._set_projects_stable(projects)
@@ -172,8 +173,10 @@ class RefreshMixin:
             try:
                 # While a popup runs its own detection, a docked dashboard
                 # reads the states it writes rather than detecting twice.
+                listing = {}
                 projects = build_project_list(
-                    fast=self.docked and popup_dashboard_alive())
+                    fast=self.docked and popup_dashboard_alive(),
+                    listing=listing)
                 with self.lock:
                     bg_visible = self.bg_visible
                 bg_sessions = (
@@ -184,7 +187,7 @@ class RefreshMixin:
                 # Header notices and preview panes are read here, once a
                 # pass, so moving the selection costs one capture-pane.
                 header = self._collect_header_notices(projects)
-                preview_panes = (self._collect_preview_panes()
+                preview_panes = (self._collect_preview_panes(listing)
                                  if self.preview_enabled else {})
                 with self.lock:
                     self._set_projects_stable(projects)

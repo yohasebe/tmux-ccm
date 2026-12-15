@@ -1474,7 +1474,7 @@ class TestResolvePreviewPane:
 
     def test_refresh_pass_resolves_every_window(self, monkeypatch):
         d = self._dash(monkeypatch, [])
-        monkeypatch.setattr("dashboard_render.enumerate_all_window_panes", lambda ps: {
+        monkeypatch.setattr("dashboard_render.enumerate_all_window_panes", lambda ps, panes=None: {
             "@1": [self._pane("%0", "100", active=True), self._pane("%1", "200", claude=True)],
             "@2": [self._pane("%2", "300", active=True, ignored=True, claude=True)],
         })
@@ -3087,7 +3087,7 @@ class TestFirstPassNotices:
         _patch_dashboard(monkeypatch, "build_project_list", build)
         for name in ("_fetch_handoff_warnings", "_collect_header_notices"):
             monkeypatch.setattr(d, name, lambda *a, **k: [])
-        monkeypatch.setattr(d, "_collect_preview_panes", lambda: {"@0": "%2"})
+        monkeypatch.setattr(d, "_collect_preview_panes", lambda listing: {"@0": "%2"})
         d._last_preview_target = "@0"  # drawn from %1 before the pass
         d._refresh_loop()
         assert d._preview_pane_cache == {"@0": "%2"}
@@ -3106,6 +3106,69 @@ class TestFirstPassNotices:
         d._refresh_loop()
         assert d.initial_load is False
         assert d.data_dirty is True
+
+
+class TestPassListingShared:
+    """The preview's panes come from the pass's own ps and pane listings."""
+
+    def _dash(self, monkeypatch):
+        _stub_dashboard_environment(monkeypatch)
+        d = Dashboard(initial_mode="dashboard")
+        d.preview_enabled = True
+        for name in ("_fetch_handoff_warnings", "_collect_header_notices"):
+            monkeypatch.setattr(d, name, lambda *a, **k: [])
+        return d
+
+    def test_both_passes_hand_their_listing_to_the_preview(self, monkeypatch):
+        d = self._dash(monkeypatch)
+        monkeypatch.setattr(dashboard_refresh, "REFRESH_INTERVAL", 0.0)
+        monkeypatch.setattr(dashboard_refresh.time, "sleep", lambda *_: None)
+        monkeypatch.setattr(d, "_fast_tick", lambda: None)
+        monkeypatch.setattr(dashboard_refresh, "log_caught_exception", pytest.fail)
+        built, handed = [], []
+
+        def build(**kw):
+            built.append(kw["listing"])
+            kw["listing"].update(ps_lines=["ps"], panes=[("@1",)])
+            if len(built) == 2:
+                d.running = False
+            return []
+        _patch_dashboard(monkeypatch, "build_project_list", build)
+        monkeypatch.setattr(d, "_collect_preview_panes",
+                            lambda listing: handed.append(listing) or {})
+        d.running = True
+        d._refresh_loop()
+        assert len(handed) == 2
+        assert [h is b for h, b in zip(handed, built)] == [True, True]
+        assert built[0] is not built[1]
+
+    def test_the_preview_reads_nothing_when_the_pass_listed_panes(
+            self, monkeypatch):
+        import ccm_core
+        d = self._dash(monkeypatch)
+        read = []
+        _patch_dashboard(monkeypatch, "ps_snapshot",
+                         lambda: read.append("ps") or "")
+        monkeypatch.setattr(ccm_core, "_build_panes_cache",
+                            lambda: read.append("panes") or [])
+        listing = {"ps_lines": ["10 1 10 zsh 0:00", "11 10 11 claude 0:00"],
+                   "panes": [("@1", "10", "%1", "zsh", "1", "40", "", "")]}
+        assert d._collect_preview_panes(listing) == {"@1": "%1"}
+        assert read == []
+
+    def test_the_slow_path_fills_the_listing_and_the_fast_path_does_not(
+            self, monkeypatch):
+        import ccm_core
+        monkeypatch.setattr(ccm_core, "tmux_cmd", lambda *a, **k: "")
+        monkeypatch.setattr(ccm_core, "ps_snapshot", lambda: "1 0 1 launchd 0:00\n")
+        monkeypatch.setattr(ccm_core, "_build_panes_cache", lambda: [])
+        windows = "s:1\tp\tprojects/p\tIDLE\t\t0\n"
+        for fast, expected in ((False, {"ps_lines": ["1 0 1 launchd 0:00"],
+                                        "panes": []}), (True, {})):
+            listing = {}
+            ccm_core.build_project_list(fast=fast, windows=windows,
+                                        listing=listing)
+            assert listing == expected
 
 
 class TestPeriodicRefreshPublish:
@@ -3128,7 +3191,7 @@ class TestPeriodicRefreshPublish:
         _patch_dashboard(monkeypatch, "build_project_list", build)
         for name in ("_fetch_handoff_warnings", "_collect_header_notices"):
             monkeypatch.setattr(d, name, lambda *a, **k: [])
-        monkeypatch.setattr(d, "_collect_preview_panes", lambda: {})
+        monkeypatch.setattr(d, "_collect_preview_panes", lambda listing: {})
         monkeypatch.setattr(d, "_fast_tick", lambda: None)
         seen = []
 

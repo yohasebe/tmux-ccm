@@ -113,13 +113,19 @@ class RenderMixin:
         return self._pick_preview_pane(
             window, enumerate_window_panes(window, ps_lines))
 
-    def _collect_preview_panes(self):
-        """`{window_id: pane}` for every window, from one `ps` and one
-        `list-panes -a`: the refresh thread resolves them once a
-        detection pass, so moving the selection does not. Never raises."""
+    def _collect_preview_panes(self, listing=None):
+        """`{window_id: pane}` for every window, from the pass's process
+        and pane listings (`build_project_list`'s `listing`), or from one
+        `ps` and one `list-panes -a` when the pass read none: the refresh
+        thread resolves them once a detection pass, so moving the
+        selection does not. Never raises."""
         try:
-            ps_lines = ps_snapshot().strip().split("\n")
-            panes = enumerate_all_window_panes(ps_lines)
+            if listing:
+                panes = enumerate_all_window_panes(
+                    listing["ps_lines"], listing["panes"])
+            else:
+                panes = enumerate_all_window_panes(
+                    ps_snapshot().strip().split("\n"))
         except Exception:
             log_caught_exception("dashboard._collect_preview_panes")
             return {}
