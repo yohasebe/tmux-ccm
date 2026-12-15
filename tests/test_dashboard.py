@@ -2630,8 +2630,10 @@ class TestNavigationPreviewHold:
                          lambda **kw: list(projects))
         for name in ("curs_set", "use_default_colors", "set_escdelay"):
             monkeypatch.setattr(dashboard.curses, name, lambda *a: None)
-        monkeypatch.setattr(dashboard.threading, "Thread",
-                            lambda **kw: SimpleNamespace(start=lambda: None))
+        threads = []
+        monkeypatch.setattr(dashboard.threading, "Thread", lambda **kw: (
+            threads.append(ccm_core._GLOBAL_OPTIONS),
+            SimpleNamespace(start=lambda: None))[1])
         clock = {"t": 1000.0}
         for module in _dashboard_modules():
             if hasattr(module, "time"):
@@ -2695,7 +2697,7 @@ class TestNavigationPreviewHold:
         d.run(stdscr)
         return SimpleNamespace(d=d, renders=renders, captures=captures,
                                waited=waited, dirty=dirty, stdscr=stdscr,
-                               searched=searched)
+                               searched=searched, threads=threads)
 
     def test_without_a_panel_a_move_is_painted_once(self, monkeypatch):
         r = self._run(monkeypatch, [ord("j"), -1, -1, -1, -1], preview=False)
@@ -2768,6 +2770,13 @@ class TestNavigationPreviewHold:
         assert r.renders == [0, 0]
         assert r.captures == [0]
         assert r.d._nav_deadline == 0.0
+
+    @pytest.mark.parametrize("search", [None, ""])
+    def test_the_refresh_thread_reads_options_live(self, monkeypatch, search):
+        import ccm_core
+        monkeypatch.setattr(ccm_core, "_GLOBAL_OPTIONS", {"@ccm-preview": "on"})
+        r = self._run(monkeypatch, [], preview=True, search=search)
+        assert r.threads == [None]
 
     def test_opening_in_search_paints_nothing_behind_it(self, monkeypatch):
         r = self._run(monkeypatch, [], preview=True, synced=False,
@@ -2964,3 +2973,79 @@ class TestIdlePace:
         import dashboard
         assert dashboard_refresh.IDLE_FAST_TICK_INTERVAL <= 1.0
         assert dashboard.IDLE_KEY_WAIT_MS <= 500
+
+
+class TestOpenOptions:
+    """The options read before the first paint come from one tmux call."""
+
+    def _main(self, monkeypatch, tmp_path, fail=False):
+        from types import SimpleNamespace
+        import ccm_core
+        monkeypatch.setattr(dashboard.sys, "argv", ["dashboard.py"])
+        monkeypatch.setattr(dashboard, "acquire_pidfile",
+                            lambda name: str(tmp_path / name))
+        calls = []
+
+        def query(*args):
+            calls.append(args)
+            return f"\n{ccm_core._OPTION_SEP}\n".join(
+                "on" if n == "@ccm-preview" else ""
+                for n in dashboard.OPEN_OPTIONS)
+        monkeypatch.setattr(ccm_core, "tmux_query", query)
+        seen = []
+
+        def construct(**kw):
+            seen.append(ccm_core._prefetched_option(
+                ("show-option", "-gqv", "@ccm-preview")))
+            return SimpleNamespace(run=None)
+        monkeypatch.setattr(dashboard, "Dashboard", construct)
+
+        def wrapper(run):
+            if fail:
+                raise RuntimeError("boom")
+        monkeypatch.setattr(dashboard.curses, "wrapper", wrapper)
+        monkeypatch.setattr(dashboard, "CCM_TMP_DIR", str(tmp_path))
+        return calls, seen
+
+    def test_main_reads_the_open_options_at_once(self, monkeypatch, tmp_path):
+        import ccm_core
+        calls, seen = self._main(monkeypatch, tmp_path)
+        dashboard.main()
+        assert len(calls) == 1
+        assert seen == ["on"]
+        assert ccm_core._GLOBAL_OPTIONS is None
+
+    def test_a_failed_dashboard_leaves_nothing_prefetched(
+            self, monkeypatch, tmp_path):
+        import ccm_core
+        self._main(monkeypatch, tmp_path, fail=True)
+        with pytest.raises(RuntimeError):
+            dashboard.main()
+        assert ccm_core._GLOBAL_OPTIONS is None
+
+    def test_the_reads_before_the_first_paint_come_from_that_call(
+            self, monkeypatch):
+        import subprocess
+        import ccm_canaries
+        import ccm_core
+        import ccm_render
+
+        def query(*args):  # answers the names actually asked for
+            names = [args[i + 1] for i, a in enumerate(args) if a == "-gqv"]
+            return f"\n{ccm_core._OPTION_SEP}\n".join("" for _ in names)
+        monkeypatch.setattr(ccm_core, "tmux_query", query)
+        live = []
+        monkeypatch.setattr(ccm_core.subprocess, "run", lambda argv, **kw: (
+            live.append(argv[1:]),
+            subprocess.CompletedProcess(argv, 0, b"", b""))[1])
+        monkeypatch.setattr(dashboard, "hooks_configured", lambda: True)
+        monkeypatch.delenv("CCM_MOCK_STATE", raising=False)
+        ccm_core.prefetch_global_options(dashboard.OPEN_OPTIONS)
+        try:
+            Dashboard(initial_mode="dashboard")
+            ccm_core._force_mock_state()
+            ccm_canaries.hook_silence_enabled()
+            ccm_render._resolve_ambiguous_width()
+        finally:
+            ccm_core.clear_global_options()
+        assert [a for a in live if a[0] == "show-option"] == []

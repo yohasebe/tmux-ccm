@@ -51,6 +51,12 @@ IDLE_KEY_WAIT_MS = 250
 NAV_SETTLE_SEC = 0.1
 # The longest the preview waits for the first full pass after opening.
 FIRST_PREVIEW_WAIT_SEC = 1.0
+# Global options the dashboard reads before its first paint, read in
+# one tmux call at open (see main and run).
+OPEN_OPTIONS = (
+    "@ccm-preview", "@ccm-preview-position", "@ccm-bg-section",
+    "@ccm-mock-state", "@ccm-hook-silence", "@ccm-ambiguous-width",
+)
 
 from dashboard_shared import (  # noqa: E402
     C_BUSY,
@@ -371,6 +377,9 @@ class Dashboard(RefreshMixin, InputMixin, ActionsMixin, RenderMixin, MenuMixin,
         searching = self.start_in_search and self.mode == "dashboard"
         if not searching:
             self._first_paint(stdscr)
+
+        # The refresh thread reads every option live.
+        ccm_core.clear_global_options()
 
         # Start background refresh
         bg = threading.Thread(target=self._refresh_loop, daemon=True)
@@ -812,6 +821,7 @@ def main():
 
     pidfile = acquire_pidfile("dashboard-dock.pid" if docked else "dashboard.pid")
     try:
+        ccm_core.prefetch_global_options(OPEN_OPTIONS)
         dashboard = Dashboard(initial_mode=mode, start_in_search=start_in_search, docked=docked)
         curses.wrapper(dashboard.run)
     except Exception:
@@ -822,6 +832,7 @@ def main():
             traceback.print_exc(file=f)
         raise
     finally:
+        ccm_core.clear_global_options()
         try:
             os.unlink(pidfile)
         except OSError:
