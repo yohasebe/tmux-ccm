@@ -75,13 +75,24 @@ _old() { touch -t 202001010000 "$1"; }
     [ -e "${CCM_TMP_DIR}/git-cache/abc" ]
 }
 
-@test "dispatcher: the cache sweep is skipped on the --fast path" {
-    run grep -n 'ccm_gc_tmp' "${CCM_ROOT}/ccm"
+@test "sweeps_caches: an ordinary command sweeps" {
+    run ccm_sweeps_caches inject-status
     [ "$status" -eq 0 ]
-    # The call sits inside a guard that excludes --fast invocations.
-    guard_line=$(grep -n '"\$\*" != \*--fast\*' "${CCM_ROOT}/ccm" | tail -1 | cut -d: -f1)
-    call_line=$(grep -n '^    ccm_gc_tmp' "${CCM_ROOT}/ccm" | head -1 | cut -d: -f1)
-    [ -n "$guard_line" ]
-    [ -n "$call_line" ]
-    [ "$call_line" -gt "$guard_line" ]
+}
+
+@test "sweeps_caches: the --fast path does not" {
+    run ccm_sweeps_caches inject-status --fast
+    [ "$status" -eq 1 ]
+}
+
+@test "sweeps_caches: opening the dashboard or its search does not" {
+    for cmd in dashboard dash d search; do
+        run ccm_sweeps_caches "$cmd" --docked
+        [ "$status" -eq 1 ]
+    done
+}
+
+@test "dispatcher: the cache sweep follows sweeps_caches" {
+    run grep -c 'if ccm_sweeps_caches "\$@"; then' "${CCM_ROOT}/ccm"
+    [ "$output" = "1" ]
 }

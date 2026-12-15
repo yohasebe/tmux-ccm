@@ -40,13 +40,11 @@ fi
 source "${CCM_ROOT}/lib/common.sh"
 
 
-# Initialize runtime directories. The cache sweep is skipped on the
-# hook-driven fast path: it fires on every state transition, and two
-# find(1) walks per transition buy nothing the periodic poll's sweep
-# does not.
+# Initialize runtime directories, then sweep the caches unless this
+# invocation leaves that to the periodic poll (`ccm_sweeps_caches`).
 ccm_init_dirs
 ccm_resolve_python
-if [[ "$*" != *--fast* ]]; then
+if ccm_sweeps_caches "$@"; then
     ccm_gc_tmp
 fi
 

@@ -84,6 +84,17 @@ ccm_gc_tmp() {
     done
 }
 
+# Whether this invocation sweeps the caches (`ccm_gc_tmp`). The
+# periodic poll is the place for it: the hook-driven `--fast` path runs
+# on every state transition, and opening the dashboard or its search
+# should not wait on find(1) walks the next poll makes anyway.
+ccm_sweeps_caches() {
+    case "${1:-}" in
+        dashboard|dash|d|search) return 1 ;;
+    esac
+    [[ "$*" != *--fast* ]]
+}
+
 # Print an error message and exit
 ccm_die() {
     printf '%s\n' "${COLOR_RED}Error: $1${COLOR_RESET}" >&2
