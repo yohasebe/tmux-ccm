@@ -193,3 +193,29 @@ def test_a_refresh_leaves_a_running_one_alone(tmp_path, caches, monkeypatch):
         assert list(git.iterdir()) == []
     assert ccm_dir_info.refresh([str(proj)]) is True
     assert ccm_core.read_cache_file(str(git), str(proj)) == "main"
+
+
+@pytest.mark.parametrize("by_window", [False, True])
+def test_the_project_list_works_out_each_directory_once(tmp_path, caches,
+                                                         monkeypatch, by_window):
+    git, port = caches
+    monkeypatch.setattr(ccm_core, "CCM_GIT_CACHE_DIR", str(git))
+    monkeypatch.setattr(ccm_core, "CCM_PORT_CACHE_DIR", str(port))
+    projects = [tmp_path / "a", tmp_path / "b"]
+    for proj in projects:
+        proj.mkdir()
+        key = ccm_core.md5_hash(ccm_core.canonical_dir(str(proj)))
+        ccm_dir_info._write(str(git), key, f"branch-{proj.name}")
+        ccm_dir_info._write(str(port), key, "3000")
+    windows = "\n".join(
+        f"s:{i}\t{p.name}\t{p}\tIDLE\t0\t0\t\t\t\t\t\t\t\t\t@{i}\t\t"
+        for i, p in enumerate(projects))
+    monkeypatch.setattr(ccm_core, "tmux_cmd", lambda *a, **k: "")
+    real, asked = ccm_core.canonical_dir, []
+    monkeypatch.setattr(ccm_core, "canonical_dir",
+                        lambda path: asked.append(path) or real(path))
+    built = ccm_core.build_project_list(fast=True, windows=windows,
+                                        by_window=by_window)
+    assert [(p.branch, p.ports) for p in built] == [
+        ("branch-a", "3000"), ("branch-b", "3000")]
+    assert sorted(asked) == sorted(str(p) for p in projects)

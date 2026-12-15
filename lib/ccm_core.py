@@ -835,8 +835,12 @@ def _stored_spelling(real):
 
 
 def read_cache_file(cache_dir, directory):
-    expanded = canonical_dir(directory)
-    key = md5_hash(expanded)
+    return _read_cache_key(cache_dir, md5_hash(canonical_dir(directory)))
+
+
+def _read_cache_key(cache_dir, key):
+    """The cached value stored under `key` (`read_cache_file`'s hash of
+    a canonical directory), or "" when there is none or it is stale."""
     path = os.path.join(cache_dir, key)
     try:
         if os.path.exists(path):
@@ -1485,9 +1489,13 @@ def build_project_list(fast=False, *, by_window=False, window_id=None,
         if window_id is not None and row["window_id"] != window_id:
             continue
 
-        key = (row["window_id"] or row["win_target"]
-               if by_window or window_id is not None
-               else canonical_dir(row["proj_dir"]))
+        # The canonical directory is worked out once a row: the same-dir
+        # dedup and the cache reads below share it.
+        canon = None
+        if by_window or window_id is not None:
+            key = row["window_id"] or row["win_target"]
+        else:
+            key = canon = canonical_dir(row["proj_dir"])
         if key in seen_dirs:
             continue
         seen_dirs.add(key)
@@ -1503,8 +1511,12 @@ def build_project_list(fast=False, *, by_window=False, window_id=None,
             raise DetectionFailed(row["project"])
 
         proj_dir = row["proj_dir"]
-        branch = read_cache_file(CCM_GIT_CACHE_DIR, proj_dir) if proj_dir else ""
-        ports = read_cache_file(CCM_PORT_CACHE_DIR, proj_dir) if proj_dir else ""
+        branch = ports = ""
+        if proj_dir:
+            cache_key = md5_hash(canon if canon is not None
+                                 else canonical_dir(proj_dir))
+            branch = _read_cache_key(CCM_GIT_CACHE_DIR, cache_key)
+            ports = _read_cache_key(CCM_PORT_CACHE_DIR, cache_key)
         pane_count = _count_panes(shown_panes, row["window_id"])
         ignored_panes = (0 if fast else _resolve_ignored_panes(
             panes_cache, row["window_id"], ps_lines))
