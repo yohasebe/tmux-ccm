@@ -53,6 +53,11 @@ CCM_DATA_DIR = os.environ.get("CCM_DATA_DIR", _default_data_dir)
 CCM_SNAPSHOT_DIR = os.environ.get(
     "CCM_SNAPSHOT_DIR", os.path.join(CCM_DATA_DIR, "snapshots")
 )
+
+#: What `tmux display-message -p` prints to tell one tmux server from
+#: another, and from an earlier server on the same socket.
+TMUX_SERVER_FORMAT = "#{pid}:#{start_time}:#{socket_path}"
+
 CCM_GIT_CACHE_DIR = os.path.join(CCM_TMP_DIR, "git-cache")
 CCM_PORT_CACHE_DIR = os.path.join(CCM_TMP_DIR, "port-cache")
 # Per-project markers (md5-of-cwd keyed) written by

@@ -253,3 +253,76 @@ STUB
     tmux kill-server
     [ ! -e "$CCM_DATA_DIR/state/auto-restore.log" ]
 }
+
+@test "auto-restore: a second tmux server leaves the first one's projects alone" {
+    [[ -n "$CCM_TEST_REAL_TMUX" ]] || skip "tmux not installed"
+    local first second dep
+    first=$(ccm_test_new_socket)
+    second=$(ccm_test_new_socket)
+    export CCM_TEST_SOCKET="$first"
+    cat > "$BATS_TEST_TMPDIR/bin/tmux" <<SHIM
+#!/usr/bin/env bash
+exec "$CCM_TEST_GUARD_DIR/bin/tmux" -L "\$CCM_TEST_SOCKET" -f /dev/null "\$@"
+SHIM
+    chmod +x "$BATS_TEST_TMPDIR/bin/tmux"
+    for dep in claude fzf; do
+        cat > "$BATS_TEST_TMPDIR/bin/$dep" <<STUB
+#!/bin/sh
+[ "\$1" = --version ] && [ "$dep" = claude ] && { echo '9.9.9 (Claude Code)'; exit 0; }
+exit 99
+STUB
+        chmod +x "$BATS_TEST_TMPDIR/bin/$dep"
+    done
+    export PATH="$BATS_TEST_TMPDIR/bin:$PATH"
+    mkdir -p "$BATS_TEST_TMPDIR/alpha" "$BATS_TEST_TMPDIR/beta"
+    log="$CCM_DATA_DIR/state/auto-restore.log"
+
+    tmux new-session -d -s test -x 100 -y 30 -c "$BATS_TEST_TMPDIR/alpha" /bin/sh
+    tmux set-option -w -t test:0 @ccm_project alpha
+    tmux set-option -w -t test:0 @ccm_dir "$BATS_TEST_TMPDIR/alpha"
+    run python3 "$CCM_ROOT/lib/ccm_core.py" snapshot-save _autosave
+    [ "$status" -eq 0 ]
+    [ -f "$CCM_SNAPSHOT_DIR/.autosave-owner" ]
+    cp "$CCM_SNAPSHOT_DIR/_autosave.json" "$BATS_TEST_TMPDIR/before.json"
+
+    export CCM_TEST_SOCKET="$second"
+    tmux new-session -d -s test -x 100 -y 30 -c "$BATS_TEST_TMPDIR/beta" /bin/sh
+    tmux set-option -g @ccm-auto-restore on
+    run bash "$CCM_ROOT/ccm.tmux"
+    for _ in $(seq 1 100); do
+        [[ -s "$log" ]] && break
+        sleep 0.1
+    done
+    grep -q 'another running tmux server owns _autosave' "$log" || { cat "$log"; false; }
+    run tmux list-windows -a -F '#{@ccm_project}'
+    [ "$output" = "" ]
+
+    # Its own project does not replace the first server's.
+    tmux set-option -w -t test:0 @ccm_project beta
+    tmux set-option -w -t test:0 @ccm_dir "$BATS_TEST_TMPDIR/beta"
+    run python3 "$CCM_ROOT/lib/ccm_core.py" snapshot-save _autosave
+    [ "$status" -ne 0 ]
+    cmp "$BATS_TEST_TMPDIR/before.json" "$CCM_SNAPSHOT_DIR/_autosave.json"
+    tmux kill-server
+
+    # The first server's next start restores it.
+    export CCM_TEST_SOCKET="$first"
+    tmux kill-server
+    for _ in $(seq 1 50); do
+        tmux list-sessions >/dev/null 2>&1 || break
+        sleep 0.1
+    done
+    tmux new-session -d -s test -x 100 -y 30 /bin/sh
+    tmux set-option -g @ccm-auto-restore on
+    run bash "$CCM_ROOT/ccm.tmux"
+    for _ in $(seq 1 200); do
+        grep -q 'Restored 1/1; ' "$log" && break
+        sleep 0.1
+    done
+    run tmux list-windows -a -F '#{@ccm_project}'
+    tmux kill-server
+    [[ "$output" == *alpha* ]] || { cat "$log"; false; }
+    # The restore that went ahead started the log afresh.
+    run grep -c 'another running tmux server' "$log"
+    [ "$output" = "0" ]
+}

@@ -505,7 +505,7 @@ Automatically restore the last `_autosave` snapshot when tmux starts:
 set -g @ccm-auto-restore "on"    # default: off
 ```
 
-When enabled, ccm loads the `_autosave` snapshot via TPM on tmux startup (only if no ccm projects are already loaded).
+When enabled, ccm loads the `_autosave` snapshot via TPM on tmux startup (only if no ccm projects are already loaded, and no other running tmux server is the one `_autosave` is saved from).
 
 ### Idle Auto-Exit
 

@@ -44,6 +44,7 @@ READMES = {
 #: internal plumbing, aliases, and the help/version pair.
 UNDOCUMENTED_OK = {
     "reset-window",       # internal post-attach plumbing (bash wrapper)
+    "auto-restore",       # run by ccm.tmux (`@ccm-auto-restore`)
     "dock",               # internal: the docked dashboard's key binding and hooks
     "inject-status",      # driven by the status bar, documented separately
     "tree-interactive",   # reached via @ccm-key-tree, not typed by hand

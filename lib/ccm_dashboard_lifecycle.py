@@ -8,6 +8,7 @@ import sys
 import time
 
 import ccm_core
+import ccm_owner
 import ccm_restore
 import ccm_roles
 import ccm_snapshot as snapshot
@@ -43,6 +44,13 @@ def _stopped_line(record):
     return ccm_roles.clean(f'Restore stopped: {reason}; open Menu → Continue restore.')
 
 
+def _another_socket(record, me):
+    """True when the progress record was left by a tmux server on another
+    socket than `me`: its outcome is not about the windows here."""
+    server = ccm_owner.parse(record.get('server'))
+    return server is not None and (me is None or server.socket_path != me.socket_path)
+
+
 def restore_status(query):
     """One actionable line and the checkpoint to resume, if known."""
     try:
@@ -51,17 +59,32 @@ def restore_status(query):
         job_name = None
         if progress.exists():
             job = json.loads(progress.read_text())
-            job_name = job.get('source')
-            if not _checkpoint_name(job_name):
-                return 'Restore needs attention; open Menu → Continue restore.', None
-            if job.get('finishing'):
-                if ccm_restore.holder() is not None:
-                    return 'Finishing the restore \u2026', job_name
-                return 'Finishing the restore stopped part way; open Menu \u2192 Finish restore to complete it.', job_name
+            me = ccm_owner.current(query)
+            running = ccm_restore.holder() is not None
+            began = ccm_restore.origin(job, me)
+            if not running and began == ccm_owner.OTHER:
+                return ('Restore incomplete in another tmux server; autosave paused '
+                        'until it is continued or finished there.'), None
+            if not running and began == ccm_owner.UNKNOWN:
+                return ('Restore incomplete; the tmux server it was started in '
+                        'could not be checked.'), None
+            # One that no longer holds saving back is dropped by the next
+            # autosave; there is nothing to continue.
+            if running or not ccm_restore.leftover(job, me):
+                job_name = job.get('source')
+                if not _checkpoint_name(job_name):
+                    return 'Restore needs attention; open Menu → Continue restore.', None
+                if job.get('finishing'):
+                    if running:
+                        return 'Finishing the restore \u2026', job_name
+                    return 'Finishing the restore stopped part way; open Menu \u2192 Finish restore to complete it.', job_name
         current = ccm_restore.holder()
         if current is not None:
             # Details only from the record of the run holding the lock.
             ours = bool(current) and record.get('run') == current and _checkpoint_name(record.get('source'))
+            here = ccm_owner.current(query) if ours and record.get('server') else None
+            if here is not None and here.key() != record['server']:
+                return 'Another tmux server is restoring a snapshot \u2026', None
             phrase = ccm_restore.describe(record) if ours else 'in progress'
             return 'Restoring ' + phrase + ' …', job_name or (record['source'] if ours else None)
         if job_name:
@@ -77,7 +100,8 @@ def restore_status(query):
         # later save under the same name clears it.
         source = record.get('source')
         if (record.get('state') in ('stopped', 'running') and _checkpoint_name(source)
-                and record.get('file_digest') and record['file_digest'] == ccm_restore._file_digest(source)):
+                and record.get('file_digest') and record['file_digest'] == ccm_restore._file_digest(source)
+                and not (record.get('server') and _another_socket(record, ccm_owner.current(query)))):
             return _stopped_line(record), source
         sealed = store.sealed(store.read(store.directory() / '_autosave.json'))
         pending = query('list-windows', '-a', '-F', '#{@ccm_restore_pending}') or ''

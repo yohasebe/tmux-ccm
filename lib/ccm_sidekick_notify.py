@@ -269,7 +269,7 @@ def _context(cwd):
         return None
     identity = _source_identity(sources[0], lines)
     server = ccm_core.tmux_query('display-message', '-p', '-t', win,
-                                 '#{pid}:#{start_time}:#{socket_path}')
+                                 ccm_core.TMUX_SERVER_FORMAT)
     if not identity or not server:
         return None
     targets = [p for p in panes if p.claude_pid and not p.ignored and p.pane_id != sources[0].pane_id]

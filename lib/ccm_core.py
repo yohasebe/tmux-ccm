@@ -62,6 +62,7 @@ from ccm_constants import (  # noqa: F401 (used as module-local names)
     EXTERNAL_AGENT_COMMANDS,
     SIDEKICK_KEY_HOLDERS,
     SIDEKICK_SCREEN_READERS,
+    TMUX_SERVER_FORMAT,
     sidekick_screen_reading,
     external_agent_name,
     is_recorded_agent,
@@ -1386,7 +1387,7 @@ def _codex_hook_activity(strict=False):
     try:
         import ccm_sidekick_notify
         server = (tmux_query if strict else tmux_cmd)(
-            "display-message", "-p", "#{pid}:#{start_time}:#{socket_path}")
+            "display-message", "-p", TMUX_SERVER_FORMAT)
         if not server and strict:
             raise RuntimeError("cannot tell the tmux server the hook records name")
         return (ccm_sidekick_notify.pane_activity(server, strict=strict)
@@ -2196,6 +2197,8 @@ _SUBCOMMANDS = (
      lambda a: ccm_snapshot.cmd_snapshot_save(a.name)),
     ("snapshot-load", _add_name_arg,
      lambda a: ccm_snapshot.cmd_snapshot_load(a.name)),
+    ("auto-restore", lambda p: None,
+     lambda a: ccm_snapshot.cmd_auto_restore()),
     ("snapshot-list", lambda p: None,
      lambda a: ccm_snapshot.cmd_snapshot_list()),
     ("snapshot-delete", _add_name_arg,

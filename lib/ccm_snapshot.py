@@ -19,6 +19,7 @@ import os
 
 import ccm_core  # late-bound for tmux_cmd / ccm_die / fzf_select / etc.
 import ccm_render
+import ccm_owner as owner
 import ccm_snapshot_store as store
 import ccm_restore
 
@@ -37,6 +38,32 @@ def _sanitize_snapshot_name(name):
     return name
 
 
+def _autosave_standing():
+    """(this tmux server, its standing), refusing one that may not change
+    `_autosave` even when asked. Caller holds `store.locked()`."""
+    me = owner.current()
+    standing = owner.standing(me)
+    if not owner.may_take(standing, asked=True):
+        raise store.SnapshotError(f"_autosave is unchanged: {owner.REASONS[standing]}")
+    return me, standing
+
+
+def _refuse_autosave_variant(name):
+    """Stop on `_autosave` in another letter case, unless the volume
+    tells the two apart: there it may be a snapshot of its own."""
+    if name == "_autosave" or name.casefold() != "_autosave":
+        return
+    try:
+        separate = not os.path.samefile(store.directory() / f"{name}.json",
+                                        store.directory() / "_autosave.json")
+    except FileNotFoundError:
+        separate = True  # at most one of them exists
+    except OSError as exc:
+        raise store.SnapshotError(f"Cannot tell {name} from _autosave ({exc}); nothing was changed")
+    if not separate:
+        raise store.SnapshotError(f"{name} is _autosave on this volume; use that name")
+
+
 def cmd_snapshot_save(name="", quiet=False):
     """Capture under the same lock used by prepare, cancel and recovery."""
     if not name:
@@ -47,38 +74,55 @@ def cmd_snapshot_save(name="", quiet=False):
     return save_outcome(name, quiet) == "saved"
 
 
-def save_outcome(name, quiet=True):
+def save_outcome(name, quiet=True, asked=None):
     """Save `name` and say how it ended: "saved", "unchanged" (already
     held the same content), "protected" (a sealed `_autosave` was left
-    as it is), "paused" (a restore is incomplete, nothing was read) or
-    "empty" (there was no project to save)."""
+    as it is), "paused" (a restore is incomplete, nothing was read),
+    "elsewhere" (`_autosave` belongs to another tmux server, see
+    ccm_owner) or "empty" (there was no project to save). `asked` (by
+    default, unless `quiet`): the user asked for this save."""
     name = _sanitize_snapshot_name(name)
+    if name != "_autosave" and name.casefold() == "_autosave":
+        reason = "Invalid snapshot name: it differs from _autosave only in letter case"
+        if quiet:
+            raise store.SnapshotError(reason)
+        ccm_core.ccm_die(reason)
     # A background autosave during a restore would only wait for the
     # restore's writer lock to learn it may not save; say so at once. The
     # check under the lock below still decides.
-    if quiet and ccm_restore.paused():
+    if quiet and ccm_restore.paused() and ccm_restore.blocks(owner.current()):
         return "paused"
     try:
         with store.locked():
-            return _save_locked(name, quiet)
+            return _save_locked(name, quiet, asked=not quiet if asked is None else asked)
     except (store.SnapshotError, OSError, ValueError) as exc:
         if quiet:
             raise
         ccm_core.ccm_die(str(exc))
 
 
-def _save_locked(name, quiet, seen=None):
+def _save_locked(name, quiet, seen=None, asked=False):
     """`save_outcome` for a caller that holds `store.locked()`. With
     `seen` (a list), the windows that were read are added to it."""
-    if ccm_restore.paused():
+    autosave = name == "_autosave"
+    leftover = ccm_restore.paused()
+    me = owner.current() if autosave or leftover else None
+    if leftover and ccm_restore.blocks(me):
         if not quiet:
             ccm_core.ccm_warn("Restore incomplete; retry the same snapshot before saving")
         return "paused"
-    old = store.read(store.directory() / f"{name}.json")
-    if name == "_autosave" and store.sealed(old):
-        if not quiet:
-            ccm_core.ccm_info("Snapshot protected: _autosave; use ccm prepare-logout --cancel to unseal")
-        return "protected"
+    if autosave:
+        # Before the protection below: that of another server's
+        # checkpoint says nothing about the windows here.
+        standing = owner.standing(me)
+        if not owner.may_take(standing, asked):
+            if not quiet:
+                raise store.SnapshotError(f"Not saved: {owner.REASONS[standing]}")
+            return "elsewhere"
+        if store.sealed(store.read(store.directory() / "_autosave.json")):
+            if not quiet:
+                ccm_core.ccm_info("Snapshot protected: _autosave; use ccm prepare-logout --cancel to unseal")
+            return "protected"
     try:
         data = store.collect(name, seen=seen)
     except store.EmptySnapshot:
@@ -86,9 +130,18 @@ def _save_locked(name, quiet, seen=None):
             return "empty"
         raise
     changed = store.write(name, data)
+    if autosave:
+        _taken(me, standing)
     if not quiet:
         ccm_core.ccm_info(f"Snapshot {'saved' if changed else 'unchanged'}: {name}")
     return "saved" if changed else "unchanged"
+
+
+def _taken(me, standing):
+    """After this server wrote `_autosave`: record it as the owner, and
+    drop the record of a restore that no longer holds saving back."""
+    owner.take(me, standing)
+    ccm_restore.forget()
 
 
 def autosave_and(then):
@@ -153,7 +206,8 @@ def cmd_prepare_logout(args):
     opts = parser.parse_args(args)
     try:
         with store.locked():
-            if ccm_restore.paused():
+            me, standing = _autosave_standing()
+            if ccm_restore.blocks(me):
                 raise store.SnapshotError("Restore incomplete; retry the same snapshot before preparing or unsealing")
             path = store.directory() / "_autosave.json"
             if opts.cancel:
@@ -184,6 +238,7 @@ def cmd_prepare_logout(args):
                         raise store.SnapshotError("Projects changed during confirmation; checkpoint unchanged, retry")
                     data = fresh
             store.write("_autosave", data)
+            _taken(me, standing)
         ccm_core.ccm_info("Checkpoint saved and protected: _autosave (windows and agents are still running)")
     except (store.SnapshotError, OSError, ValueError) as exc:
         ccm_core.ccm_die(str(exc))
@@ -226,7 +281,9 @@ def cmd_finish_restore(args):
     for line in result.get('fixed', ()):
         ccm_core.ccm_warn(line)
     done = f"Restore finished without {len(result['dropped'])} project(s)"
-    if result['autosave'] == 'sealed':
+    if result['autosave'] == 'elsewhere':
+        ccm_core.ccm_info(f"{done}. _autosave is unchanged: this tmux server is not the one that saves it")
+    elif result['autosave'] == 'sealed':
         ccm_core.ccm_info(f"{done}. Autosave stays paused: _autosave is protected for logout; "
                           "release it with ccm prepare-logout --cancel")
     elif result['source'] == '_autosave' and result['autosave'] == 'absent':
@@ -242,7 +299,8 @@ def snapshot_diagnostics():
     """Read only: doctor must not recover, create files or acquire a write lock."""
     rows = []
     try:
-        if ccm_restore.paused():
+        me = owner.current()
+        if ccm_restore.blocks(me):
             rows.append((True, 'restore incomplete; retry the same snapshot load, or ccm finish-restore, '
                                'to resume autosave'))
         if (store.directory() / '.snapshot-transaction').exists():
@@ -256,20 +314,17 @@ def snapshot_diagnostics():
                 rows.append((False, f"interrupted at save: {p['name']} ({p['state']})"))
         if store.read(store.directory() / '_autosave.prev'):
             rows.append((False, "previous checkpoint available: _autosave.prev"))
+        standing = owner.standing(me)
+        if not owner.may_take(standing):
+            rows.append((True, f"not autosaved from this tmux server: {owner.REASONS[standing]}"))
     except (store.SnapshotError, OSError, ValueError) as exc:
         rows.append((True, str(exc)))
     return rows
 
 
-def cmd_snapshot_load(name=""):
+def cmd_snapshot_load(name="", startup=False):
     """Restore a snapshot. Empty `name` opens an fzf picker over
-    the existing snapshots."""
-    # Deferred to avoid the circular `ccm_snapshot ↔ ccm_commands`
-    # dep (cmd_snapshot_load creates project windows; cmd_add
-    # triggers _autosave_trigger which calls back into snapshot
-    # save).
-    from ccm_commands import cmd_add
-
+    the existing snapshots. `startup`: see `ccm_restore.load`."""
     ccm_core.init_dirs()
     if not name:
         files = sorted(glob.glob(os.path.join(ccm_core.CCM_SNAPSHOT_DIR, "*.json")))
@@ -281,6 +336,10 @@ def cmd_snapshot_load(name=""):
             return
 
     name = _sanitize_snapshot_name(name)
+    try:
+        _refuse_autosave_variant(name)
+    except store.SnapshotError as exc:
+        ccm_core.ccm_die(str(exc))
     file_path = os.path.join(ccm_core.CCM_SNAPSHOT_DIR, f"{name}.json")
     # Open directly rather than exists-then-open: the file can vanish
     # between the two calls (concurrent delete, a sync client), and a
@@ -306,8 +365,34 @@ def cmd_snapshot_load(name=""):
     except store.SnapshotError as exc:
         ccm_core.ccm_die(str(exc))
     if data['version'] == 2:
-        return ccm_restore.load(name)
-    if ccm_restore.paused():
+        return ccm_restore.load(name, startup)
+    try:
+        # Both locks until the last window is open: a save in between
+        # would hold only the windows opened so far.
+        with ccm_restore.exclusive(name), store.locked():
+            if store.read(store.directory() / f"{name}.json") != data:
+                raise store.SnapshotError(f"Snapshot {name} changed while waiting to load it; retry")
+            _load_v1(name, data, startup)
+    except (store.SnapshotError, OSError, ValueError) as exc:
+        ccm_core.ccm_die(str(exc))
+
+
+def _load_v1(name, data, startup):
+    """Open the projects of a v1 snapshot. Caller holds the run lock and
+    `store.locked()`."""
+    # Deferred to avoid the circular `ccm_snapshot ↔ ccm_commands`
+    # dep (this creates project windows; cmd_add
+    # triggers _autosave_trigger which calls back into snapshot
+    # save).
+    from ccm_commands import cmd_add
+
+    if startup:
+        refused = ccm_restore.startup_refusal(owner.standing(owner.current()))
+        if refused is not None:
+            if refused:
+                print(f"Auto-restore skipped: {refused}")
+            return
+    if ccm_restore.blocks(owner.current()):
         ccm_core.ccm_die('Restore incomplete; finish the same v2 snapshot before loading another snapshot')
 
     snap_projects = data.get("projects", [])
@@ -316,7 +401,6 @@ def cmd_snapshot_load(name=""):
     print(f"Loading snapshot: {name} ({len(snap_projects)} projects)")
 
     session = ccm_core.require_session()
-
     for proj in snap_projects:
         if not isinstance(proj, dict):
             ccm_core.ccm_warn(f"Skipping malformed snapshot entry: {proj!r}")
@@ -347,13 +431,41 @@ def cmd_snapshot_load(name=""):
         # Don't auto-start Claude on restore — saves resources.
         cmd_add(proj_dir, proj_name, start_claude=False, _loading=True)
 
-    # Save autosave after all projects loaded.
+    # Save autosave after all projects loaded. The user asked for them
+    # here, so this server also takes over an _autosave its owner left.
     try:
-        cmd_snapshot_save("_autosave", quiet=True)
+        if _save_locked("_autosave", quiet=True, asked=True) == "elsewhere":
+            ccm_core.ccm_warn("Windows restored here are not autosaved: "
+                              + owner.REASONS[owner.standing(owner.current())])
     except Exception:
         ccm_core.ccm_warn("Failed to save autosave snapshot after load")
 
     ccm_core.ccm_info(f"Snapshot loaded: {name}")
+
+
+def cmd_auto_restore():
+    """Restore `_autosave` as a tmux server starts (`@ccm-auto-restore`).
+
+    Does nothing when this server already has project windows, or when
+    `_autosave` belongs to another server; the reason for the latter is
+    printed. ccm.tmux appends the output to a log, which a restore that
+    goes ahead starts afresh."""
+    import sys
+    import time
+    ccm_core.init_dirs()
+    try:
+        reason = ccm_restore.startup_refusal(owner.standing(owner.current()))
+    except store.SnapshotError as exc:
+        ccm_core.ccm_die(f"Auto-restore skipped: {exc}")
+    if reason is not None:
+        if reason:
+            print(f"{time.strftime('%Y-%m-%d %H:%M:%S')} Auto-restore skipped: {reason}")
+        return
+    try:
+        os.ftruncate(sys.stdout.fileno(), 0)
+    except (OSError, ValueError):
+        pass  # a terminal or a pipe
+    cmd_snapshot_load("_autosave", startup=True)
 
 
 def cmd_snapshot_list():
@@ -402,11 +514,17 @@ def cmd_snapshot_delete(name=""):
     file_path = os.path.join(ccm_core.CCM_SNAPSHOT_DIR, f"{name}.json")
     try:
         with store.locked():
-            if ccm_restore.paused():
+            _refuse_autosave_variant(name)
+            if name == "_autosave":
+                _autosave_standing()
+            if ccm_restore.paused() and ccm_restore.blocks(owner.current()):
                 raise store.SnapshotError("Restore incomplete; retry the same snapshot before deleting")
             if name == "_autosave" and store.sealed(store.read(store.directory() / f"{name}.json")):
                 raise store.SnapshotError("Snapshot protected; run ccm prepare-logout --cancel before deleting")
             os.unlink(file_path)
+            # Without its snapshot, what another server left of a restore
+            # cannot be continued by anyone.
+            ccm_restore.forget(name)
     except (OSError, store.SnapshotError) as exc:
         ccm_core.ccm_die(str(exc))
     ccm_core.ccm_info(f"Snapshot deleted: {name}")

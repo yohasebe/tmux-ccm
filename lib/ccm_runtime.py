@@ -15,7 +15,7 @@ finished:
     snapshot. The first is called synchronously after auto-exit so
     a vanished project is preserved for the next `ccm start`; the
     second runs every cycle but rate-limits itself to one save per
-    2 minutes via the `autosave-time` marker.
+    2 minutes via a marker file of this tmux server.
 
 Helpers late-bind to `ccm_core` for shared utilities (`tmux_cmd`,
 `log_caught_exception`, `STATE_ICONS`, `IDLE_EXIT_TIMEOUT`,
@@ -25,6 +25,7 @@ module unchanged. `ccm_detection._set_win_state` and
 modules directly.
 """
 
+import hashlib
 import json
 import os
 import time
@@ -699,11 +700,20 @@ def _force_autosave():
         ccm_core.log_caught_exception("_force_autosave")
 
 
+def _autosave_marker():
+    """When this tmux server last tried to autosave. One file per socket:
+    servers share the directory, and one that may not save must not put
+    off the one that does."""
+    socket_path = os.environ.get("TMUX", "").rsplit(",", 2)[0]
+    suffix = "-" + hashlib.md5(socket_path.encode()).hexdigest()[:12] if socket_path else ""
+    return os.path.join(ccm_core.CCM_TMP_DIR, "autosave-time" + suffix)
+
+
 def periodic_autosave():
     """Save the `_autosave` snapshot if at least 2 minutes have
-    passed since the last save. No-op when no ccm projects exist
+    passed since the last try. No-op when no ccm projects exist
     (so a stale snapshot from a previous session is preserved)."""
-    marker = os.path.join(ccm_core.CCM_TMP_DIR, "autosave-time")
+    marker = _autosave_marker()
     now = int(time.time())
     last_save = 0
     try:
@@ -722,7 +732,7 @@ def periodic_autosave():
         return
 
     try:
-        ccm_snapshot.cmd_snapshot_save("_autosave", quiet=True)
+        ccm_snapshot.save_outcome("_autosave")
         with open(marker, "w", encoding="utf-8") as f:
             f.write(str(now))
     except Exception:

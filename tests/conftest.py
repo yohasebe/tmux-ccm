@@ -376,3 +376,12 @@ def pytest_sessionfinish(session, exitstatus):
                                 "(a test wrote them, or they were edited meanwhile): "
                                 + ", ".join(changed), red=True)
         session.exitstatus = pytest.ExitCode.TESTS_FAILED
+
+
+@pytest.fixture(autouse=True)
+def one_tmux_server(monkeypatch):
+    """Every test talks to one made-up tmux server, which may save and
+    restore; tests about several servers set their own."""
+    import ccm_owner
+    monkeypatch.setattr(ccm_owner, "current",
+                        lambda query=None: ccm_owner.Server(4242, 1000000000, "/sockets/a"))

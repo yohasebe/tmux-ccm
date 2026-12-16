@@ -250,6 +250,11 @@ case "${1:-help}" in
             ccm_die "Usage: ccm start <snapshot>"
         fi
         ;;
+    auto-restore)
+        # Run by ccm.tmux as a tmux server starts (@ccm-auto-restore).
+        ccm_check_deps
+        "$CCM_PYTHON" "$CCM_ROOT/lib/ccm_core.py" auto-restore
+        ;;
     exit)
         shift
         "$CCM_PYTHON" "$CCM_ROOT/lib/ccm_core.py" exit "$@"

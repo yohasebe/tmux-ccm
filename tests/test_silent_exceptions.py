@@ -79,7 +79,7 @@ class TestSnapshotLoadAutosave:
         # Stub cmd_add so we don't recurse into tmux. The post-load
         # autosave is what we want to observe.
         with patch("ccm_commands.cmd_add"), \
-             patch.object(ccm_snapshot, "cmd_snapshot_save") as mock_save:
+             patch.object(ccm_snapshot, "_save_locked") as mock_save:
             old_dir = ccm_core.CCM_SNAPSHOT_DIR
             ccm_core.CCM_SNAPSHOT_DIR = str(tmp_path)
             try:
@@ -87,8 +87,8 @@ class TestSnapshotLoadAutosave:
             finally:
                 ccm_core.CCM_SNAPSHOT_DIR = old_dir
 
-        # The post-load autosave call site (line 166 of ccm_snapshot.py)
-        # must invoke cmd_snapshot_save("_autosave", quiet=True). A
+        # The post-load autosave call site
+        # must invoke _save_locked("_autosave", asked=True). A
         # NameError-class bug there would silently warn ("Failed to
         # save autosave snapshot after load") with the broad except.
         autosave_calls = [
@@ -96,7 +96,7 @@ class TestSnapshotLoadAutosave:
             if c.args[:1] == ("_autosave",)
         ]
         assert len(autosave_calls) == 1
-        assert autosave_calls[0].kwargs.get("quiet") is True
+        assert autosave_calls[0].kwargs.get("asked") is True
 
 
 class TestInjectStatusSmoke:

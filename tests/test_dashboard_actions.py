@@ -29,11 +29,12 @@ def board(monkeypatch):
 def saving(board, monkeypatch, tmp_path):
     saved = []
 
-    def save(name, quiet=False):
-        saved.append((name, quiet))
+    def save(name, asked):
+        saved.append((name, asked))
         (tmp_path / f"{name}.json").write_text(
             json.dumps({"projects": [{}, {}, {}]}), encoding="utf-8")
-    monkeypatch.setattr(dashboard_actions, "cmd_snapshot_save", save)
+        return "saved"
+    monkeypatch.setattr(dashboard_actions, "save_outcome", save)
     monkeypatch.setattr(dashboard_actions, "CCM_SNAPSHOT_DIR", str(tmp_path))
     monkeypatch.setattr(dashboard_actions.time, "strftime",
                         lambda fmt: fmt.replace("%Y%m%d", "20261023")
@@ -65,11 +66,20 @@ def test_a_cancelled_prompt_saves_nothing(saving, monkeypatch):
 def test_a_snapshot_it_cannot_read_back_is_still_reported_saved(
         saving, monkeypatch):
     board, saved = saving
-    monkeypatch.setattr(dashboard_actions, "cmd_snapshot_save",
-                        lambda name, quiet=False: None)
+    monkeypatch.setattr(dashboard_actions, "save_outcome",
+                        lambda name, asked: "saved")
     _answer(board, monkeypatch, "mine")
     board._do_save(None)
     assert board.messages == ["Saved: mine"]
+
+
+def test_a_save_another_server_keeps_is_not_reported_saved(saving, monkeypatch):
+    board, _ = saving
+    monkeypatch.setattr(dashboard_actions, "save_outcome", lambda name, asked: "elsewhere")
+    _answer(board, monkeypatch, "_autosave")
+    board._do_save(None)
+    assert board.messages == [
+        "Not saved: _autosave belongs to another tmux server (see ccm doctor)"]
 
 
 @pytest.mark.parametrize("failure, message", [
@@ -79,9 +89,9 @@ def test_a_snapshot_it_cannot_read_back_is_still_reported_saved(
 def test_a_failed_save_says_why(saving, monkeypatch, failure, message):
     board, _ = saving
 
-    def fail(name, quiet=False):
+    def fail(name, asked):
         raise failure
-    monkeypatch.setattr(dashboard_actions, "cmd_snapshot_save", fail)
+    monkeypatch.setattr(dashboard_actions, "save_outcome", fail)
     _answer(board, monkeypatch, "mine")
     board._do_save(None)
     assert board.messages == [message]

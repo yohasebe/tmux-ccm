@@ -1,4 +1,5 @@
 """Resumable v2 restoration. Only windows carrying this job's token are edited."""
+from contextlib import contextmanager
 import copy
 import fcntl
 import hashlib
@@ -10,6 +11,7 @@ import uuid
 
 import ccm_core
 import ccm_layout as layout
+import ccm_owner as owner
 import ccm_roles as roles
 import ccm_snapshot_store as store
 from ccm_snapshot_errors import WindowProblem
@@ -68,6 +70,46 @@ def job_path():
 
 def paused():
     return job_path().exists()
+
+
+def origin(job, me):
+    """Whether server `me` began this restore (see `owner.relation`). A
+    job from before servers were recorded counts as its own."""
+    return owner.relation(job['server'], me) if 'server' in job else owner.MINE
+
+
+def leftover(job, me):
+    """Whether an incomplete restore no longer matters: it began in a
+    server that did not own `_autosave` and has ended, and its windows
+    went with it. One begun as the owner waits for the user to continue
+    or finish it, in whichever server, and so does one being finished,
+    whose checkpoint may be half way to its archive. A job that does not
+    say how it began counts as the owner's."""
+    return (job.get('as_owner') is False and not job.get('finishing')
+            and origin(job, me) == owner.ENDED)
+
+
+def blocks(me):
+    """Whether an incomplete restore holds saving back."""
+    try:
+        return not leftover(json.loads(job_path().read_text()), me)
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError, AttributeError):
+        return True
+
+
+def forget(source=None):
+    """Drop the record of an incomplete restore (of `source` only, when
+    given). Caller holds `store.locked()` and found that it does not
+    block."""
+    if source is not None:
+        try:
+            if json.loads(job_path().read_text()).get('source') != source:
+                return
+        except FileNotFoundError:
+            return
+    job_path().unlink(missing_ok=True)
 
 
 def identity(data):
@@ -800,18 +842,27 @@ def archive_name(job):
     return job['source'] + '-held-back-' + job['id'][:8] if job['source'] == '_autosave' else None
 
 
-def finish_plan():
+def finish_plan(me):
     """What `finish` would do, read without changing anything. None when no
     restore is incomplete. Once finishing has begun the plan is the one it
     recorded, and the checkpoint may already have moved to its archive."""
     if not job_path().exists():
         return None
     job = _upgrade_job(json.loads(job_path().read_text()))
+    ended = _origin_here(job, me) == owner.ENDED
     source = job['source']
     finishing = job.get('finishing')
     data = store.read(store.directory() / (source + '.json'))
-    if finishing and finishing.get('archive') and not data:
-        data = store.read(store.directory() / (finishing['archive'] + '.json'))
+    # The archive once `_autosave` is gone or holds the projects in use.
+    if finishing and finishing.get('archive') and (
+            not data or data.get('version') != 2 or identity(data) != job.get('digest')):
+        data = store.read(store.directory() / (finishing['archive'] + '.json')) or data
+    if ended:
+        # The windows went with their server: the ids may name others here,
+        # and what the user agreed to drop was counted there.
+        job['windows'] = {}
+        job.pop('finishing', None)
+        finishing = None
     if not data or data.get('version') != 2:
         raise store.SnapshotError('The checkpoint of this restore cannot be read')
     if finishing:
@@ -833,12 +884,13 @@ def finish(confirm):
     the next start); then the restore record is released. Each step is
     recorded before it runs, so a stop part way through is completed by
     running it again without asking again."""
+    me = _identified()
     fd, run_id = _acquire_running()
     if fd is None:
         raise store.SnapshotError('A restore is running; wait for it to finish')
     try:
         with store.locked():
-            plan = finish_plan()
+            plan = finish_plan(me)
             if plan is None:
                 raise store.SnapshotError('No incomplete restore to finish')
             job, data, source = plan['job'], plan['data'], plan['source']
@@ -848,9 +900,12 @@ def finish(confirm):
                 if not confirm(plan):
                     raise store.SnapshotError('Cancelled; the restore stays incomplete')
                 job['finishing'] = {'stage': 'archive', 'dropped': plan['dropped'], 'archive': plan['archive']}
+                job['server'] = me.key()
                 save_job(job)
             archive = job['finishing']['archive']
             stage = job['finishing']['stage']
+            standing = owner.standing(me)
+            saves_here = owner.may_take(standing, asked=True)
             if stage == 'archive':
                 if archive:
                     kept = copy.deepcopy(data)
@@ -866,7 +921,8 @@ def finish(confirm):
                 _settle_published_sizes(job, data)
                 stage = _advance(job, 'save')
             if stage == 'save':
-                if source == '_autosave':
+                # Another server's _autosave is left as it is.
+                if source == '_autosave' and saves_here:
                     try:
                         store.write(source, store.collect(source))
                     except store.EmptySnapshot:
@@ -875,20 +931,71 @@ def finish(confirm):
                         # restored automatically at the next start.
                         (store.directory() / (source + '.json')).unlink(missing_ok=True)
                         store._sync_dir()
+                    owner.take(me, standing)
                 stage = _advance(job, 'release')
             fixed = _sizes_left_fixed(job, data)
             job_path().unlink()
             store._sync_dir()
             dropped = job['finishing']['dropped']
             _publish({'run': run_id, 'pid': os.getpid(), 'source': source, 'state': 'done',
+                      'server': me.key(),
                       'summary': [f'Finished without {len(dropped)} held-back project(s)'],
                       'total': len(data['projects']), 'done': len(data['projects']) - len(dropped)})
             autosave = store.read(store.directory() / '_autosave.json')
             return {'source': source, 'dropped': dropped, 'archive': archive, 'fixed': fixed,
-                    'autosave': 'sealed' if autosave and store.sealed(autosave)
+                    'autosave': 'elsewhere' if not saves_here
+                    else 'sealed' if autosave and store.sealed(autosave)
                     else 'present' if autosave else 'absent'}
     finally:
         os.close(fd)
+
+
+def _origin_here(job, me):
+    """`origin`, refusing a restore that may go on in another server: its
+    windows are there, and from here they would look closed."""
+    began = origin(job, me)
+    if began == owner.OTHER:
+        raise store.SnapshotError('This restore was started in another tmux server that is still running; '
+                                  'continue or finish it there')
+    if began == owner.UNKNOWN:
+        raise store.SnapshotError('The tmux server this restore was started in could not be checked; '
+                                  'nothing was changed, retry')
+    return began
+
+
+def _identified():
+    """This tmux server. A restore it cannot sign does not begin: the
+    record would pass for one of any server."""
+    me = owner.current()
+    if me is None:
+        raise store.SnapshotError('This tmux server could not be identified; nothing was changed, retry')
+    return me
+
+
+@contextmanager
+def exclusive(name):
+    """Hold the run lock, waiting for a restore that has it. Yields this
+    run's id and the ids of the runs waited for (None without a wait)."""
+    fd, run = _acquire_running()
+    seen = None
+    if fd is None:
+        fd, run, seen = _wait_for_running(name)
+    try:
+        yield run, seen
+    finally:
+        os.close(fd)
+
+
+def startup_refusal(standing):
+    """Why a restore at tmux startup does not go ahead in a server
+    standing so (see `owner.standing`): None when it may, '' when there
+    are project windows already."""
+    listing = ccm_core.tmux_query('list-windows', '-a', '-F', '#{@ccm_project}')
+    if listing is None:
+        raise store.TmuxFailure('tmux did not list its windows')
+    if listing.strip():
+        return ''
+    return None if owner.may_take(standing, asked=True) else owner.REASONS[standing]
 
 
 def _advance(job, stage):
@@ -942,41 +1049,40 @@ def _file_digest(name):
         return None
 
 
-def load(name):
-    fd, seen = None, None
+def load(name, startup=False):
+    """Restore the v2 snapshot `name`. `startup`: tmux is starting, and
+    nobody asked for this restore here (see `startup_refusal`)."""
     try:
-        try:
-            fd, run = _acquire_running()
-            if fd is None:
-                fd, run, seen = _wait_for_running(name)
-        except store.SnapshotError as exc:
-            ccm_core.ccm_die(roles.clean(exc))
-        if seen_result(name, seen):
-            return
-        record = {'run': run, 'pid': os.getpid(), 'source': name, 'state': 'running',
-                  'started': time.time(), 'total': 0, 'done': 0, 'current': '',
-                  'samples': 0, 'spent': 0.0, 'file_digest': None}
-        try:
-            _publish(record)
-            _load(name, record)
-        except BaseException:
-            if record['state'] == 'running':
-                _publish(record, state='stopped', error='interrupted before finishing', current='')
-                _announce('stopped', 'interrupted \u00b7 dashboard menu: Continue restore',
-                          ANNOUNCE_STOPPED_MS, record.get('session'))
-            raise
-    finally:
-        if fd is not None:
-            os.close(fd)
+        me = _identified()
+        with exclusive(name) as (run, seen):
+            if seen_result(name, seen, me):
+                return
+            record = {'run': run, 'pid': os.getpid(), 'source': name, 'state': 'running',
+                      'started': time.time(), 'total': 0, 'done': 0, 'current': '',
+                      'samples': 0, 'spent': 0.0, 'file_digest': None, 'server': me.key()}
+            try:
+                _publish(record)
+                _load(name, record, me, startup)
+            except BaseException:
+                if record['state'] == 'running':
+                    _publish(record, state='stopped', error='interrupted before finishing', current='')
+                    _announce('stopped', 'interrupted \u00b7 dashboard menu: Continue restore',
+                              ANNOUNCE_STOPPED_MS, record.get('session'))
+                raise
+    except store.SnapshotError as exc:
+        ccm_core.ccm_die(roles.clean(exc))
 
 
-def seen_result(name, seen):
+def seen_result(name, seen, me=None):
     """Report the result of a run this waiter saw holding the lock. True
     when that run finished this snapshot and nothing is left to do; an
-    older record with the same source proves nothing."""
+    older record with the same source proves nothing, nor does a run
+    that restored into another tmux server than `me`."""
     if not seen:
         return False
     other = read_progress() or {}
+    if other.get('server') is not None and (me is None or other['server'] != me.key()):
+        return False
     if other.get('run') not in seen or other.get('source') != name:
         return False
     if other.get('state') == 'done' and not job_path().exists():
@@ -996,7 +1102,7 @@ def seen_result(name, seen):
     return False
 
 
-def _load(name, record):
+def _load(name, record, me, startup=False):
     total, done = 0, 0
     summary = []
 
@@ -1016,8 +1122,24 @@ def _load(name, record):
             total = len(data['projects'])
             _publish(record, total=total)
             digest = identity(data)
-            if job_path().exists():
-                job = json.loads(job_path().read_text())
+            standing = owner.standing(me)
+            saves_here = owner.may_take(standing, asked=True)
+            # Asked again under the lock: windows may have come, or an owner.
+            if startup and (refused := startup_refusal(standing)) is not None:
+                if refused:
+                    say('Auto-restore skipped: ' + refused)
+                _publish(record, state='skipped')
+                return
+            job = json.loads(job_path().read_text()) if job_path().exists() else None
+            # What began as the owner's stays protected (see `leftover`),
+            # whichever server goes on with it or starts it over.
+            as_owner = saves_here or (job is not None and job.get('as_owner') is not False)
+            # The windows of an ended server are gone, so there is nothing
+            # to resume: its restore starts over.
+            if (job and _origin_here(job, me) == owner.ENDED and not job.get('finishing')
+                    and (job.get('source') == name or leftover(job, me))):
+                job = None
+            if job:
                 if job.get('source') != name or job.get('digest') != digest:
                     raise store.SnapshotError('Another restore is incomplete; retry snapshot ' + roles.clean(job.get('source', '?')))
             else:
@@ -1028,6 +1150,12 @@ def _load(name, record):
                                           'run ccm finish-restore again to complete it')
             session = ccm_core.require_session()
             record['session'] = session
+            if not saves_here:
+                say(f'Windows restored here are not autosaved: {owner.REASONS[standing]}.')
+            job['server'] = me.key()
+            # Recorded before the owner record changes (`owner.take`), so a
+            # stop between the two cannot make this job look like another's.
+            job['as_owner'] = as_owner
             session_id = run('display-message', '-p', '-t', session, '#{session_id}')
             _announce('progress', f'restoring {total} window(s)\u2026', ANNOUNCE_PROGRESS_MS, session)
             existing, problems = preflight(data, session, job)
@@ -1037,6 +1165,10 @@ def _load(name, record):
                 job['shell'] = shell_command(session)
             failed = job['failed']
             save_job(job)
+            # The user asked for this restore here, so this server also
+            # takes over an _autosave its owner left.
+            if saves_here:
+                owner.take(me, standing)
 
             def fail(key, reason):
                 failed[key] = str(reason)
@@ -1125,7 +1257,8 @@ def _load(name, record):
             if failed:
                 _finish_incomplete(data, job, record, done, total, session, say, summary)
             was_sealed = store.sealed(data)
-            if was_sealed:
+            # A checkpoint another server protected stays protected for it.
+            if was_sealed and saves_here:
                 unsealed = copy.deepcopy(data)
                 unsealed['checkpoint']['sealed'] = False
                 store.write(name, unsealed, backup=False)
@@ -1137,7 +1270,8 @@ def _load(name, record):
                 store._sync_dir()
             except OSError:
                 ccm_core.ccm_warn('Restore completed; progress cleanup failed. Retry this snapshot load to release autosave.')
-            say(f'Restored {total}/{total}; snapshot protection released. ccm did not launch agents; '
+            released_now = '; snapshot protection released' if saves_here else ''
+            say(f'Restored {total}/{total}{released_now}. ccm did not launch agents; '
                 'Opening a project starts Claude only in an eligible pane; inspect ccm roles.')
             for line in fixed:
                 say(line)

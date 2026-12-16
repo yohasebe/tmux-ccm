@@ -23,4 +23,4 @@ def test_v2_uses_layout_loader(tmp_path, monkeypatch):
     loader = Mock()
     monkeypatch.setattr(ccm_snapshot, 'ccm_restore', loader)
     ccm_snapshot.cmd_snapshot_load('saved')
-    loader.load.assert_called_once_with('saved')
+    loader.load.assert_called_once_with('saved', False)

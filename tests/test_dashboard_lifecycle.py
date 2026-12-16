@@ -193,6 +193,7 @@ def test_prepare_keeps_cli_consent_and_reports_protection(ui, monkeypatch, answe
     monkeypatch.setattr(store, 'collect', lambda *a, **k: data)
     monkeypatch.setattr(snapshot.ccm_restore, 'paused', lambda: False)
     write = Mock()
+    monkeypatch.setattr(snapshot.owner, 'standing', lambda me: 'mine')
     monkeypatch.setattr(store, 'write', write)
     monkeypatch.setattr(snapshot, '_confirmation', lambda: answer)
     monkeypatch.setattr(life.sys.stdin, 'isatty', lambda: True)

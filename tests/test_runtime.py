@@ -168,25 +168,29 @@ class TestPeriodicAutosave:
     actually persist when 120 s have elapsed, (c) leave a stale
     snapshot alone when no projects exist."""
 
+    @pytest.fixture(autouse=True)
+    def no_socket(self, monkeypatch):
+        monkeypatch.delenv("TMUX", raising=False)
+
     @patch("ccm_core.tmux_cmd", return_value="")
-    @patch("ccm_snapshot.cmd_snapshot_save")
+    @patch("ccm_snapshot.save_outcome")
     def test_no_projects_skips_save(self, mock_save, mock_tmux, tmp_path, monkeypatch):
         monkeypatch.setattr(ccm_core, "CCM_TMP_DIR", str(tmp_path))
         ccm_runtime.periodic_autosave()
         mock_save.assert_not_called()
 
     @patch("ccm_core.tmux_cmd", return_value="proj1\nproj2\n")
-    @patch("ccm_snapshot.cmd_snapshot_save")
+    @patch("ccm_snapshot.save_outcome")
     def test_with_projects_and_no_marker_saves(self, mock_save, mock_tmux, tmp_path, monkeypatch):
         # Fresh marker file (last_save=0) → 120 s threshold passed → save.
         monkeypatch.setattr(ccm_core, "CCM_TMP_DIR", str(tmp_path))
         ccm_runtime.periodic_autosave()
-        mock_save.assert_called_once_with("_autosave", quiet=True)
+        mock_save.assert_called_once_with("_autosave")
         marker = os.path.join(tmp_path, "autosave-time")
         assert os.path.exists(marker)
 
     @patch("ccm_core.tmux_cmd", return_value="proj1\n")
-    @patch("ccm_snapshot.cmd_snapshot_save")
+    @patch("ccm_snapshot.save_outcome")
     def test_recent_marker_skips_save(self, mock_save, mock_tmux, tmp_path, monkeypatch):
         import time
         monkeypatch.setattr(ccm_core, "CCM_TMP_DIR", str(tmp_path))
@@ -196,9 +200,23 @@ class TestPeriodicAutosave:
         ccm_runtime.periodic_autosave()
         mock_save.assert_not_called()
 
+    @patch("ccm_core.tmux_cmd", return_value="proj1\n")
+    @patch("ccm_snapshot.save_outcome", return_value="elsewhere")
+    def test_each_server_keeps_its_own_time(
+        self, mock_save, mock_tmux, tmp_path, monkeypatch
+    ):
+        monkeypatch.setattr(ccm_core, "CCM_TMP_DIR", str(tmp_path))
+        monkeypatch.setenv("TMUX", "/sockets/b,12,0")
+        ccm_runtime.periodic_autosave()
+        ccm_runtime.periodic_autosave()
+        assert mock_save.call_count == 1
+        monkeypatch.setenv("TMUX", "/sockets/a,11,0")
+        ccm_runtime.periodic_autosave()
+        assert mock_save.call_count == 2
+
     @patch("ccm_core.log_caught_exception")
     @patch("ccm_core.tmux_cmd", return_value="proj1\n")
-    @patch("ccm_snapshot.cmd_snapshot_save", side_effect=OSError("disk full"))
+    @patch("ccm_snapshot.save_outcome", side_effect=OSError("disk full"))
     def test_save_failure_logs_silently(
         self, mock_save, mock_tmux, mock_log, tmp_path, monkeypatch
     ):

@@ -230,8 +230,8 @@ if [[ "$CCM_AUTO_RESTORE" == "on" ]]; then
                 mkdir -p \"\$(dirname \"\$log\")\" 2>/dev/null
                 # Owner-only like the progress record; an unwritable log
                 # must not prevent the restore itself.
-                { (umask 077; : > \"\$log\") && chmod 600 \"\$log\"; } 2>/dev/null || log=/dev/null
-                $CCM_RUN_BIN start _autosave > \"\$log\" 2>&1 || true
+                { (umask 077; : >> \"\$log\") && chmod 600 \"\$log\"; } 2>/dev/null || log=/dev/null
+                $CCM_RUN_BIN auto-restore >> \"\$log\" 2>&1 || true
             fi
         "
     fi

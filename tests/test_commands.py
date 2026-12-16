@@ -1350,11 +1350,12 @@ class TestCmdStopAll:
            return_value=[("1", "w", "proj1", "/dir1", "@7")])
     @patch("ccm_core.get_session", return_value="main")
     def test_an_incomplete_restore_closes_no_window(
-        self, mock_sess, mock_list, mock_init, mock_tmux, monkeypatch
+        self, mock_sess, mock_list, mock_init, mock_tmux, monkeypatch, tmp_path
     ):
         # Through the real save: it declines while a restore is incomplete.
         import ccm_restore
-        monkeypatch.setattr(ccm_restore, "paused", lambda: True)
+        monkeypatch.setattr(ccm_core, "CCM_SNAPSHOT_DIR", str(tmp_path))
+        ccm_restore.save_job({"source": "_autosave"})
         with ccm_core.raise_on_die(), pytest.raises(ccm_core.CCMError) as err:
             ccm_commands.cmd_stop("--all")
         assert "Restore incomplete" in str(err.value)

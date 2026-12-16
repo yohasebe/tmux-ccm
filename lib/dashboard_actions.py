@@ -34,7 +34,7 @@ from ccm_core import (
 )
 from ccm_pane_state import enumerate_window_panes
 from ccm_render import display_width
-from ccm_snapshot import cmd_snapshot_save
+from ccm_snapshot import save_outcome
 from ccm_window import auto_start_claude, reset_window_after_attach
 from dashboard_shared import (
     MOVED_MESSAGE,
@@ -48,6 +48,16 @@ from dashboard_shared import (
 #: Window option marking a window the dashboard opened to attach to a
 #: background session; its value is the session's short id.
 BG_ATTACH_TAG = "@ccm_bg_short"
+
+
+#: Why `_do_save` saved nothing, by `ccm_snapshot.save_outcome`.
+_NOT_SAVED = {
+    "unchanged": "Snapshot unchanged: {}",
+    "protected": "Not saved: {} is protected for logout",
+    "paused": "Not saved: a restore is incomplete ({} is unchanged)",
+    "elsewhere": "Not saved: {} belongs to another tmux server (see ccm doctor)",
+    "empty": "Not saved: no active projects ({} is unchanged)",
+}
 
 
 class ActionsMixin:
@@ -410,9 +420,9 @@ class ActionsMixin:
         if not name:
             name = default_name
         try:
-            saved = cmd_snapshot_save(name, quiet=True)
-            if saved is False:
-                self._show_message(stdscr, f"Snapshot unchanged, empty or protected: {name}", 1.5)
+            outcome = save_outcome(name, asked=True)
+            if outcome != "saved":
+                self._show_message(stdscr, _NOT_SAVED[outcome].format(name), 2)
                 return
             try:
                 import json

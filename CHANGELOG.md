@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- **A second tmux server (`tmux -L` or `-S`) no longer restores the projects of a running one at startup or saves its own windows over `_autosave`.** `_autosave` belongs to one server while it runs, and other servers cannot change, unprotect or delete it; `ccm doctor` says when the current server is not the one saved.
 - **Dashboard row actions now check the displayed selection.** If a refresh changes which row is selected, the dashboard redraws the list and waits for another key.
 - **Enter in the dashboard's live-filter search follows the selected window when rows move.** If the window is no longer listed, the filter refreshes and stays open.
 - **On case-insensitive macOS volumes, a project directory typed in another letter case is the same project**: `ccm sidekick-send` no longer refuses a sidekick as outside the project, `ccm add` refuses a folder already registered under another spelling, and a restore accepts a matching pane directory and keeps an existing window when the project name also matches.

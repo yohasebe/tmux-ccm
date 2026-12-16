@@ -652,6 +652,11 @@ def cmd_stop(target):
                 ccm_core.ccm_die(
                     "Restore incomplete, so the windows cannot be saved. Nothing "
                     "was stopped; continue the restore or run `ccm finish-restore` first.")
+            if outcome == "elsewhere":
+                ccm_core.ccm_die(
+                    "_autosave belongs to another tmux server (see `ccm doctor`), so the "
+                    "windows cannot be saved. Nothing was stopped; `ccm stop <name>` "
+                    "closes one window without saving first.")
             if outcome == "outdated":
                 ccm_core.ccm_die(
                     "The protected checkpoint does not hold the windows as they are "
