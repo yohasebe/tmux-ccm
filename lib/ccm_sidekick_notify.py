@@ -821,6 +821,7 @@ def _disabled_path():
 
 
 def _withdraw():
+    ccm_spool.make_private(ccm_spool.SPOOL_ROOT)
     _write(_disabled_path(), {'disabled': True})
     for root in ccm_spool.all_roots():
         _withdraw_in(root)

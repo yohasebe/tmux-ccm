@@ -344,6 +344,16 @@ def test_sidekick_records_of_another_server_are_left_alone(on, typed, monkeypatc
     assert files() == before
 
 
+def test_removing_the_hooks_makes_the_queues_private(on):
+    old = os.umask(0o022)
+    try:
+        notify._withdraw()
+    finally:
+        os.umask(old)
+    assert notify._disabled_path().exists()
+    assert Path(ccm_spool.SPOOL_ROOT).stat().st_mode & 0o777 == 0o700
+
+
 def test_removing_the_hooks_withdraws_notices_of_every_server(on, monkeypatch):
     withdrawn = []
     monkeypatch.setattr(notify, "_withdraw_in", withdrawn.append)
