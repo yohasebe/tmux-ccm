@@ -47,6 +47,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **A session whose folder trust prompt waited more than 10 seconds is tracked with its hooks.**
 - **The dashboard's `* <elapsed>` marker appears only when a window returns to IDLE from BUSY or PERMIT**, not when an idle window has new output or you open it.
 - **Permission and confirmation dialogs whose key hints are lower case show as PERMIT** (`enter to confirm · esc to cancel`, Claude Code 2.1.341).
+- **`ccm send --now` names the network prompt of a sandboxed command as a permission request**, not as a dialog that is safe to dismiss.
 - **Git branches and listening ports are shown again** in the tree view, the dedicated status line and `ccm status`. The dashboard also shows branches, and `ccm ports` lists listening ports. Ports from 49152 up are left out.
 - **Idle auto-exit skips the target pane when it detects a dialog or a foreground shell**, even if another pane in the same window is idle.
 - **`ccm exit` exits Claude in the second window of a directory**, and refuses when it cannot read the window's state. A name that two windows carry is taken from the current session.

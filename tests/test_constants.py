@@ -94,6 +94,23 @@ class TestClassifyPermitModal:
         assert ccm_constants.PATTERN_PERMIT_FOOTER.match(" " + footer)
         assert ccm_constants.classify_permit_modal("Dialog\n " + footer)[0] == category
 
+    _NETWORK_PROMPT = (
+        " Network request outside of sandbox\n"
+        " Host: example.com\n"
+        "{question}\n"
+        " ❯ 1. Yes\n"
+        "   2. Yes, and don't ask again for example.com\n"
+        "   3. No, and tell Claude what to do differently\n"
+        " enter to confirm · esc to cancel")
+
+    @pytest.mark.parametrize("question,category", [
+        (" Do you want to allow this connection?", "permission-request"),
+        ("It asks: Do you want to allow this connection?", "confirmation-modal"),
+    ], ids=["asked", "quoted"])
+    def test_network_prompt_is_a_permission_request(self, question, category):
+        text = self._NETWORK_PROMPT.format(question=question)
+        assert ccm_constants.classify_permit_modal(text)[0] == category
+
     @pytest.mark.parametrize("text", [
         "↑/↓ to navigate · enter to select · ←/→ to switch · esc to cancel",
         "↑/↓ to navigate · s to use this session only · enter to save · esc to cancel",

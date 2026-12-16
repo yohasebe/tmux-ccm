@@ -580,6 +580,9 @@ PATTERN_PERMISSION_DIALOG = re.compile(
     # in this phrase is a quotation, not a live dialog, and must not
     # classify as one.
     r"|Do you want to allow Claude to[ \t\xa0]"
+    # The network prompt of a sandboxed command. Its footer is the one
+    # of a safe picker, so only its question tells it apart.
+    r"|(?m:^[ \t\xa0]*Do you want to allow this connection\?)"
     # The footer starts its row, as in PATTERN_PERMIT_FOOTER: a
     # sentence that quotes it is not a dialog.
     r"|(?m:^[ \t\xa0]*(?:" + _AMEND_FOOTER + r"))"
