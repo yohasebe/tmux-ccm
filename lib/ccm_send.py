@@ -345,8 +345,11 @@ def _body_landed(win_target, signatures):
     return any("".join(sig.split()) in flat for sig in signatures)
 
 
-def held_after_submit(pane_target, timeout=_SUBMIT_ACCEPT_TIMEOUT_SEC, *, message=None):
+def held_after_submit(pane_target, timeout=_SUBMIT_ACCEPT_TIMEOUT_SEC, *,
+                      message=None, unread=None):
     """Evidence of an unsent prompt, or None without such evidence.
+    With `unread`, a pane that cannot be read is looked at again, and
+    that is the answer when it stays so; else it counts as no evidence.
 
     Explicit notices cover rewritten prompts. With a message, also check
     for its unchanged beginning persisting for the entire observation.
@@ -356,6 +359,12 @@ def held_after_submit(pane_target, timeout=_SUBMIT_ACCEPT_TIMEOUT_SEC, *, messag
     unchanged = message is not None
     while True:
         plain, attributed = capture_composer_snapshot(pane_target)
+        # An empty answer: tmux did not reply, or the pane is gone.
+        if unread is not None and not plain.strip():
+            if time.time() >= deadline:
+                return unread
+            time.sleep(_SUBMIT_ACCEPT_POLL_SEC)
+            continue
         notice = prompt_held_notice(plain, attributed)
         if notice:
             return notice

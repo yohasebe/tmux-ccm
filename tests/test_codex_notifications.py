@@ -22,6 +22,7 @@ def test_codex_hook_setup_supported(tmp_path, monkeypatch):
     assert 'Stop' in data['hooks']
 
 from types import SimpleNamespace
+from unittest.mock import Mock
 
 import ccm_sidekick_notify as notices
 import ccm_presentation
@@ -32,6 +33,9 @@ from ccm_pane_state import PaneInfo
 
 REAL_BODY_LANDED = ccm_send._body_landed
 REAL_SEND_KEYS = ccm_send._send_keys  # before any fixture replaces it
+
+
+HELD_AFTER_SUBMIT = ccm_send.held_after_submit
 
 
 @pytest.fixture
@@ -159,6 +163,172 @@ def test_two_messages_of_one_name_are_each_typed_once(world, monkeypatch, unread
     assert typed.count('first body') == 1
     assert typed.count('second body') == 1
     assert ccm_spool.pending_counts() == {}
+
+
+def _refuse_moves_to(monkeypatch, *places):
+    """Nothing can be created in or moved to these places."""
+    for call in ('rename', 'makedirs'):
+        def refuse(*args, _real=getattr(os, call), **kwargs):
+            if any(place in str(args[-1]) for place in places):
+                raise PermissionError(args)
+            return _real(*args, **kwargs)
+        monkeypatch.setattr(os, call, refuse)
+
+
+@pytest.mark.parametrize('outcome', ['taken', 'held', 'unknown', 'enter failed', 'body cut off'])
+@pytest.mark.parametrize('broken', [None, 'delivered', 'held'])
+def test_a_message_is_typed_once_and_stays_visible(world, monkeypatch, outcome, broken):
+    monkeypatch.setattr(ccm_send, 'pane_in_window', lambda *a: True)
+    monkeypatch.setattr(ccm_send, 'held_after_submit',
+                        lambda *a, **k: 1 / 0 if outcome == 'unknown' else outcome == 'held')
+
+    def send_keys(*args, **kwargs):
+        if 'Enter' in args and outcome == 'enter failed':
+            raise RuntimeError('no answer')
+    monkeypatch.setattr(ccm_send, '_send_keys', send_keys)
+    if outcome == 'body cut off':
+        def type_body(pane, lines, **kwargs):
+            world['bodies'].append('\n'.join(lines))
+            raise OSError('no answer')
+        monkeypatch.setattr(ccm_send, '_type_body', type_body)
+    ccm_spool.enqueue('demo', 'tester', 'one body')
+    with monkeypatch.context() as m:
+        if broken:
+            _refuse_moves_to(m, f'{os.sep}{broken}')
+        for _ in range(3):
+            _pass(world)
+        if broken == 'held':  # cannot be recorded first, so not typed
+            assert world['bodies'] == []
+            assert ccm_spool.spool_summary() == {'pending': 1, 'expired': 0, 'held': 0}
+        else:
+            assert len(world['bodies']) == 1
+            seen = 0 if outcome == 'taken' and not broken else 1
+            assert ccm_spool.spool_summary() == {'pending': 0, 'expired': 0, 'held': seen}
+            assert not ccm_spool.may_have_waiting('demo')
+    _pass(world)
+    assert len(world['bodies']) == 1
+
+
+def test_a_message_being_typed_is_not_listed_as_held(world, monkeypatch, capsys):
+    monkeypatch.setattr(ccm_send, 'pane_in_window', lambda *a: True)
+    monkeypatch.setattr(ccm_send, 'held_after_submit', lambda *a, **k: True)
+    ccm_spool.enqueue('demo', 'tester', 'earlier body')
+    _pass(world)
+    assert ccm_spool.held_counts() == {'demo': 1}
+    (pdir,) = Path(ccm_spool.SPOOL_ROOT).glob('demo')
+    during = []
+
+    def check(*args, **kwargs):
+        os.utime(f'{pdir}.lock', (0, 0))  # a long body, or a sleep
+        during.append(ccm_spool.held_counts())
+        ccm_spool.cmd_spool(['clear-held'])
+        (record,) = (pdir / 'held').glob('*.msg')
+        with pytest.raises(SystemExit):
+            ccm_spool.cmd_spool(['discard', 'held', record.stem, 'demo', '--yes'])
+        assert 'being typed' in capsys.readouterr().err
+        return True
+    monkeypatch.setattr(ccm_send, 'held_after_submit', check)
+    ccm_spool.enqueue('demo', 'tester', 'later body')
+    _pass(world)
+    assert during == [{'demo': 1}]
+    (left,) = (pdir / 'held').glob('*.msg')
+    assert left.read_text() == 'later body'
+    assert ccm_spool.held_counts() == {'demo': 1}
+    ccm_spool.cmd_spool(['discard', 'held', left.stem, 'demo', '--yes'])
+    assert ccm_spool.held_counts() == {}
+
+
+@pytest.mark.parametrize('sub', ['held', 'expired', 'delivered'])
+def test_a_new_message_takes_no_name_of_a_record(world, sub):
+    ccm_spool.enqueue('demo', 'tester', 'earlier body')
+    pdir = Path(ccm_spool.SPOOL_ROOT) / 'demo'
+    (message,) = pdir.glob('*.msg')
+    (pdir / sub).mkdir()
+    message.rename(pdir / sub / message.name)
+    ccm_spool.enqueue('demo', 'tester', 'later body')
+    assert not message.exists()
+    assert ccm_spool.pending_counts() == {'demo': 1}
+
+
+@pytest.mark.parametrize('sub', ['held', 'expired', 'delivered'])
+@pytest.mark.parametrize('taken', [False, True])
+def test_a_delivery_replaces_no_record_of_its_name(world, monkeypatch, sub, taken):
+    monkeypatch.setattr(ccm_send, 'pane_in_window', lambda *a: True)
+    monkeypatch.setattr(ccm_send, 'held_after_submit', lambda *a, **k: not taken)
+    ccm_spool.enqueue('demo', 'tester', 'later body')
+    pdir = Path(ccm_spool.SPOOL_ROOT) / 'demo'
+    (message,) = pdir.glob('*.msg')
+    (pdir / sub).mkdir()
+    record = pdir / sub / message.name
+    record.write_text('earlier body')
+    for _ in range(2):
+        _pass(world)
+    assert record.read_text() == 'earlier body'
+    (body,) = world['bodies']
+    assert 'later body' in body and 'earlier body' not in body
+    filed = [f.read_text() for f in (pdir / ('delivered' if taken else 'held')).glob('*.msg')]
+    assert 'later body' in filed
+
+
+def test_a_record_that_cannot_be_locked_is_listed_and_kept(world, monkeypatch):
+    held = Path(ccm_spool.SPOOL_ROOT) / 'demo' / 'held'
+    held.mkdir(parents=True)
+    (held / '1-tester.msg').write_text('one body')
+    with monkeypatch.context() as m:
+        m.setattr(ccm_spool.fcntl, 'flock', Mock(side_effect=OSError))
+        assert ccm_spool.held_counts() == {'demo': 1}
+        ccm_spool.cmd_spool(['clear-held'])
+        assert ccm_spool.held_counts() == {'demo': 1}
+    ccm_spool.cmd_spool(['clear-held'])
+    assert ccm_spool.held_counts() == {}
+
+
+@pytest.mark.parametrize('typing, summary', [
+    (False, {'pending': 1, 'expired': 0, 'held': 0}),
+    (True, {'pending': 0, 'expired': 0, 'held': 1})])
+def test_what_a_pass_that_died_leaves(world, monkeypatch, typing, summary):
+    class Died(BaseException):
+        pass
+    monkeypatch.setattr(ccm_send, 'pane_in_window', lambda *a: True)
+    monkeypatch.setattr(ccm_send if typing else ccm_spool,
+                        '_type_body' if typing else '_deliverable_pane', Mock(side_effect=Died))
+    ccm_spool.enqueue('demo', 'tester', 'one body')
+    with pytest.raises(Died):
+        _pass(world)
+    if not typing:
+        ccm_spool.reconcile_spools([])
+    assert ccm_spool.spool_summary() == summary
+
+
+def test_a_message_whose_pane_cannot_be_read_again_is_held(world, monkeypatch):
+    monkeypatch.setattr(ccm_send, 'pane_in_window', lambda *a: True)
+    monkeypatch.setattr(ccm_send, 'held_after_submit', HELD_AFTER_SUBMIT)
+    monkeypatch.setattr(ccm_send, 'capture_composer_snapshot', lambda *a: ('', ''))
+    monkeypatch.setattr(ccm_send, '_SUBMIT_ACCEPT_POLL_SEC', 0)
+    monkeypatch.setattr(ccm_send.time, 'sleep',
+                        lambda _s: world.update(now=world['now'] + 1))
+    ccm_spool.enqueue('demo', 'tester', 'one body')
+    for _ in range(2):
+        _pass(world)
+    assert len(world['bodies']) == 1
+    assert ccm_spool.spool_summary() == {'pending': 0, 'expired': 0, 'held': 1}
+
+
+def test_a_message_not_begun_waits_again(world, monkeypatch):
+    monkeypatch.setattr(ccm_send, 'pane_in_window', lambda *a: True)
+    monkeypatch.setattr(ccm_send, '_send_keys', Mock(side_effect=RuntimeError))
+    ccm_spool.enqueue('demo', 'tester', 'one body')
+    _pass(world)
+    assert ccm_spool.spool_summary() == {'pending': 1, 'expired': 0, 'held': 0}
+
+
+def test_a_hook_makes_the_queues_private(world):
+    old = os.umask(0o022)
+    try:
+        world['emit'](last_assistant_message='done')
+    finally:
+        os.umask(old)
+    assert Path(ccm_spool.SPOOL_ROOT).stat().st_mode & 0o777 == 0o700
 
 
 @pytest.mark.parametrize('call', ['listdir', 'stat'])

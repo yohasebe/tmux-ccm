@@ -1218,15 +1218,17 @@ class TestSpoolTypesOnlyIntoTheSettledWindow:
         assert len(spool._pending(pdir)) == 1
 
     @pytest.mark.parametrize("fail", ["body", "enter"])
-    def test_keys_tmux_refused_leave_the_message_pending(
+    def test_keys_tmux_refused_leave_no_second_copy(
             self, tmp_path, monkeypatch, fail):
         spool, pdir, result, typed = self._deliver(
             tmp_path, monkeypatch, fail=fail)
         assert result is False
-        assert len(spool._pending(pdir)) == 1
         assert not os.path.isdir(os.path.join(pdir, "delivered"))
         if fail == "body":
             assert ("Enter",) not in typed
+        # What arrived is in the input box, for its user to send or clear.
+        assert spool._pending(pdir) == []
+        assert spool.spool_summary()["held"] == 1
 
     def test_settled_pane_delivers(self, tmp_path, monkeypatch):
         spool, pdir, result, typed = self._deliver(tmp_path, monkeypatch)

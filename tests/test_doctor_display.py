@@ -63,6 +63,14 @@ def test_abnormal_default_preserves_waits_and_undelivered(healthy, monkeypatch, 
     assert 'No issues found' not in out
 
 
+def test_unreadable_queue_records_are_not_healthy(healthy, monkeypatch, capsys):
+    monkeypatch.setattr(ccm_spool, 'unreadable_records', lambda: [('demo', 'demo/held')])
+    ccm_commands.cmd_doctor()
+    out = capsys.readouterr().out
+    assert 'records of demo cannot be read' in out
+    assert 'No issues found' not in out
+
+
 @pytest.mark.parametrize('enabled', [False, True])
 def test_codex_unused_vs_enabled_missing_hook(healthy, monkeypatch, capsys, enabled):
     def option(*args):

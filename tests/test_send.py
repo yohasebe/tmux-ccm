@@ -1540,6 +1540,17 @@ class TestHeldAfterSubmit:
         self._capture(monkeypatch, [screen])
         assert ccm_send.held_after_submit("%51", timeout=0.2) is None
 
+    @pytest.mark.parametrize("screens, answer", [
+        ([""], "unread"), (["", TAKEN], None),
+        (["", HELD_FOR_CONFIRMATION],
+         "Removed 1 invisible character · review and press Enter to send")],
+        ids=["never", "then taken", "then held"])
+    def test_a_pane_that_cannot_be_read_is_looked_at_again(
+            self, monkeypatch, screens, answer):
+        self._capture(monkeypatch, screens)
+        assert ccm_send.held_after_submit(
+            "%51", timeout=0.2, unread="unread") == answer
+
     def test_a_draft_typed_after_the_send_is_not_a_hold(self, monkeypatch):
         """The message was taken and answered, and `reply only` was
         typed afterwards. It is the message minus six characters, so a

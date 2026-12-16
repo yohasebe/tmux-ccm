@@ -1149,9 +1149,12 @@ def cmd_doctor(verbose=False):
         elsewhere = 0
         summary = None
         row(WARN, "spool", f"the queues of this tmux server cannot be found: {exc}")
+    unreadable = ccm_spool.unreadable_records()
+    for name, directory in unreadable:
+        row(WARN, "spool", f"records of {name} cannot be read: {directory}")
     if summary:
         row(WARN, "spool", summary + " — review: `ccm spool list`; dashboard: `u`")
-    elif summary is not None:
+    elif summary is not None and not unreadable:
         row(OK, "spool", "no queued messages")
     if elsewhere:
         row(OK, "spool", f"{elsewhere} message(s) wait in the queues of another tmux server")

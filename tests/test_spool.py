@@ -758,10 +758,10 @@ class TestReconcileDelivery:
         ccm_spool._deliver_one(_project(), pdir, "9999-tester.msg")
         assert not typed
 
-    def test_typing_failure_restores_the_message(
+    def test_typing_failure_leaves_the_messages_for_review(
             self, spool_root, monkeypatch):
-        """At-least-once: a crash mid-delivery returns the message to
-        pending (a duplicate on retry beats silent loss)."""
+        """What arrived is not known: typing them again could repeat
+        them, and they are listed rather than lost."""
         monkeypatch.setattr(ccm_spool, "_deliverable_pane",
                             lambda w: ("%51", None))
         monkeypatch.setattr(ccm_send, "_send_keys", lambda *a, **k: None)
@@ -776,7 +776,8 @@ class TestReconcileDelivery:
         ccm_spool.enqueue("demo", "tester", "retry me")
         ccm_spool.enqueue("demo", "tester", "and me")
         ccm_spool.reconcile_spools([_project(state="IDLE")])
-        assert len(_pending(spool_root)) == 2
+        assert _pending(spool_root) == []
+        assert ccm_spool.held_counts() == {"demo": 2}
 
 
 class TestBatchHeldOnScreen:

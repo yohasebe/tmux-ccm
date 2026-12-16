@@ -430,7 +430,8 @@ def receive(payload, *, expected=None, signature=None, replay=False, received=No
     if context['server'].split(':', 2)[-1] != ccm_core.tmux_socket():
         return True  # the window was found in one server, the queues are another's
     pdir = _pdir(context['project'])
-    pdir.mkdir(parents=True, exist_ok=True)
+    ccm_spool.make_private(str(pdir.parent))
+    pdir.mkdir(exist_ok=True)
     inbox = Path(ccm_spool.root()) / '.sidekick' / 'inbox'
     if not replay and any(inbox.glob('*.json')):
         _defer(payload, context)

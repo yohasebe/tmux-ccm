@@ -2,7 +2,9 @@
 import os
 import subprocess
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import Mock
@@ -355,6 +357,282 @@ def test_removing_the_hooks_withdraws_notices_of_every_server(on, monkeypatch):
     on("/sockets/a")
     assert notify._disabled_path() == switch
     assert switch.exists()
+
+
+# ─── who can read the queues ───
+
+@pytest.mark.parametrize("socket_path", ["/sockets/a", "/sockets/b"])
+def test_queues_are_closed_to_other_users(on, socket_path):
+    on(socket_path)
+    old = os.umask(0o022)
+    try:
+        ccm_spool.enqueue("demo", "tester", "queued words")
+        assert Path(ccm_spool.root()).stat().st_mode & 0o777 == 0o700
+        # One made by an earlier version, closed by the next message or pass.
+        for use in (lambda: ccm_spool.enqueue("demo", "tester", "more"),
+                    lambda: ccm_spool.reconcile_spools([])):
+            os.chmod(ccm_spool.root(), 0o755)
+            use()
+            assert Path(ccm_spool.root()).stat().st_mode & 0o777 == 0o700
+    finally:
+        os.umask(old)
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_a_file_in_the_place_of_the_queues_keeps_its_permissions(on, tmp_path, linked):
+    place = Path(ccm_spool.SPOOL_ROOT)
+    place.parent.mkdir(parents=True, exist_ok=True)
+    file = tmp_path / "a-file" if linked else place
+    file.write_text("x")
+    file.chmod(0o644)
+    if linked:
+        place.symlink_to(file)
+    with pytest.raises(OSError):
+        ccm_spool.enqueue("demo", "tester", "x")
+    assert file.stat().st_mode & 0o777 == 0o644
+
+
+def test_a_linked_directory_is_used_with_its_permissions(on, tmp_path):
+    place = Path(ccm_spool.SPOOL_ROOT)
+    place.parent.mkdir(parents=True, exist_ok=True)
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    shared.chmod(0o755)
+    place.symlink_to(shared)
+    ccm_spool.enqueue("demo", "tester", "x")
+    ccm_spool.reconcile_spools([])
+    assert shared.stat().st_mode & 0o777 == 0o755
+    assert ccm_spool.pending_counts() == {"demo": 1}
+
+
+def _together(*calls):
+    """Run the calls at the same time, and raise what one raised."""
+    with ThreadPoolExecutor(len(calls)) as pool:
+        for done in [pool.submit(call) for call in calls]:
+            done.result(timeout=10)
+
+
+def _send_at_one_moment(body):
+    return lambda: ccm_spool.enqueue("demo", "tester", body)
+
+
+def _waiting():
+    pdir = Path(ccm_spool.SPOOL_ROOT) / "demo"
+    return sorted(f.read_text() for f in pdir.glob("*.msg"))
+
+
+@pytest.fixture
+def slow_naming(on, monkeypatch):
+    """Time stands still, and others have time to act between the
+    choice of a name and its use."""
+    monkeypatch.setattr(ccm_spool.time, "time", lambda: 1000.0)
+    choose = ccm_spool._unused_path
+
+    def unused(*args):
+        chosen = choose(*args)
+        threading.Event().wait(0.1)
+        return chosen
+    monkeypatch.setattr(ccm_spool, "_unused_path", unused)
+
+
+def test_sends_at_one_moment_all_wait(slow_naming):
+    _together(*map(_send_at_one_moment, "abc"))
+    assert _waiting() == ["a", "b", "c"]
+
+
+def test_a_send_replaces_no_message_on_its_way_back(slow_naming):
+    """The message cut off takes the next free name, which is also the
+    first one free for the new message."""
+    ccm_spool.enqueue("demo", "tester", "waiting")
+    pdir = Path(ccm_spool.SPOOL_ROOT) / "demo"
+    (message,) = pdir.glob("*.msg")
+    Path(f"{message}.delivering").write_text("cut off")
+    _together(lambda: ccm_spool._requeue_interrupted(str(pdir)),
+              _send_at_one_moment("new"))
+    assert _waiting() == ["cut off", "new", "waiting"]
+
+
+@pytest.mark.parametrize("back", ["interrupted", "not deliverable"])
+def test_a_send_sees_a_message_that_returns_to_its_name(on, monkeypatch, back):
+    """It returns after the send found that name free among the
+    waiting and before it looked among the claimed."""
+    monkeypatch.setattr(ccm_spool.time, "time", lambda: 1000.0)
+    ccm_spool.enqueue("demo", "tester", "claimed")
+    pdir = Path(ccm_spool.SPOOL_ROOT) / "demo"
+    (message,) = pdir.glob("*.msg")
+    looked, returned, claimed = (threading.Event() for _ in range(3))
+    taken = ccm_spool._taken
+
+    def look(path):
+        found = taken(path)
+        if (path == str(message) and not found and not looked.is_set()
+                and threading.current_thread() is not main):
+            looked.set()
+            returned.wait(0.3)
+        return found
+
+    def no_pane(*args):
+        claimed.set()
+        assert looked.wait(5)
+        return None, "busy"
+
+    main = threading.current_thread()
+    monkeypatch.setattr(ccm_spool, "_taken", look)
+    monkeypatch.setattr(ccm_spool, "_deliverable_pane", no_pane)
+    if back == "interrupted":
+        message.rename(f"{message}.delivering")
+        claimed.set()
+    with ThreadPoolExecutor(1) as pool:
+        def send():
+            assert claimed.wait(5)
+            ccm_spool.enqueue("demo", "tester", "new")
+        sent = pool.submit(send)
+        if back == "interrupted":
+            assert looked.wait(5)
+            ccm_spool._requeue_interrupted(str(pdir))
+        else:
+            ccm_spool._deliver(SimpleNamespace(window_id="@1"), str(pdir), [message.name])
+        returned.set()
+        sent.result(timeout=10)
+    assert _waiting() == ["claimed", "new"]
+
+
+@pytest.fixture
+def one_waiting(on, monkeypatch):
+    """One message, and a delivery that finds no pane for it."""
+    monkeypatch.setattr(ccm_spool, "_NAMING_WAIT_SEC", 0.05)
+    monkeypatch.setattr(ccm_spool, "_deliverable_pane", lambda *a: (None, "busy"))
+    ccm_spool.enqueue("demo", "tester", "one body")
+    pdir = Path(ccm_spool.SPOOL_ROOT) / "demo"
+    (message,) = pdir.glob("*.msg")
+    return pdir, message
+
+
+def test_a_delivery_without_the_naming_lock_claims_nothing(one_waiting):
+    pdir, message = one_waiting
+    with ccm_spool._naming(str(pdir)):
+        assert not ccm_spool._deliver(SimpleNamespace(window_id="@1"), str(pdir), [message.name])
+        with pytest.raises(OSError):
+            ccm_spool.enqueue("demo", "tester", "another body")
+    assert _waiting() == ["one body"]
+    assert not list(pdir.glob("*.delivering"))
+
+
+def test_a_message_that_cannot_be_put_back_is_still_listed(
+        one_waiting, monkeypatch, capsys):
+    pdir, message = one_waiting
+    naming, calls = ccm_spool._naming, []
+
+    def once(directory):
+        calls.append(directory)
+        if len(calls) > 1:
+            raise PermissionError(directory)
+        return naming(directory)
+    with monkeypatch.context() as m:
+        m.setattr(ccm_spool, "_naming", once)
+        assert not ccm_spool._deliver(SimpleNamespace(window_id="@1"), str(pdir), [message.name])
+        ccm_spool.reconcile_spools([])
+        assert _waiting() == []
+        assert ccm_spool.pending_counts() == {"demo": 1}
+        ccm_spool.cmd_spool(["list"])
+        assert "(claimed for delivery" in capsys.readouterr().out
+    ccm_spool.reconcile_spools([])
+    assert _waiting() == ["one body"]
+
+
+def test_a_pass_waits_for_a_held_lock_once(on, monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr(ccm_spool.time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(ccm_spool.time, "sleep",
+                        lambda s: clock.__setitem__(0, clock[0] + s))
+    held = []
+    for name in ("first", "second", "third"):
+        ccm_spool.enqueue(name, "tester", "body")
+        pdir = Path(ccm_spool.SPOOL_ROOT) / name
+        (message,) = pdir.glob("*.msg")
+        message.rename(f"{message}.delivering")
+        held.append(ccm_spool._naming(str(pdir)))
+    for lock in held:
+        lock.__enter__()
+    for _ in range(2):  # each pass has its own wait
+        before = clock[0]
+        ccm_spool.reconcile_spools([])
+        assert 2 <= clock[0] - before < 3
+    for lock in held:
+        lock.__exit__(None, None, None)
+    before = clock[0]
+    with ccm_spool._naming(str(pdir)), pytest.raises(OSError):
+        ccm_spool.enqueue("third", "tester", "another")
+    assert 2 <= clock[0] - before < 3  # a send outside a pass
+
+
+@pytest.fixture
+def told_late(on, monkeypatch):
+    """Two messages older than the limit, one sent by a project, and
+    the pass that looks at them."""
+    monkeypatch.setattr(ccm_spool, "_NAMING_WAIT_SEC", 0)
+    monkeypatch.setattr(ccm_spool, "_aged", lambda queued, now, spans: now - queued)
+    monkeypatch.setattr(ccm_spool.ccm_notify, "notify", lambda *a: None)
+    clock = [time.time()]
+    monkeypatch.setattr(ccm_spool.time, "time", lambda: clock[0])
+    for sender in ("source", "stranger"):
+        ccm_spool.enqueue("demo", sender, "body")
+    source = Path(ccm_spool.SPOOL_ROOT) / "source"
+    source.mkdir()
+    clock[0] += ccm_spool.SPOOL_TTL_SEC + 1
+    projects = [SimpleNamespace(name=n, state="BUSY", raw_state="BUSY",
+                                window_id="@1", detect_failed=False)
+                for n in ("demo", "source")]
+    return SimpleNamespace(
+        source=source, clock=clock,
+        run=lambda: ccm_spool.reconcile_spools(projects))
+
+
+def test_a_message_expires_once_its_sender_can_be_told(told_late):
+    with ccm_spool._naming(str(told_late.source)):
+        for _ in range(2):
+            told_late.run()
+        assert ccm_spool.expired_counts() == {"demo": 1}  # the stranger's
+        assert ccm_spool.pending_counts() == {"demo": 1}
+    for _ in range(3):
+        told_late.run()
+    (notice,) = told_late.source.glob("*.msg")
+    assert "Your message to demo" in notice.read_text()
+    assert ccm_spool.expired_counts() == {"demo": 2}
+
+
+def test_a_message_past_its_age_limit_waits_for_no_sender(told_late):
+    told_late.clock[0] += ccm_spool.SPOOL_MAX_AGE_SEC
+    with ccm_spool._naming(str(told_late.source)):
+        told_late.run()
+        assert ccm_spool.expired_counts() == {"demo": 2}
+        assert ccm_spool.pending_counts() == {}
+
+
+def test_a_message_is_queued_without_its_pause_record(on, monkeypatch):
+    monkeypatch.setattr(ccm_spool, "_start_pauses", Mock(side_effect=OSError))
+    ccm_spool.enqueue("demo", "tester", "x")
+    assert ccm_spool.pending_counts() == {"demo": 1}
+
+
+def test_records_that_cannot_be_listed_are_reported(on, monkeypatch, capsys):
+    ccm_spool.enqueue("demo", "tester", "x")
+    pdir = Path(ccm_spool.SPOOL_ROOT) / "demo"
+    (message,) = pdir.glob("*.msg")
+    (pdir / "held").mkdir()
+    message.rename(pdir / "held" / message.name)
+    listdir = os.listdir
+
+    def refuse(path="."):
+        if str(path) == str(pdir / "held"):
+            raise PermissionError(path)
+        return listdir(path)
+    monkeypatch.setattr(os, "listdir", refuse)
+    assert ccm_spool.unreadable_records() == [("demo", str(pdir / "held"))]
+    ccm_spool.cmd_spool(["list"])
+    out = capsys.readouterr().out
+    assert "demo: records cannot be read" in out
+    assert "No queued messages" not in out
 
 
 # ─── which socket ───
