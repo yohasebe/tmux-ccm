@@ -1,5 +1,6 @@
 """Synthetic Codex hooks: no real model, settings, tmux or spool."""
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -50,7 +51,7 @@ def world(tmp_path, monkeypatch):
         if args[0] == 'list-windows':
             return state['windows']
         if args[0] == 'display-message':
-            return 'server-example:1:socket-example'
+            return 'server-example:1:/sockets/a'
         if args[0] == 'show-options':
             return state['options'].get(args[-1], '')
         if args[0] == 'set-option':
@@ -103,6 +104,103 @@ def test_synthetic_approval_and_interrupt_sequences(world):
     assert records()[0]['excerpt'] == 'The example is complete.'
     assert len(world['desktop']) == 2
     assert notices.BINDING in world['options']
+
+
+@pytest.mark.parametrize('suffix', ['', '.delivering'])
+def test_a_notice_waits_out_the_pass_that_delivers_a_message(world, monkeypatch, suffix):
+    monkeypatch.setattr(ccm_send, 'pane_in_window', lambda *a: True)
+    world['emit'](last_assistant_message='done')
+    ccm_spool.enqueue('demo', 'tester', 'hello')
+    pdir = Path(ccm_spool.SPOOL_ROOT) / 'demo'
+    (message,) = [p for p in pdir.glob('*.msg')]
+    message.rename(f'{message}{suffix}')
+    ccm_spool.reconcile_spools([SimpleNamespace(
+        name='demo', state='IDLE', win_target='0:1', window_id='@1', window_ref='@1',
+        dir=str(world['directory']), cached_session_id='', detect_failed=False)])
+    assert len(world['bodies']) == 1
+    assert 'hello' in world['bodies'][0]
+
+
+def _refuse_once(monkeypatch, call, matches):
+    """The first `os.<call>` on a matching path fails."""
+    real, left = getattr(os, call), [1]
+
+    def refuse(path, *args, **kwargs):
+        if left and matches(str(path)):
+            left.pop()
+            raise OSError(5, 'unreadable', str(path))
+        return real(path, *args, **kwargs)
+    monkeypatch.setattr(os, call, refuse)
+    return left
+
+
+def _pass(world):
+    ccm_spool.reconcile_spools([SimpleNamespace(
+        name='demo', state='IDLE', win_target='0:1', window_id='@1', window_ref='@1',
+        dir=str(world['directory']), cached_session_id='', detect_failed=False)],
+        registry=lambda: {'demo': {'@1'}})
+
+
+@pytest.mark.parametrize('unreadable', [None, '.msg', '.msg.delivering'])
+def test_two_messages_of_one_name_are_each_typed_once(world, monkeypatch, unreadable):
+    monkeypatch.setattr(ccm_send, 'pane_in_window', lambda *a: True)
+    monkeypatch.setattr(ccm_send, 'composer_capacity', lambda pane: (80, 40))
+    ccm_spool.enqueue('demo', 'tester', 'first body')
+    (message,) = (Path(ccm_spool.SPOOL_ROOT) / 'demo').glob('*.msg')
+    message.rename(f'{message}.delivering')
+    message.write_text('second body')
+    if unreadable:
+        left = _refuse_once(monkeypatch, 'lstat', lambda p: p == f"{str(message)[:-4]}{unreadable}")
+    for _ in range(3):
+        _pass(world)
+    if unreadable:
+        assert not left
+    typed = '\n'.join(world['bodies'])
+    assert typed.count('first body') == 1
+    assert typed.count('second body') == 1
+    assert ccm_spool.pending_counts() == {}
+
+
+@pytest.mark.parametrize('call', ['listdir', 'stat'])
+def test_a_message_whose_age_was_not_judged_is_not_typed(world, monkeypatch, call):
+    monkeypatch.setattr(ccm_notify, 'notify', lambda *a: None)
+    monkeypatch.setattr(ccm_send, 'pane_in_window', lambda *a: True)
+    ccm_spool.enqueue('demo', 'tester', 'late body')
+    (late,) = (Path(ccm_spool.SPOOL_ROOT) / 'demo').glob('*.msg')
+    world['now'] += ccm_spool.SPOOL_MAX_AGE_SEC + 500
+    ccm_spool.enqueue('demo', 'tester', 'new body')
+    judge = ccm_spool._expire_and_prune
+
+    def judge_with_a_failure(*args):
+        with monkeypatch.context() as m:
+            left = _refuse_once(m, call, lambda p: p == str(late if call == 'stat' else late.parent))
+            found = judge(*args)
+        assert not left
+        return found
+    monkeypatch.setattr(ccm_spool, '_expire_and_prune', judge_with_a_failure)
+    _pass(world)
+    assert 'late body' not in '\n'.join(world['bodies'])
+    monkeypatch.setattr(ccm_spool, '_expire_and_prune', judge)
+    _pass(world)
+    typed = '\n'.join(world['bodies'])
+    assert 'late body' not in typed
+    assert typed.count('new body') == 1
+
+
+def test_a_notice_is_kept_for_the_server_it_came_from(world, monkeypatch):
+    world['emit'](last_assistant_message='done')
+    assert len(records()) == 1
+    monkeypatch.setattr(ccm_core, 'tmux_socket', lambda: '/sockets/b')
+    before = records()
+    notices.reconcile([SimpleNamespace(name='demo', state='IDLE')], set())
+    assert records() == before
+    assert world['bodies'] == []
+
+
+def test_a_window_found_in_another_server_than_the_queues_is_not_recorded(world, monkeypatch):
+    monkeypatch.setattr(ccm_core, 'tmux_socket', lambda: '/sockets/b')
+    world['emit'](last_assistant_message='done')
+    assert not Path(ccm_spool.SPOOL_ROOT).exists()
 
 
 @pytest.mark.parametrize('windows', ['', '@1\tdemo\t{cwd}\n@2\tother\t{cwd}', None])
@@ -1079,7 +1177,7 @@ def test_late_event_of_a_closed_turn_does_not_reopen_it(world):
 
 
 def test_pane_activity_reports_each_state(world):
-    server = 'server-example:1:socket-example'
+    server = 'server-example:1:/sockets/a'
     world['emit']('UserPromptSubmit')
     process = _state_file()['binding']['process']
     assert process
@@ -1096,7 +1194,7 @@ def test_pane_activity_ignores_another_server(world):
 
 
 def test_pane_activity_forgets_an_old_open_turn(world):
-    server = 'server-example:1:socket-example'
+    server = 'server-example:1:/sockets/a'
     world['emit']('UserPromptSubmit')
     later = world['now'] + notices.HOOK_ACTIVITY_MAX_AGE + 1
     assert notices.pane_activity(server, now=later)['%2'][0] is None
@@ -1105,7 +1203,7 @@ def test_pane_activity_forgets_an_old_open_turn(world):
 
 
 def test_pane_activity_takes_the_newest_record_for_a_pane(world, tmp_path):
-    server = 'server-example:1:socket-example'
+    server = 'server-example:1:/sockets/a'
     world['emit']('UserPromptSubmit')
     older = {'binding': {'server': server, 'source': '%2'},
              'received': world['now'] - 10, 'waits': {'k': {}}}

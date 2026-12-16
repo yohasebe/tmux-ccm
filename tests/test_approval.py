@@ -832,10 +832,11 @@ class TestSpoolSettledThisPass:
         real_expire = spool._expire_and_prune
 
         def expire_then_enqueue(pdir, now, senders):
-            real_expire(pdir, now, senders)
+            fresh = real_expire(pdir, now, senders)
             if not reads:
                 reads.append(1)
                 spool.enqueue("dup", "tester", "hello")
+            return fresh
         monkeypatch.setattr(spool, "_expire_and_prune", expire_then_enqueue)
         registry_calls = []
 

@@ -1143,10 +1143,18 @@ def cmd_doctor(verbose=False):
 
     spool = ccm_spool.spool_summary()
     summary = ccm_presentation.record_summary(spool)
+    try:
+        elsewhere = ccm_spool.queued_elsewhere()
+    except OSError as exc:
+        elsewhere = 0
+        summary = None
+        row(WARN, "spool", f"the queues of this tmux server cannot be found: {exc}")
     if summary:
         row(WARN, "spool", summary + " — review: `ccm spool list`; dashboard: `u`")
-    else:
+    elif summary is not None:
         row(OK, "spool", "no queued messages")
+    if elsewhere:
+        row(OK, "spool", f"{elsewhere} message(s) wait in the queues of another tmux server")
 
     section("Snapshots")
     for warning, detail in ccm_snapshot.snapshot_diagnostics():

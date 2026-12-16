@@ -106,6 +106,10 @@ class TestInjectStatusSmoke:
     NameError-class bug. This smoke test invokes the function with
     every external stubbed and asserts no exception escapes."""
 
+    @pytest.fixture(autouse=True)
+    def no_settings_read(self, monkeypatch):
+        monkeypatch.setattr(ccm_core, "prefetch_global_options", lambda names: None)
+
     def test_inject_status_runs_without_nameerror(self, tmp_path, monkeypatch):
         import inject_status
 
@@ -169,6 +173,37 @@ class TestInjectStatusSmoke:
             patch.stopall()
 
         impl.assert_not_called()
+
+    def test_a_full_pass_waits_for_another_to_end(self, monkeypatch, tmp_path):
+        import inject_status
+
+        monkeypatch.setattr(inject_status, "CCM_TMP_DIR", str(tmp_path))
+        held = inject_status.acquire_lockfile()
+        assert inject_status.acquire_lockfile() is None
+        monkeypatch.setattr(inject_status.time, "sleep", lambda s: held.close())
+        taken = inject_status.acquire_lockfile(wait=2)
+        assert taken is not None
+        taken.close()
+
+        order = []
+        monkeypatch.setattr(inject_status, "acquire_lockfile",
+                            lambda wait=0: order.append("lock") or open(os.devnull))
+        monkeypatch.setattr(ccm_core, "prefetch_global_options",
+                            lambda names: order.append("settings"))
+        monkeypatch.setattr(inject_status, "_inject_status_impl",
+                            lambda force_fast: order.append("pass"))
+        inject_status.inject_status()
+        assert order == ["lock", "settings", "pass"]
+
+        waits = []
+        monkeypatch.setattr(inject_status, "acquire_lockfile",
+                            lambda wait=0: waits.append(wait))
+        monkeypatch.setattr(inject_status, "_inject_status_impl", lambda force_fast: None)
+        monkeypatch.setattr(inject_status, "tmux_cmd", lambda *a: "")
+        inject_status.inject_status()
+        inject_status.inject_status(force_fast=True)
+        assert waits[0] > 0
+        assert waits[1] == 0
 
 
 class TestDashboardRefreshLoopSmoke:

@@ -88,15 +88,24 @@ def strip_tmux_formats(s):
     return ''.join(result)
 
 
-def acquire_lockfile():
-    """Prevent concurrent inject-status execution using flock."""
+def acquire_lockfile(wait=0.0):
+    """Prevent concurrent inject-status execution using flock. None when
+    another instance still holds it after `wait` seconds."""
     lockfile = os.path.join(CCM_TMP_DIR, "inject.lock")
     if not ccm_core.secure_tmp_root(CCM_TMP_DIR):
         sys.exit(0)
 
     fd = open(lockfile, "w", encoding="utf-8")
     try:
-        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        deadline = time.monotonic() + wait
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise
+                time.sleep(0.05)
         # The pid note is diagnostic only (lets a human inspect who
         # holds the lock); a write failure (disk full, …) must not
         # leak the fd — without the close the flock would stay held
@@ -521,7 +530,10 @@ def inject_status(force_fast=False):
     is current, the per-project states are already known, and a full
     detection here would add lag to a switch that should feel
     instant. The next regular poll tick re-detects."""
-    lock_fd = acquire_lockfile()
+    # A full pass has used up its turn (the gate in ccm_reconcile_gate.sh),
+    # so it waits a little for another to end: two tmux servers in step
+    # would otherwise leave one without any pass.
+    lock_fd = acquire_lockfile(wait=0 if force_fast else 2)
     if lock_fd is None and not force_fast:
         # The periodic (full-detection) path must not double-run: two
         # detections racing both write @ccm_prev_state and flicker the
@@ -534,6 +546,8 @@ def inject_status(force_fast=False):
     # the focus refresh, leaving the highlight stalled until the next
     # tick.
     try:
+        # Read once the wait is over, so a setting changed meanwhile counts.
+        ccm_core.prefetch_global_options(PASS_OPTIONS)
         _inject_status_impl(force_fast=force_fast)
         if force_fast:
             # The focus-refresh path sets the mode-1/2 status options
@@ -705,9 +719,13 @@ def _inject_status_impl(force_fast=False):
         # full pass, under the flock). Must run BEFORE
         # auto-exit: a session with a pending message is about to be
         # used, and delivering it flips the session to BUSY, which
-        # auto-exit then leaves alone.
-        ccm_spool.reconcile_spools(
-            projects, registry=ccm_spool.registered_windows)
+        # auto-exit then leaves alone, as it does one whose message
+        # could not be delivered.
+        try:
+            ccm_spool.reconcile_spools(
+                projects, registry=ccm_spool.registered_windows)
+        except Exception:
+            ccm_core.log_caught_exception("spool-reconcile")
 
         # Auto-exit idle sessions
         auto_exit_idle(projects)
@@ -1143,8 +1161,6 @@ if __name__ == "__main__":
         # `--fast` forces the cached-state render (focus-refresh on
         # window switch); the default path runs full detection.
         import sys as _sys
-        import ccm_core as _core
-        _core.prefetch_global_options(PASS_OPTIONS)
         inject_status(force_fast="--fast" in _sys.argv[1:])
     except Exception:
         # Never crash — tmux will retry. But log so the next

@@ -197,14 +197,14 @@ def _option(win, name):
 def _pdir(project):
     if not project or project in ('.', '..') or os.path.basename(project) != project:
         raise ValueError('invalid project name')
-    path = Path(ccm_spool.SPOOL_ROOT) / project
+    path = Path(ccm_spool.root()) / project
     if path.is_symlink():
         raise ValueError('linked spool directory')
     return path
 
 
 def _state_path(server, win):
-    return Path(ccm_spool.SPOOL_ROOT) / '.sidekick' / (_key([server, win]) + '.json')
+    return Path(ccm_spool.root()) / '.sidekick' / (_key([server, win]) + '.json')
 
 
 def _process_identity(pids):
@@ -391,13 +391,13 @@ def _defer(payload, context):
     inputs = payload.get('tool_input')
     inputs = inputs if isinstance(inputs, dict) else {}
     kept['tool_input'] = {'description': clean(inputs.get('description') or inputs.get('command') or inputs.get('file_path'), 160)}
-    path = Path(ccm_spool.SPOOL_ROOT) / '.sidekick' / 'inbox' / f'{time.time_ns():020d}-{uuid.uuid4().hex}.json'
+    path = Path(ccm_spool.root()) / '.sidekick' / 'inbox' / f'{time.time_ns():020d}-{uuid.uuid4().hex}.json'
     _write(path, {'payload': kept, 'excerpt': excerpt, 'context': context, 'signature': _signature(payload),
                   'received': time.time()})
 
 
 def _drain_inbox():
-    inbox = Path(ccm_spool.SPOOL_ROOT) / '.sidekick' / 'inbox'
+    inbox = Path(ccm_spool.root()) / '.sidekick' / 'inbox'
     for path in sorted(inbox.glob('*.json')):
         event = _read(path)
         if not event or not all(k in event for k in ('payload', 'context', 'signature', 'received')):
@@ -427,9 +427,11 @@ def receive(payload, *, expected=None, signature=None, replay=False, received=No
     context = _context(payload['cwd'])
     if not context or (expected is not None and context != expected):
         return True
+    if context['server'].split(':', 2)[-1] != ccm_core.tmux_socket():
+        return True  # the window was found in one server, the queues are another's
     pdir = _pdir(context['project'])
     pdir.mkdir(parents=True, exist_ok=True)
-    inbox = Path(ccm_spool.SPOOL_ROOT) / '.sidekick' / 'inbox'
+    inbox = Path(ccm_spool.root()) / '.sidekick' / 'inbox'
     if not replay and any(inbox.glob('*.json')):
         _defer(payload, context)
         return True
@@ -599,7 +601,7 @@ def reconcile(projects, regular_pending):
     """Same driver and locks as ordinary spool; ordinary messages win each pass."""
     _drain_inbox()
     now = time.time()
-    states = _expire_states([(p, _read(p, {})) for p in (Path(ccm_spool.SPOOL_ROOT) / '.sidekick').glob('*.json')], now)
+    states = _expire_states([(p, _read(p, {})) for p in (Path(ccm_spool.root()) / '.sidekick').glob('*.json')], now)
     for project, directory in ccm_spool._iter_project_dirs():
         if project.startswith('.'):
             continue
@@ -710,8 +712,8 @@ def pane_activity(server, now=None, strict=False):
     instead of reading as no record."""
     now = time.time() if now is None else now
     newest = {}
-    directory = Path(ccm_spool.SPOOL_ROOT) / '.sidekick'
     try:
+        directory = Path(ccm_spool.root()) / '.sidekick'
         names = sorted(os.listdir(directory))
     except FileNotFoundError:
         names = []
@@ -813,12 +815,18 @@ def record_action(action, kind, msg_id, project, yes):
 
 
 def _disabled_path():
+    # One switch for every tmux server: the Codex hooks are one file.
     return Path(ccm_spool.SPOOL_ROOT) / '.sidekick' / 'disabled'
 
 
 def _withdraw():
     _write(_disabled_path(), {'disabled': True})
-    for project, directory in ccm_spool._iter_project_dirs():
+    for root in ccm_spool.all_roots():
+        _withdraw_in(root)
+
+
+def _withdraw_in(root):
+    for project, directory in ccm_spool._iter_project_dirs(within=root):
         if project.startswith('.') or not ccm_spool._acquire_lock(directory):
             continue
         try:
@@ -826,7 +834,7 @@ def _withdraw():
                 if record['status'] == 'pending':
                     record['status'] = 'cancelled'
                     _write(path, record)
-            for path in _disabled_path().parent.glob('*.json'):
+            for path in (Path(root) / '.sidekick').glob('*.json'):
                 state = _read(path, {})
                 if state.get('binding', {}).get('project') == project:
                     state['waits'] = {}
@@ -925,7 +933,7 @@ def doctor_rows(projects):
                      'Codex hooks: ' + status + '; registration does not prove trust' + action))
     states = []
     try:
-        for path in (Path(ccm_spool.SPOOL_ROOT) / '.sidekick').glob('*.json'):
+        for path in (Path(ccm_spool.root()) / '.sidekick').glob('*.json'):
             state = _read(path)
             if (state is None or not isinstance(state.get('binding', {}), dict)
                     or not isinstance(state.get('received', 0), (int, float))):

@@ -199,6 +199,31 @@ def tmux_cmd(*args, timeout=5, strip=True):
         return ""
 
 
+_socket_seen = None
+
+
+#: The socket of plain `tmux`, with no `-L`, `-S` or TMUX_TMPDIR.
+DEFAULT_SOCKET = os.path.join(os.path.realpath("/tmp"), f"tmux-{os.getuid()}", "default")
+
+
+def tmux_socket():
+    """The socket path of the tmux server commands here talk to, None
+    when there is none. tmux takes it from $TMUX, so that is read first;
+    outside tmux the server on the default socket is asked, once."""
+    global _socket_seen
+    inside = os.environ.get("TMUX", "").rsplit(",", 2)[0]
+    if inside:
+        return inside
+    if _socket_seen is None:
+        _socket_seen = tmux_query("display-message", "-p", "#{socket_path}") or None
+    return _socket_seen
+
+
+def socket_tag(socket_path):
+    """A short file name part standing for a tmux socket."""
+    return hashlib.md5(socket_path.encode()).hexdigest()[:12]
+
+
 def tmux_query(*args, timeout=5, errors=None):
     """Like `tmux_cmd`, but a failure is None rather than "".
 

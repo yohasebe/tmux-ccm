@@ -646,7 +646,10 @@ def _queue_message(project_name, message, reason):
     so — never a silent exit 0, since "queued" and "delivered" are
     different facts and the sender planned around one of them."""
     sender = _sender_label()
-    msg_id, n = ccm_spool.enqueue(project_name, sender, message)
+    try:
+        msg_id, n = ccm_spool.enqueue(project_name, sender, message)
+    except OSError as exc:
+        ccm_core.ccm_die(f"Not queued for {project_name}: {exc}")
     ttl_min = max(1, ccm_spool.SPOOL_TTL_SEC // 60)
     ccm_core.ccm_info(
         f"Queued for {project_name} ({reason}; {n} pending, "

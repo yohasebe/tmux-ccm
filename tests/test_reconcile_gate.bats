@@ -41,6 +41,19 @@ teardown() {
     [ "$status" -eq 0 ]
 }
 
+@test "reconcile: a pass of one server does not use up another's turn" {
+    export CCM_RECONCILE_INTERVAL=60
+    local sock many=%%%%%%%%%%
+    many="$many$many$many$many$many$many$many$many"
+    for sock in "/$many/a" "/$many/b" "/a/$many" "/b/$many" /sockets/a /sockets/b /sockets/x,a /sockets/x,b /sockets/y/z /sockets/y%z /sockets/y%sz; do
+        export TMUX="$sock,1,0"
+        run _ccm_should_reconcile
+        [ "$status" -eq 0 ]
+        run _ccm_should_reconcile
+        [ "$status" -eq 1 ]
+    done
+}
+
 @test "reconcile: a restarted server forces a run inside the interval" {
     # The stamp outlives the tmux server that wrote it ($TMPDIR is not
     # cleared on restart), so without this check a fresh server would

@@ -8,6 +8,11 @@ delivers it once the target is genuinely ready. No daemon, no LLM
 broker — the mechanism is a directory, a rename, and the detection
 ccm already runs.
 
+A queue names a project, and projects of two tmux servers can share a
+name, so each server has its own queues (`root`): `spool/` on tmux's
+default socket, `spool-<tag>/` on any other. A server restarted on its
+socket goes on with its queues.
+
 Layout per project (`<project>` is the registered project name):
 
     <project>/<ms>-<sender>.msg     pending, sorted oldest-first
@@ -133,8 +138,40 @@ _SPOOL_USAGE = (
 )
 
 
+def root():
+    """The directory of this tmux server's queues. The socket alone
+    decides it, so every command and every restart finds the same one.
+    Raises OSError when the server cannot be told: another server's
+    queue must not be read or changed as this one's."""
+    socket_path = ccm_core.tmux_socket()
+    if socket_path is None:
+        raise OSError("the tmux server could not be identified")
+    if socket_path == ccm_core.DEFAULT_SOCKET:
+        return SPOOL_ROOT
+    return f"{SPOOL_ROOT}-{ccm_core.socket_tag(socket_path)}"
+
+
+def all_roots():
+    """The queue directories of every tmux server."""
+    parent, base = os.path.split(SPOOL_ROOT)
+    try:
+        names = os.listdir(parent)
+    except OSError:
+        return []
+    return [os.path.join(parent, n) for n in sorted(names)
+            if (n == base or re.fullmatch(re.escape(base) + r"-[0-9a-f]{12}", n))
+            and os.path.isdir(os.path.join(parent, n))]
+
+
+def queued_elsewhere():
+    """How many messages wait in the queues of other tmux servers."""
+    here = root()
+    return sum(len(_pending(pdir)) for other in all_roots() if other != here
+               for _name, pdir in _iter_project_dirs(within=other))
+
+
 def _project_dir(name):
-    return os.path.join(SPOOL_ROOT, name)
+    return os.path.join(root(), name)
 
 
 def _safe_component(s):
@@ -158,8 +195,8 @@ def _pending(pdir):
     """Pending message filenames in `pdir`, oldest first.
 
     `.delivering` (claimed) and `.tmp` (mid-write) names are excluded;
-    a claimed message belongs to the pass that claimed it, even if
-    that pass died (the lock staleness check recovers the project).
+    a claimed message belongs to the pass that claimed it
+    (`_requeue_interrupted` once that pass died).
     """
     try:
         names = os.listdir(pdir)
@@ -169,6 +206,39 @@ def _pending(pdir):
         n for n in names
         if n.endswith(".msg") and os.path.isfile(os.path.join(pdir, n))
     )
+
+
+def may_have_waiting(name):
+    """Whether a message may still wait for project `name`: one is
+    there, claimed or not, or the queue cannot be read."""
+    try:
+        names = os.listdir(_project_dir(name))
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    return any(n.endswith((".msg", ".msg.delivering")) for n in names)
+
+
+def _taken(path):
+    """Whether something is at `path`. Raises when that cannot be told,
+    unlike os.path.exists: the caller is about to put a message there."""
+    try:
+        os.lstat(path)
+        return True
+    except FileNotFoundError:
+        return False
+
+
+def _unused_path(pdir, ms, label):
+    """`(ms, path)` of a new message queued at `ms` by the sender
+    `label`, moved on by a millisecond while another message has the
+    name: order and the time shown do not change at this granularity."""
+    while True:
+        path = os.path.join(pdir, f"{ms}-{label}.msg")
+        if not (_taken(path) or _taken(path + ".delivering")):
+            return ms, path
+        ms += 1
 
 
 def enqueue(project, sender, body):
@@ -186,14 +256,7 @@ def enqueue(project, sender, body):
     body = ccm_send.clean_message(body)
     pdir = _project_dir(project)
     os.makedirs(pdir, exist_ok=True)
-    ms = int(time.time() * 1000)
-    path = os.path.join(pdir, f"{ms}-{_safe_component(sender)}.msg")
-    while os.path.exists(path):
-        # Same-millisecond resend from the same sender: nudge the key
-        # rather than overwrite. Ordering and the queued-at display
-        # are unaffected at this granularity.
-        ms += 1
-        path = os.path.join(pdir, f"{ms}-{_safe_component(sender)}.msg")
+    ms, path = _unused_path(pdir, int(time.time() * 1000), _safe_component(sender))
     tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         f.write(body)
@@ -206,13 +269,14 @@ def pending_counts():
     """`{project: n_pending}` for projects with a non-empty queue."""
     counts = {}
     try:
-        entries = os.listdir(SPOOL_ROOT)
+        here = root()
+        entries = os.listdir(here)
     except OSError:
         return counts
     for entry in entries:
         if entry.endswith(".lock"):
             continue
-        pdir = os.path.join(SPOOL_ROOT, entry)
+        pdir = os.path.join(here, entry)
         if os.path.isdir(pdir):
             n = len(_pending(pdir))
             if n:
@@ -248,13 +312,14 @@ def _subdir_counts(sub):
     """`{project: n}` for the messages each project keeps in `sub`."""
     counts = {}
     try:
-        entries = os.listdir(SPOOL_ROOT)
+        here = root()
+        entries = os.listdir(here)
     except OSError:
         return counts
     for entry in entries:
         if entry.endswith(".lock"):
             continue
-        n = len(_in_subdir(os.path.join(SPOOL_ROOT, entry), sub))
+        n = len(_in_subdir(os.path.join(here, entry), sub))
         if n:
             counts[entry] = n
     return counts
@@ -363,11 +428,11 @@ def _hand_back(pdir, name, sender, queued, known):
         return
     path = os.path.abspath(os.path.join(pdir, "expired", name))
     q = time.strftime("%H:%M", time.localtime(queued))
-    body = (f"Your message to {target}, queued at {q}, was never delivered: "
-            f"{target} could not take it before it expired. Nothing was typed "
-            f"into {target}.\n\n"
+    body = (f"Your message to {target}, queued at {q}, expired before "
+            f"its delivery to {target} could be confirmed.\n\n"
             f"Read it: {shlex.join(['cat', '--', path])}\n"
-            f"If it is still needed, send it again: "
+            f"If it is still needed, check {target} for it first "
+            f"({shlex.join(['ccm', 'capture', target])}), then send it again: "
             f"{shlex.join(['ccm', 'send', '--file', path, '--', target])}")
     notice, _ = enqueue(project, SYSTEM_SENDER, body)
     with open(path + HANDBACK, "w", encoding="utf-8") as f:
@@ -396,7 +461,7 @@ def _settle_handbacks(pdir):
                     or os.path.basename(notice) != notice):
                 os.unlink(note)
                 continue
-            if os.path.exists(os.path.join(SPOOL_ROOT, project, "delivered", notice)):
+            if os.path.exists(os.path.join(os.path.dirname(pdir), project, "delivered", notice)):
                 os.rename(note, record + HANDED_BACK)
         except (OSError, ValueError, KeyError, TypeError):
             continue
@@ -405,17 +470,22 @@ def _settle_handbacks(pdir):
 def _expire_and_prune(pdir, now, known=None):
     """Move stale pending messages to expired/, hand them back to a
     sender `known` maps to its project (`_sender_projects`), and trim
-    evidence."""
+    evidence. Returns the names found fit to deliver; the pass delivers
+    no other, be it stale and not moved or not read here at all."""
     known = known or {}
+    fresh = set()
     edir = os.path.join(pdir, "expired")
     _last, spans = _read_pauses(pdir)
     for name in _pending(pdir):
         parsed = _parse_msg_name(name)
         if parsed is None:
+            fresh.add(name)  # it has no age
             continue
         queued, _sender = parsed
-        if (_aged(queued, now, spans) > SPOOL_TTL_SEC
+        if not (_aged(queued, now, spans) > SPOOL_TTL_SEC
                 or now - queued > SPOOL_MAX_AGE_SEC):
+            fresh.add(name)
+        else:
             os.makedirs(edir, exist_ok=True)
             try:
                 os.rename(os.path.join(pdir, name),
@@ -449,6 +519,7 @@ def _expire_and_prune(pdir, now, known=None):
                     os.unlink(path)
             except OSError:
                 pass
+    return fresh
 
 
 # ─── per-project delivery lock ───
@@ -479,6 +550,28 @@ def _release_lock(pdir):
         os.rmdir(pdir + ".lock")
     except OSError:
         pass
+
+
+def _requeue_interrupted(pdir):
+    """Put back what a pass that died had claimed: whoever holds the
+    lock is the only one delivering, so a claim found then is nobody's."""
+    if not any(n.endswith(".msg.delivering") for n in os.listdir(pdir)):
+        return
+    if not _acquire_lock(pdir):
+        return
+    try:
+        for name in os.listdir(pdir):
+            if name.endswith(".msg.delivering"):
+                path = os.path.join(pdir, name)
+                waiting = path[:-len(".delivering")]
+                if _taken(waiting):
+                    ms, _, label = os.path.basename(waiting)[:-4].partition("-")
+                    if not ms.isdigit():
+                        continue  # not a name of ours; left as it is
+                    _ms, waiting = _unused_path(pdir, int(ms), label)
+                os.rename(path, waiting)
+    finally:
+        _release_lock(pdir)
 
 
 # ─── delivery ───
@@ -597,6 +690,8 @@ def _deliver(project, pdir, msg_names):
     for msg_name in msg_names:
         src = os.path.join(pdir, msg_name)
         try:
+            if _taken(src + ".delivering"):
+                continue  # another message, cut off; never overwritten
             os.rename(src, src + ".delivering")
         except OSError:
             continue  # claimed by a concurrent pass
@@ -741,32 +836,37 @@ def reconcile_spools(projects, registry=None, resolve=resolve_window):
     own. A queue that was empty when the pass reached it waits for
     the next pass.
     """
-    root = SPOOL_ROOT
-    if not os.path.isdir(root):
-        return
+    here = root()
+    try:
+        entries = sorted(os.listdir(here))
+    except FileNotFoundError:
+        return  # nothing was ever queued in this server
     regular_pending = set(pending_counts())
     by_name = {}
     for p in projects:
         by_name.setdefault(p.name, p)
-    try:
-        entries = sorted(os.listdir(root))
-    except OSError:
-        return
     now = time.time()
     windows = _UNREAD
     senders = _sender_projects(by_name)
     for entry in entries:
         if entry.endswith(".lock"):
             continue
-        pdir = os.path.join(root, entry)
+        pdir = os.path.join(here, entry)
         if not os.path.isdir(pdir):
             continue
+        try:
+            _requeue_interrupted(pdir)
+        except OSError:
+            ccm_core.log_caught_exception("spool-requeue")
+        waiting = bool(_pending(pdir))
+        if waiting:
+            regular_pending.add(entry)
         project = by_name.get(entry)
         # Only a queue whose window was settled here is delivered this
         # pass; one that fills after this check waits for the next.
         settled = True
         if registry is not None:
-            settled = bool(_pending(pdir))
+            settled = waiting
             if settled:
                 if windows is _UNREAD:
                     windows = registry()
@@ -784,11 +884,12 @@ def reconcile_spools(projects, registry=None, resolve=resolve_window):
         state = _delivery_state(project)
         try:
             note_pass(pdir, state, now)
-            _expire_and_prune(pdir, now, senders)
+            fresh = _expire_and_prune(pdir, now, senders)
         except Exception:
+            # Which ones are too old is not known, so none is delivered.
             ccm_core.log_caught_exception("spool-expire")
-        pending = _pending(pdir)
-        if not pending or not settled:
+            continue
+        if not fresh or not settled:
             continue
         if state != "IDLE":
             continue
@@ -797,7 +898,7 @@ def reconcile_spools(projects, registry=None, resolve=resolve_window):
         try:
             # Re-list inside the lock; the first pass's view may be
             # stale by the time the lock is taken.
-            pending = _pending(pdir)
+            pending = [n for n in _pending(pdir) if n in fresh]
             if pending and (registry is None
                             or _still_registered(registry, entry, project)):
                 _deliver(project, pdir, _batch(pdir, pending))
@@ -829,9 +930,10 @@ def _preview(path, limit=60):
     return first or "(empty)"
 
 
-def _iter_project_dirs(only=None):
+def _iter_project_dirs(only=None, within=None):
     try:
-        entries = sorted(os.listdir(SPOOL_ROOT))
+        within = within or root()
+        entries = sorted(os.listdir(within))
     except OSError:
         return
     for entry in entries:
@@ -839,7 +941,7 @@ def _iter_project_dirs(only=None):
             continue
         if only is not None and entry != only:
             continue
-        pdir = os.path.join(SPOOL_ROOT, entry)
+        pdir = os.path.join(within, entry)
         if os.path.isdir(pdir):
             yield entry, pdir
 
@@ -1136,6 +1238,11 @@ def cmd_spool(args):
         print(_SPOOL_USAGE)
         return
     sub, rest = args[0], args[1:]
+    try:
+        root()
+    except OSError as exc:
+        ccm_core.ccm_die(f"The queues of this tmux server cannot be found: {exc}. "
+                         "Nothing was changed; run this inside tmux.")
     if sub in ("show", "discard", "resend"):
         _cmd_record(sub, rest)
     elif sub == "list":

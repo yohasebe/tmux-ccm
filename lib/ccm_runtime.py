@@ -25,7 +25,6 @@ module unchanged. `ccm_detection._set_win_state` and
 modules directly.
 """
 
-import hashlib
 import json
 import os
 import time
@@ -38,6 +37,7 @@ import ccm_notify
 import ccm_pane_state
 import ccm_signals
 import ccm_snapshot
+import ccm_spool
 
 
 # ─── Window name update ───
@@ -645,6 +645,10 @@ def auto_exit_idle(projects):
             if not _idle_confirmed(window_id, proj_dir, claude_pane,
                                    claude_pane_pid, ps_lines, idle_timeout, now):
                 continue
+            # Asked after the detection above, which takes long enough
+            # for a message to be queued meanwhile.
+            if ccm_spool.may_have_waiting(project):
+                continue
             acted.add(claude_pane_pid)
             from ccm_exit import exit_pane
             try:
@@ -704,8 +708,8 @@ def _autosave_marker():
     """When this tmux server last tried to autosave. One file per socket:
     servers share the directory, and one that may not save must not put
     off the one that does."""
-    socket_path = os.environ.get("TMUX", "").rsplit(",", 2)[0]
-    suffix = "-" + hashlib.md5(socket_path.encode()).hexdigest()[:12] if socket_path else ""
+    socket_path = ccm_core.tmux_socket()
+    suffix = "-" + ccm_core.socket_tag(socket_path) if socket_path else ""
     return os.path.join(ccm_core.CCM_TMP_DIR, "autosave-time" + suffix)
 
 

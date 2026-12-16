@@ -402,7 +402,7 @@ class TestSubagentRequestNotification:
              cache="0:1\tIDLE\n", window_id=""):
         now = 9_999_999
         hook_dir = tmp_path / "hooks"
-        hook_dir.mkdir()
+        hook_dir.mkdir(exist_ok=True)
         monkeypatch.setattr(ccm_core, "CCM_HOOK_DIR", str(hook_dir))
         monkeypatch.setattr(ccm_core, "CCM_NOTIFY_MARKER_DIR",
                             str(tmp_path / "notified"))
@@ -435,9 +435,10 @@ class TestSubagentRequestNotification:
                             lambda: None)
         monkeypatch.setattr(inject_status, "update_window_names", lambda p: None)
         monkeypatch.setattr(inject_status, "periodic_autosave", lambda: None)
-        monkeypatch.setattr(inject_status, "auto_exit_idle", lambda p: None)
+        self.exits = []
+        monkeypatch.setattr(inject_status, "auto_exit_idle", self.exits.append)
         monkeypatch.setattr(inject_status.ccm_spool, "reconcile_spools",
-                            lambda p, registry=None: None)
+                            lambda p, registry=None: self.deliver())
         monkeypatch.setattr(inject_status, "signal_age_suffix",
                             lambda d, s, session_id=None: "")
         sent = []
@@ -445,6 +446,21 @@ class TestSubagentRequestNotification:
                             lambda *a, **k: sent.append(a))
         inject_status._inject_status_impl(force_fast=False)
         return sent
+
+    def deliver(self):
+        pass
+
+    def test_the_pass_goes_on_after_a_failed_delivery(
+            self, monkeypatch, tmp_path):
+        logged = []
+
+        def fail():
+            raise OSError("unreadable")
+        self.deliver = fail
+        monkeypatch.setattr(inject_status.ccm_core, "log_caught_exception", logged.append)
+        self._run(monkeypatch, tmp_path, stop_after_request=False)
+        assert len(self.exits) == 1
+        assert logged == ["spool-reconcile"]
 
     def test_a_request_the_main_conversation_went_past_is_notified(
             self, monkeypatch, tmp_path):

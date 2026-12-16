@@ -42,8 +42,16 @@ CCM_RECONCILE_INTERVAL="${CCM_RECONCILE_INTERVAL:-20}"
 # check a fresh server would render from state nobody had computed
 # for up to CCM_RECONCILE_INTERVAL seconds — the stamp lives in
 # $TMPDIR and outlives the server that wrote it.
+#
+# One stamp per socket: servers share the directory, and only a
+# server's own pass delivers the messages queued in it, so one server
+# must not use up the turns of another.
 _ccm_should_reconcile() {
-    local stamp="${CCM_TMP_DIR}/reconcile-stamp"
+    local sock="${TMUX%,*,*}"  # the path may hold commas itself
+    # Spelled short: the longest socket path must fit in a file name.
+    local key="${sock//\%/%p}"
+    key="${key//\//%s}"
+    local stamp="${CCM_TMP_DIR}/reconcile-stamp${key}"
     local now last
     now="${EPOCHSECONDS:-}"
     [[ -z "$now" ]] && now=$(date +%s)
@@ -51,7 +59,6 @@ _ccm_should_reconcile() {
     # only from a root that is ours and only if it is a plain file.
     if [[ ! -L "$CCM_TMP_DIR" && -O "$CCM_TMP_DIR" && -f "$stamp" && ! -L "$stamp" ]]; then
         # Server restarted after our last run → reconcile now.
-        local sock="${TMUX%%,*}"
         if [[ -z "$sock" || ! "$sock" -nt "$stamp" ]]; then
             read -r last < "$stamp" 2>/dev/null || true
             if [[ "$last" =~ ^[0-9]+$ ]] \

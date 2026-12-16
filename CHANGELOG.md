@@ -24,6 +24,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 ### Fixed
 
 - **A second tmux server (`tmux -L` or `-S`) no longer restores the projects of a running one at startup or saves its own windows over `_autosave`.** `_autosave` belongs to one server while it runs, and other servers cannot change, unprotect or delete it; `ccm doctor` says when the current server is not the one saved.
+- **A message queued by `ccm send` is delivered only in the tmux server it was queued in**, not to a project of the same name in another one. Each server also lists, expires and cancels only its own messages, and keeps its own Codex notices. Messages still queued at the update belong to the server on tmux's default socket; if you use another (`-L`, `-S`, `TMUX_TMPDIR`), let them be delivered or cancel them before updating.
+- **Idle auto-exit leaves a session open while a message queued by `ccm send` waits for it.**
+- **A message queued by `ccm send` whose delivery was cut off goes back to its queue**, instead of staying behind unlisted.
 - **Dashboard row actions now check the displayed selection.** If a refresh changes which row is selected, the dashboard redraws the list and waits for another key.
 - **Enter in the dashboard's live-filter search follows the selected window when rows move.** If the window is no longer listed, the filter refreshes and stays open.
 - **On case-insensitive macOS volumes, a project directory typed in another letter case is the same project**: `ccm sidekick-send` no longer refuses a sidekick as outside the project, `ccm add` refuses a folder already registered under another spelling, and a restore accepts a matching pane directory and keeps an existing window when the project name also matches.

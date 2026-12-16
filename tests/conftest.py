@@ -382,6 +382,9 @@ def pytest_sessionfinish(session, exitstatus):
 def one_tmux_server(monkeypatch):
     """Every test talks to one made-up tmux server, which may save and
     restore; tests about several servers set their own."""
+    import ccm_core
     import ccm_owner
     monkeypatch.setattr(ccm_owner, "current",
                         lambda query=None: ccm_owner.Server(4242, 1000000000, "/sockets/a"))
+    monkeypatch.setattr(ccm_core, "DEFAULT_SOCKET", "/sockets/a")
+    monkeypatch.setattr(ccm_core, "tmux_socket", lambda: "/sockets/a")

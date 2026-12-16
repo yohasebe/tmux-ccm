@@ -170,7 +170,7 @@ class TestPeriodicAutosave:
 
     @pytest.fixture(autouse=True)
     def no_socket(self, monkeypatch):
-        monkeypatch.delenv("TMUX", raising=False)
+        monkeypatch.setattr(ccm_core, "tmux_socket", lambda: None)
 
     @patch("ccm_core.tmux_cmd", return_value="")
     @patch("ccm_snapshot.save_outcome")
@@ -206,11 +206,11 @@ class TestPeriodicAutosave:
         self, mock_save, mock_tmux, tmp_path, monkeypatch
     ):
         monkeypatch.setattr(ccm_core, "CCM_TMP_DIR", str(tmp_path))
-        monkeypatch.setenv("TMUX", "/sockets/b,12,0")
+        monkeypatch.setattr(ccm_core, "tmux_socket", lambda: "/sockets/b")
         ccm_runtime.periodic_autosave()
         ccm_runtime.periodic_autosave()
         assert mock_save.call_count == 1
-        monkeypatch.setenv("TMUX", "/sockets/a,11,0")
+        monkeypatch.setattr(ccm_core, "tmux_socket", lambda: "/sockets/a")
         ccm_runtime.periodic_autosave()
         assert mock_save.call_count == 2
 
@@ -416,6 +416,17 @@ class TestAutoExitIdle:
              patch("ccm_runtime.time.sleep"):
             ccm_runtime.auto_exit_idle([])
         return sends, [c.args for c in state.call_args_list]
+
+    def test_no_exit_while_a_message_may_wait_for_the_project(self):
+        asked = []
+        with patch("ccm_runtime._idle_confirmed",
+                   side_effect=lambda *a: asked.append("idle") or True), \
+             patch("ccm_runtime.ccm_spool.may_have_waiting",
+                   side_effect=lambda name: asked.append("queue") or True):
+            assert self._run("zsh") == []
+        assert asked == ["idle", "queue"]
+        with patch("ccm_runtime.ccm_spool.may_have_waiting", return_value=False):
+            assert self._run("zsh") != []
 
     def test_no_exit_when_the_window_is_not_idle_on_its_own_detection(self):
         with patch("ccm_runtime._idle_confirmed", return_value=False) as check:
