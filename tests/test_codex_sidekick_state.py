@@ -90,7 +90,44 @@ SELECTION_IDLE = lines("""\
   ⌃c copy · enter copy · esc clear""")
 
 
+# The approval in a narrow pane: the options and the key hint wrap.
+APPROVAL_NARROW = lines("""\
+  $ touch example.txt
+› 1. Yes, proceed (y)
+  2. Yes, and don't ask again for
+     commands that start with `touch
+     example.txt` (p)
+  3. No, and tell Codex what to do
+     differently (esc)
+  Press enter to confirm or esc to
+  cancel""")
+
+
 class TestCodexScreenState:
+    def test_wrapped_key_hint_under_an_option_is_permit(self):
+        assert codex_screen_state(APPROVAL_NARROW) == "PERMIT"
+        assert codex_screen_holds_keys(APPROVAL_NARROW)
+
+    def test_hint_wrapped_onto_three_lines_is_permit(self):
+        screen = APPROVAL_NARROW[:-2] + ["  Press enter to confirm", "  or esc to", "  cancel"]
+        assert codex_screen_state(screen) == "PERMIT"
+
+    def test_option_far_above_a_wrapped_hint_is_permit(self):
+        long_option = ["     `touch example.txt` (p)"] * 30
+        screen = APPROVAL_NARROW[:3] + long_option + APPROVAL_NARROW[3:]
+        assert codex_screen_state(screen) == "PERMIT"
+        assert codex_screen_holds_keys(screen)
+
+    def test_wrapped_draft_without_an_option_stays_idle(self):
+        screen = lines("""\
+› 1. Tidy the notes
+• Done.
+› Note for later:
+  press enter, then esc
+  ← for agents · ? for shortcuts""")
+        assert codex_screen_state(screen) == "IDLE"
+        assert not codex_screen_holds_keys(screen)
+
     def test_selection_during_turn_is_busy(self):
         assert codex_screen_state(SELECTION_WORKING) == "BUSY"
 

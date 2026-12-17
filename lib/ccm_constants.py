@@ -895,14 +895,28 @@ def external_agent_name(command):
 # (`New activity · ⌃c copy · enter copy & follow · esc clear`): there
 # the working line and the composer are still drawn, so the turn is
 # read from them, while the keys typed still go to the view.
+# In a narrow pane a dialog's key hint wraps onto the lines below it,
+# each indented like its first; those lines count as the hint only
+# when the lowest `›` line is a numbered option, as a composer draft
+# can wrap the same way.
 # Words are matched loosely, not as fixed strings.
 _CODEX_DIALOG_HINT = re.compile(r"\benter\b.*\besc\b", re.IGNORECASE)
+_CODEX_HINT_LINE = re.compile(r"^  \S")
 _CODEX_WORKING = re.compile(r"^[A-Za-z][A-Za-z ]* \([^()]*\besc to interrupt\)")
 _CODEX_COMPOSER = re.compile(r"^›")
 _CODEX_OPTION = re.compile(r"^›\s*\d+\.\s")
 #: How many lines above the composer the working line may sit (a tip
 #: line can come between them).
 CODEX_WORKING_LOOKBACK = 6
+#: How many lines a wrapped key hint may take.
+CODEX_HINT_WRAP_LINES = 4
+
+
+def _codex_composer_line(lines):
+    """Index of the lowest line starting with `›`: the composer, or a
+    dialog's selected option. None when there is none."""
+    return next((i for i in range(len(lines) - 1, -1, -1)
+                 if _CODEX_COMPOSER.match(lines[i])), None)
 
 
 def codex_screen_state(lines):
@@ -913,8 +927,7 @@ def codex_screen_state(lines):
     view, a capture that failed) and something else has to decide."""
     if not lines:
         return None
-    composer = next((i for i in range(len(lines) - 1, -1, -1)
-                     if _CODEX_COMPOSER.match(lines[i])), None)
+    composer = _codex_composer_line(lines)
     working = composer is not None and any(
         _CODEX_WORKING.match(line)
         for line in lines[max(0, composer - CODEX_WORKING_LOOKBACK):composer])
@@ -932,8 +945,21 @@ def codex_screen_state(lines):
 def codex_screen_holds_keys(lines):
     """True when the last line of a Codex pane is a key hint: a dialog,
     or a view such as a transcript selection, takes the keys typed
-    there instead of the composer."""
-    return bool(lines) and bool(_CODEX_DIALOG_HINT.search(lines[-1]))
+    there instead of the composer. A hint wrapped onto several lines
+    counts when the lowest `›` line is a numbered option."""
+    if not lines:
+        return False
+    if _CODEX_DIALOG_HINT.search(lines[-1]):
+        return True
+    hint = []
+    for line in reversed(lines[-CODEX_HINT_WRAP_LINES:]):
+        if not _CODEX_HINT_LINE.match(line):
+            break
+        hint.insert(0, line.strip())
+        if len(hint) > 1 and _CODEX_DIALOG_HINT.search(" ".join(hint)):
+            option = _codex_composer_line(lines)
+            return option is not None and bool(_CODEX_OPTION.match(lines[option]))
+    return False
 
 
 # Antigravity CLI (`agy`) sidekick screen (measured on 1.4.12). Its
