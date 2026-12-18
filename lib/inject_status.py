@@ -332,7 +332,7 @@ def build_detail_entries(projects, with_extras=False, current_window="",
             if is_current:
                 entry += "#[nobold]"
         else:
-            # Mode 1: name[ [N]]:icon[(stale|bg)]
+            # Mode 1: name[ [N]]:icon[(stale|bg)][▸]
             if is_current:
                 entry = f"#[fg=#ffffff,bold]{name}"
                 entry += _render_pane_marker("#ffffff,bold")
@@ -342,6 +342,12 @@ def build_detail_entries(projects, with_extras=False, current_window="",
                 entry += _render_pane_marker("#9E9E9E")
                 entry += f":#[fg={color}]{icon}#[fg=#9E9E9E]"
             entry += _render_post()
+            # A sidekick waiting for a person, once, without its name:
+            # mode 1 stays short, and its working or sitting there is
+            # left to mode 2.
+            if getattr(p, "attention_agents", ()):
+                entry += (f"#[fg={TMUX_COLORS['PERMIT']}]"
+                          f"{EXTERNAL_AGENT_MARK.strip()}#[fg=#9E9E9E]")
 
         if is_current:
             entry = _as_current_pill(entry, pill_bg)

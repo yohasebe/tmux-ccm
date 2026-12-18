@@ -547,7 +547,7 @@ Priority order: `⚠` PERMIT (yellow) > `◉` BUSY (orange) > `≡` all idle (gr
 
 ### Mode 1 — Full (ccm-style window list)
 
-Replaces the standard tmux window list with ccm-style colored entries. Your existing status-right is preserved.
+Replaces the standard tmux window list with ccm-style colored entries. Your existing status-right is preserved. A window whose sidekick waits for you gets a yellow `▸` after its icon; mode 2 shows sidekick names and working indicators.
 
 > ```
 > weather-cli:● │ todo-react:◉ │ recipe-blog [2]:◉ │ api-server:⚠ │ 21:30 12-25
@@ -1049,7 +1049,7 @@ ccm remove-sidekick-hooks kimi    # removes them (backup kept either way)
 
 Takes effect in **new** Kimi sessions only — Kimi loads its config at session start, so restart the sidekick pane's `kimi` once after installing.
 
-From then on, when the sidekick hits a permission prompt its hook drops an attention marker keyed to its tmux pane, and ccm reacts on every surface at once: the `▸ kimi` badge turns PERMIT-yellow on the dashboard, `ccm status` and the status bar, and a desktop notification fires with the tool it is asking about. Answer approval dialogs yourself in the original sidekick pane; do not ask Claude to approve on your behalf. When you answer the dialog, the resolution hook clears the wait and the badge dims again. The window's own state never changes — PERMIT still means *Claude* needs you; a yellow `▸` means the *sidekick* does.
+From then on, when the sidekick hits a permission prompt its hook drops an attention marker keyed to its tmux pane, and ccm reacts on every surface at once: the `▸ kimi` badge turns PERMIT-yellow on the dashboard, `ccm status` and the status bar, and a desktop notification fires with the tool it is asking about. Answer approval dialogs yourself in the original sidekick pane; do not ask Claude to approve on your behalf. When you answer the dialog, the resolution hook clears the wait and the badge dims again; in status bar mode 1, the yellow `▸` goes away once no sidekick waits. The window's own state never changes — PERMIT still means *Claude* needs you; a yellow `▸` means the *sidekick* does.
 
 Toggle it with `w` in the dashboard, or persistently with `tmux set -g @ccm-sidekick-attention off` (markers are still written when off — only ccm's display and notification go quiet, so other local consumers of the marker directory keep working).
 

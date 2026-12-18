@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- **Status bar mode 1 adds a yellow `▸` after the window's icon** when a sidekick waits for you.
 - **`ccm status` shows how long background work has run**, as `(bg 9h)` like the dashboard, and `ccm status --json` gives the estimated start time of the oldest recorded task as `bg_since`. A stale PERMIT keeps its age; the STATUS column widens instead.
 - **The dashboard shows the list sooner**: pane counts, sidekick names and permission modes appear on the first paint. The full state and the optional preview load afterward. Opening in live-filter search no longer draws the dashboard first.
 - **Moving through the dashboard repaints less**: most moves send only what changed. Without a preview panel, a move draws once. A hidden preview returns after a short pause in navigation.

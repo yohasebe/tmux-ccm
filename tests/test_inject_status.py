@@ -23,6 +23,40 @@ def make_project(win_target, win_idx, name, state):
     )
 
 
+# ─── build_detail_entries: a sidekick waiting in mode 1 ───
+
+class TestModeOneSidekickWait:
+    """Mode 1 marks a window whose sidekick waits for a person with one
+    yellow `▸` after the window's own icon, and nothing for a sidekick
+    that works or sits there."""
+
+    def sidekick(self, attention=(), busy=()):
+        p = make_project("0:1", "1", "alpha", "BUSY")
+        p.external_agents = ("codex",)
+        p.attention_agents, p.busy_agents = attention, busy
+        return p
+
+    @pytest.mark.parametrize("current", ["0:1", "0:9"])
+    def test_a_waiting_sidekick_adds_the_mark(self, current):
+        entry = inject_status.build_detail_entries(
+            [self.sidekick(attention=("codex",))], current_window=current)[0]
+        assert inject_status.shown_text(entry).endswith("alpha:◉▸")
+        assert re.search(r"#\[fg=yellow[^\]]*\]▸", entry)
+
+    @pytest.mark.parametrize("busy", [(), ("codex",)])
+    def test_a_working_or_present_sidekick_adds_nothing(self, busy):
+        entry = inject_status.build_detail_entries(
+            [self.sidekick(busy=busy)], current_window="0:9")[0]
+        assert inject_status.shown_text(entry) == "alpha:◉"
+
+    def test_mode_two_keeps_the_named_badge(self):
+        entry = inject_status.build_detail_entries(
+            [self.sidekick(attention=("codex",))], with_extras=True,
+            current_window="0:9")[0]
+        assert "▸ codex ⚠" in inject_status.shown_text(entry)
+        assert inject_status.shown_text(entry).count("▸") == 1
+
+
 # ─── build_detail_entries: current-project background ───
 
 class TestCurrentProjectBackground:

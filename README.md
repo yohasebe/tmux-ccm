@@ -309,7 +309,7 @@ Click the icon to open the dashboard for full details.
 
 #### Mode 1 — Full (ccm-style window list)
 
-Replaces the standard tmux window list with ccm-style colored entries showing project name and status icon. Your existing status-right (clock, etc.) is preserved.
+Replaces the standard tmux window list with ccm-style colored entries showing project name and status icon. Your existing status-right (clock, etc.) is preserved. A window whose sidekick waits for you gets a yellow `▸` after its icon (`todo-react:◉▸`); mode 2 shows sidekick names and working indicators.
 
 ```
  weather-cli:● │ todo-react:◉ │ recipe-blog [2]:◉ │ api-server:⚠ │ 14:32
@@ -441,7 +441,7 @@ ccm clear-notifications           Remove ccm notifications from macOS Notificati
 | `(bg)` | IDLE | Claude waits for your input, but work it started is still running (a background agent or command, a scheduled loop, a leftover process). Drawn in BUSY's colour beside Claude's state, ahead of any sidekick badge; auto-exit leaves the window alone. On the dashboard and in `ccm status`, `(bg 9h)` says about how long the oldest recorded task has run, and the dashboard preview lists each one |
 | `[N]` | (any state, multi-pane window) | Pane count marker (brackets dim, digit cyan) when a window has more than one pane |
 | `⊘` | (any state) | Hidden-pane marker (dim): the window has a pane excluded from ccm via `CCM_IGNORE` |
-| `▸ <name>` | (any state) | Sidekick marker: a pane in the window is running an external agent CLI. Dim while it sits there; yellow `▸ <name> ⚠` while it waits for you (with sidekick hooks installed, or read from the screen for Codex and Antigravity `agy`); for those two also `▸ <name> ◉` in BUSY's colour while it works. With several sidekicks, each name carries its own state (`▸ codex ◉,agy ⚠`). The window's own state is unaffected |
+| `▸ <name>` | (any state) | Sidekick marker: a pane in the window is running an external agent CLI. Dim while it sits there; yellow `▸ <name> ⚠` while it waits for you (with sidekick hooks installed, or read from the screen for Codex and Antigravity `agy`); for those two also `▸ <name> ◉` in BUSY's colour while it works. With several sidekicks, each name carries its own state (`▸ codex ◉,agy ⚠`). Status bar mode 1 shows only the wait, as a yellow `▸`. The window's own state is unaffected |
 | ■ | SHELL | Shell active, Claude not running |
 | ○ | DOWN | Window not available |
 | ⊘ | IGNORED | Every Claude pane in the window is hidden via `CCM_IGNORE` — ccm deliberately cannot see the window's Claude, so it claims no state. `ccm send` is refused and points at `ccm unignore` |
