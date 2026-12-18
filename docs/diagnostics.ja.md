@@ -85,6 +85,12 @@ statusLine を停止します。管理者に不正な値の修正を依頼し、
 Claude Code の `/status` で確認してください。ccm が読むのは管理者設定ファイルで、
 MDM やコンソールのポリシーは読みません。user / project ファイルの判定は従来どおりで、
 `disableAllHooks` はリテラルの `true` のみを検出し、`allowManagedHooksOnly` は管理者設定のみが対象です。
+user 設定が `false` でプロジェクトの `.claude/settings.json` が `true` のとき、
+Claude Code 2.1.353 以降では user 設定が、それより前の版ではプロジェクトの設定が
+優先されます。このとき `ccm doctor` は両方のファイルを示します。ただし管理者設定か
+プロジェクトの `.claude/settings.local.json` が `true` なら、どの版でもそちらが優先
+されるので、そのファイルを示します。Claude Code を更新した後は、更新前から動いている
+セッションを再起動してください。
 
 ### 検出が反応しなくなった（hook 沈黙カナリア）
 

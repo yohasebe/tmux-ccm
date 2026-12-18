@@ -355,6 +355,68 @@ class TestSettingsScanScope:
         assert ccm_canaries.disable_all_hooks_warning() == ""
         assert ccm_canaries.managed_hooks_only_warning() == ""
 
+    def _user_false(self, tmp_path, monkeypatch, body='{"disableAllHooks": false}'):
+        user = tmp_path / "user-settings.json"
+        user.write_text(body)
+        monkeypatch.setattr(ccm_canaries, "CLAUDE_SETTINGS_FILE", str(user))
+
+    def test_a_user_false_over_a_shared_true_names_both_versions(
+            self, tmp_path, monkeypatch):
+        """Which file wins depends on the Claude Code version, and
+        sessions of several versions can run side by side."""
+        self._isolate(monkeypatch, tmp_path)
+        self._user_false(tmp_path, monkeypatch)
+        project = self._project_with(
+            tmp_path, "settings.json", '{"disableAllHooks": true}')
+        msg = ccm_canaries.disable_all_hooks_warning([project])
+        assert "true in demo's settings and false in your user settings" in msg
+        assert "2.1.353 and later follow your user settings" in msg, msg
+        assert "earlier versions follow the project's" in msg, msg
+        assert "Remove the setting" not in msg, msg
+        # Other settings can still block the hooks.
+        assert "hooks run" not in msg, msg
+
+    @pytest.mark.parametrize("body", [
+        "{}", '{"disableAllHooks": null}', '{"disableAllHooks": 0}',
+        '{"disableAllHooks": "false"}', "not json"])
+    def test_only_a_literal_user_false_counts(self, tmp_path, monkeypatch, body):
+        self._isolate(monkeypatch, tmp_path)
+        self._user_false(tmp_path, monkeypatch, body)
+        project = self._project_with(
+            tmp_path, "settings.json", '{"disableAllHooks": true}')
+        msg = ccm_canaries.disable_all_hooks_warning([project])
+        assert "is set in demo's settings" in msg, msg
+
+    def test_a_user_false_does_not_hide_another_projects_local_true(
+            self, tmp_path, monkeypatch):
+        self._isolate(monkeypatch, tmp_path)
+        self._user_false(tmp_path, monkeypatch)
+        shared = self._project_with(
+            tmp_path, "settings.json", '{"disableAllHooks": true}')
+        other = tmp_path / "other"
+        (other / ".claude").mkdir(parents=True)
+        (other / ".claude" / "settings.local.json").write_text(
+            '{"disableAllHooks": true}')
+        msg = ccm_canaries.disable_all_hooks_warning(
+            [shared, _project("second", str(other))])
+        assert "is set in second's local settings" in msg, msg
+
+    def test_a_user_false_does_not_hide_a_managed_true(
+            self, tmp_path, monkeypatch):
+        self._isolate(monkeypatch, tmp_path)
+        self._user_false(tmp_path, monkeypatch)
+        managed = tmp_path / "managed-settings.json"
+        managed.write_text('{"disableAllHooks": true}')
+        monkeypatch.setattr(ccm_canaries, "MANAGED_SETTINGS_DEFAULT",
+                            str(managed))
+        msg = ccm_canaries.disable_all_hooks_warning()
+        assert "is set in managed-settings.json" in msg, msg
+
+    def test_a_user_false_alone_stays_quiet(self, tmp_path, monkeypatch):
+        self._isolate(monkeypatch, tmp_path)
+        self._user_false(tmp_path, monkeypatch)
+        assert ccm_canaries.disable_all_hooks_warning() == ""
+
     def test_a_project_without_a_directory_is_skipped(
             self, tmp_path, monkeypatch):
         self._isolate(monkeypatch, tmp_path)

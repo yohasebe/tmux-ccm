@@ -90,6 +90,12 @@ invalid managed values and use Claude Code's `/status` to check the policy
 in force. ccm reads the managed settings file, not MDM or console policies.
 The checks for user and project files are unchanged: only literal `true`
 triggers `disableAllHooks`; `allowManagedHooksOnly` is managed-only.
+When your user settings say `false` and a project's `.claude/settings.json`
+says `true`, Claude Code 2.1.353 and later follow your user settings and
+earlier versions follow the project's. `ccm doctor` then names both files,
+unless the managed settings or a project's `.claude/settings.local.json` say
+`true`: those win in every version, and it names that file. After updating
+Claude Code, restart any sessions that were already running.
 
 ### Detection has gone quiet (hook-silence canary)
 

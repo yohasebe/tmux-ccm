@@ -173,7 +173,7 @@ MANAGED_SETTINGS_DEFAULT = "/etc/claude-code/managed-settings.json"
 MANAGED_SOURCE_LABEL = "managed-settings.json"
 
 
-def _settings_sources(projects=None):
+def _settings_sources(projects=None, *, shared=True):
     """Every settings file that can turn ccm's hooks off, with a label
     naming where each one came from.
 
@@ -182,6 +182,11 @@ def _settings_sources(projects=None):
     one that decides. Getting this order wrong does not change whether
     a warning fires, but it names the wrong file when more than one
     carries the flag, and the name is the whole point of saying it.
+
+    The order holds between files that set a flag to true. A user
+    false over a project's shared true is for the caller to settle
+    (`disable_all_hooks_warning`); `shared=False` leaves the projects'
+    shared `.claude/settings.json` files out for that.
 
     Only the FILE form of the managed tier is here. An organization can
     also deliver managed settings through MDM / OS policy or from the
@@ -201,9 +206,14 @@ def _settings_sources(projects=None):
         name = getattr(project, "name", "") or "?"
         yield (f"{name}'s local settings",
                os.path.join(directory, ".claude", "settings.local.json"))
-        yield (f"{name}'s settings",
-               os.path.join(directory, ".claude", "settings.json"))
-    yield ("user settings", CLAUDE_SETTINGS_FILE or ccm_claude_home.user_settings_file())
+        if shared:
+            yield (f"{name}'s settings",
+                   os.path.join(directory, ".claude", "settings.json"))
+    yield ("user settings", _user_settings_path())
+
+
+def _user_settings_path():
+    return CLAUDE_SETTINGS_FILE or ccm_claude_home.user_settings_file()
 
 
 def unreadable_settings(projects=None, managed_only=False):
@@ -235,9 +245,10 @@ def _managed_hooks_lock(value) -> bool:
     return value is not None and value is not False and value != "false"
 
 
-def _flag_source(flag, projects=None) -> str:
-    """Label of the first file enabling a flag, including managed locks."""
-    for label, path in _settings_sources(projects):
+def _flag_source(flag, projects=None, *, shared=True) -> str:
+    """Label of the first file enabling a flag, including managed locks.
+    `shared` as in `_settings_sources`."""
+    for label, path in _settings_sources(projects, shared=shared):
         data = _read_settings_file(path)
         if not data or flag not in data:
             continue
@@ -270,6 +281,12 @@ def _managed_nonboolean_warning(flag) -> str:
     return ""
 
 
+def _user_hooks_flag():
+    """The `disableAllHooks` value in the user's own settings."""
+    return (_read_settings_file(_user_settings_path()) or {}).get(
+        "disableAllHooks")
+
+
 def disable_all_hooks_warning(projects=None) -> str:
     """Warn about enabled disableAllHooks or an invalid managed value.
 
@@ -288,6 +305,21 @@ def disable_all_hooks_warning(projects=None) -> str:
     ccm does not manage. Those cannot be enumerated from here.
     """
     source = _flag_source("disableAllHooks", projects)
+    if source and _user_hooks_flag() is False:
+        # An explicit false in the user's file wins over a project's
+        # shared file from Claude Code 2.1.353 on, and over no other.
+        shared = source
+        source = _flag_source("disableAllHooks", projects, shared=False)
+        if not source:
+            return (
+                f"Claude Code `disableAllHooks` is true in {shared} and "
+                "false in your user settings. Of these two, Claude Code "
+                "2.1.353 and later follow your user settings; earlier "
+                "versions follow the project's, which disables ALL hooks "
+                "AND any custom `statusLine` command there. After "
+                "updating Claude Code, restart any sessions that were "
+                "already running."
+            )
     if source:
         return (
             f"Claude Code `disableAllHooks: true` is set in {source} — "

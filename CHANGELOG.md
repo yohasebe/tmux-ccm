@@ -55,6 +55,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **Idle auto-exit skips the target pane when it detects a dialog or a foreground shell**, even if another pane in the same window is idle.
 - **`ccm exit` exits Claude in the second window of a directory**, and refuses when it cannot read the window's state. A name that two windows carry is taken from the current session.
 - **`ccm stop --all` closes no window when the snapshot cannot be saved**, or when a protected checkpoint does not hold the current windows.
+- **`ccm doctor` no longer tells you to remove `disableAllHooks: true` from a project's `.claude/settings.json` when your user settings say `false`**. Claude Code 2.1.353 and later follow your user settings there; after updating Claude Code, restart any sessions that were already running.
 
 ## [0.14.0] - 2026-11-26
 
