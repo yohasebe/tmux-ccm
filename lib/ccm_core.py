@@ -50,6 +50,7 @@ from ccm_constants import (  # noqa: F401 (used as module-local names)
     CCM_ATTENTION_DIR,
     CCM_DATA_DIR,
     CCM_GIT_CACHE_DIR,
+    RECORDED_AGENT_NAMES,
     CCM_HOOK_DIR,
     CCM_NOTIFY_MARKER_DIR,
     CCM_PORT_CACHE_DIR,
@@ -897,7 +898,7 @@ _WINDOW_FORMAT = (
     "#{@ccm_bg_active}\t#{@ccm_session_id}\t#{@ccm-sidekick-attention}\t"
     "#{@ccm_work_clock}\t#{@ccm_work_clock_ts}\t#{@ccm_unresolved_idle}\t"
     "#{status-interval}\t#{@ccm_restore_pending}\t#{window_id}\t"
-    "#{@ccm_permit_where}\t#{@ccm-approval-dir}"
+    "#{@ccm_permit_where}\t#{@ccm-approval-dir}\t#{@ccm_sidekick_badge}"
 )
 _WINDOW_FIELDS_MIN = 6  # win_target, project, dir, prev_state, completed_at, win_activity
 
@@ -1019,7 +1020,86 @@ def _parse_window_line(line):
         # without them reads as unset: not worth a subprocess each.
         "permit_where": parts[15] if len(parts) >= 16 else "",
         "approval_dir": parts[16].strip() if len(parts) >= 17 else "",
+        # What the last full detection saw of the window's sidekicks,
+        # for the fast path (`decode_sidekick_badge`).
+        "sidekick_badge": parts[17] if len(parts) >= 18 else "",
     }
+
+
+#: The fast path's copy of a window's sidekicks, written by the full
+#: detection of a display that refreshes (`record_sidekicks`):
+#: `1|<time>|<names>|<waiting>|<working>`, each list comma-joined
+#: (not `;`: tmux takes a trailing one for its command separator):
+#: the names in pane order, the waiting and working ones sorted, once
+#: each. Saved before the attention toggle applies, so the
+#: toggle is read live. Written when it changes, and again once it is
+#: SIDEKICK_BADGE_REFRESH_SEC old so a long wait stays fresh; the fast
+#: path ignores a copy past `sidekick_badge_max_age`, as left by a
+#: writer that stopped.
+SIDEKICK_BADGE_OPTION = "@ccm_sidekick_badge"
+SIDEKICK_BADGE_REFRESH_SEC = 10
+SIDEKICK_BADGE_MIN_AGE_LIMIT = 30
+
+
+def sidekick_badge_max_age(status_interval):
+    """How old a copy may be and still show: three status refreshes,
+    at least SIDEKICK_BADGE_MIN_AGE_LIMIT seconds."""
+    return max(SIDEKICK_BADGE_MIN_AGE_LIMIT, 3 * _safe_int(status_interval))
+
+
+def encode_sidekick_badge(names, waiting, working, now):
+    """The stored form of a window's sidekicks, or "" for none."""
+    if not (names or waiting or working):
+        return ""
+    return "|".join(("1", str(int(now)), ",".join(names),
+                     ",".join(waiting), ",".join(working)))
+
+
+def _split_sidekick_badge(value):
+    """(time, [names, waiting, working]) of a stored copy, or None when
+    it is absent or not in this form: five fields, version 1, the time
+    plain ASCII digits."""
+    parts = (value or "").split("|")
+    if len(parts) != 5 or parts[0] != "1":
+        return None
+    stamp = parts[1]
+    if not (stamp.isascii() and stamp.isdigit() and len(stamp) <= 12):
+        return None
+    return int(stamp), [tuple(x for x in part.split(",") if x)
+                        for part in parts[2:]]
+
+
+def decode_sidekick_badge(value, now, max_age):
+    """(names, waiting, working) from a stored copy, or None when it is
+    absent, malformed, from another format, holds a name ccm does not
+    know, or is older than `max_age`. A copy up to
+    SIDEKICK_BADGE_REFRESH_SEC ahead of `now` still shows, for a wall
+    clock that was set back a little."""
+    split = _split_sidekick_badge(value)
+    if split is None:
+        return None
+    stamp, lists = split
+    age = now - stamp
+    if age < -SIDEKICK_BADGE_REFRESH_SEC or age > max_age:
+        return None
+    if any(name not in RECORDED_AGENT_NAMES for names in lists for name in names):
+        return None
+    return tuple(lists)
+
+
+def _sidekick_badge_write(row, value, now):
+    """The tmux command that brings the window's stored copy up to
+    `value`, or None when it already holds it and is fresh enough."""
+    stored = row.get("sidekick_badge", "")
+    target = row["window_id"]
+    if not value:
+        return (("set-option", "-wt", target, "-u", SIDEKICK_BADGE_OPTION)
+                if stored else None)
+    old = _split_sidekick_badge(stored)
+    if (old is not None and old[1] == _split_sidekick_badge(value)[1]
+            and 0 <= now - old[0] < SIDEKICK_BADGE_REFRESH_SEC):
+        return None
+    return ("set-option", "-wt", target, SIDEKICK_BADGE_OPTION, value)
 
 
 def _safe_int(value, default=0):
@@ -1425,7 +1505,8 @@ def _codex_hook_activity(strict=False):
 
 
 def build_project_list(fast=False, *, by_window=False, window_id=None,
-                       windows=None, strict=False, panes=False, listing=None):
+                       windows=None, strict=False, panes=False, listing=None,
+                       record_sidekicks=False):
     """Build the active project list from tmux state.
 
     One Project per project directory, the first window that has it
@@ -1455,29 +1536,41 @@ def build_project_list(fast=False, *, by_window=False, window_id=None,
     its external agents, from one pane listing, and its permission
     mode, from the session's event log. For a first paint that the
     slow path's result replaces a moment later. A row's ignored panes
-    and its sidekicks' states stay with the slow path. A mock state
-    shows none of them, on every build alike.
+    and the observation of its sidekicks stay with the slow path. A
+    mock state shows none of them, on every build alike.
 
     `listing`, a dict, receives the slow path's process and pane
     listings as `ps_lines` and `panes` (`_build_panes_cache`), for a
     caller that reads the same pass's panes again. The fast path and a
     server with no windows leave it as it was, so pass an empty dict
     for each build.
+
+    `record_sidekicks` stores what the slow path saw of each row's
+    sidekicks in the window (`SIDEKICK_BADGE_OPTION`), for a display
+    that refreshes; the fast path shows that copy while it is fresh.
     """
-    if _force_mock_state():
+    mock = _force_mock_state()
+    if mock:
         fast = True
         panes = False
+    badge_writes = []
 
     raw = (windows if windows is not None
            else tmux_cmd("list-windows", "-a", "-F", _WINDOW_FORMAT))
     if not raw:
         return []
+    # After the listing, so no copy it holds was stored later.
+    now = time.time()
     only = None if window_id is None else {window_id}
 
     ps_lines = [] if fast else ps_snapshot().strip().split("\n")
     panes_cache = [] if fast else _build_panes_cache()
     if listing is not None and not fast:
         listing.update(ps_lines=ps_lines, panes=panes_cache)
+    # Windows the pane listing reached. A window missing from it (the
+    # listing failed or raced a change) keeps its stored copy, which
+    # then ages out, rather than losing it to an empty observation.
+    listed_windows = {pc[0] for pc in panes_cache if pc[0]}
     # What a row shows of its panes. Detection reads `panes_cache`
     # only, which the fast path leaves empty.
     shown_panes = (panes_cache if not fast
@@ -1564,16 +1657,32 @@ def build_project_list(fast=False, *, by_window=False, window_id=None,
                     log_caught_exception("attention_markers")
         # The sidekicks are observed whatever the attention toggle
         # says; off only keeps their state off the badge (the `▸ name`
-        # presence stays).
+        # presence stays). The fast path shows the slow path's stored
+        # copy while it is fresh.
         observations = (observe_sidekicks(
             panes_cache, row["window_id"], attention_markers, codex_hooks,
             ps_lines) if not fast else [])
-        pane_states = (sidekick_pane_states(observations)
-                       if row["attention_toggle"] != "off" else {})
+        pane_states = sidekick_pane_states(observations)
         attention_agents = tuple(sorted(
             {name for name, st in pane_states.values() if st == "PERMIT"}))
         busy_agents = tuple(sorted(
             {name for name, st in pane_states.values() if st == "BUSY"}))
+        if (not fast and record_sidekicks
+                and row["window_id"] in listed_windows):
+            write = _sidekick_badge_write(row, encode_sidekick_badge(
+                external_agents, attention_agents, busy_agents, now), now)
+            if write:
+                badge_writes.append(write)
+        elif fast and not mock:
+            copy = decode_sidekick_badge(
+                row.get("sidekick_badge", ""), now,
+                sidekick_badge_max_age(row.get("status_interval", "")))
+            if copy is not None:
+                names, attention_agents, busy_agents = copy
+                if not shown_panes:
+                    external_agents = names
+        if row["attention_toggle"] == "off":
+            attention_agents = busy_agents = ()
 
         # Permission-mode badge (live sessions only; the fast path
         # shows it with `panes`). On the slow path, detection may
@@ -1614,6 +1723,8 @@ def build_project_list(fast=False, *, by_window=False, window_id=None,
     projects.sort(key=lambda p: p.sort_key)
     if not fast:
         ccm_pane_state.clear_prefetched()
+    if badge_writes:
+        tmux_batch(*badge_writes)
     return projects
 
 

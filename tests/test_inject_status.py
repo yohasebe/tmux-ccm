@@ -389,7 +389,7 @@ class TestFastPathSkipsMaintenanceSideEffects:
         monkeypatch.setattr(inject_status, "tmux_batch", lambda *cmds: None)
         monkeypatch.setattr(
             inject_status, "build_project_list",
-            lambda fast=False: [make_project("0:1", "1", "proj", "SHELL")])
+            lambda fast=False, record_sidekicks=False: [make_project("0:1", "1", "proj", "SHELL")])
         monkeypatch.setattr(inject_status, "detect_external_status_change",
                             lambda: None)
         monkeypatch.setattr(inject_status, "sanitize_orig_status",
@@ -462,7 +462,7 @@ class TestSubagentRequestNotification:
         monkeypatch.setattr(inject_status, "tmux_cmd", fake_tmux_cmd)
         monkeypatch.setattr(inject_status, "tmux_batch", lambda *cmds: None)
         monkeypatch.setattr(inject_status, "build_project_list",
-                            lambda fast=False: [project])
+                            lambda fast=False, record_sidekicks=False: [project])
         monkeypatch.setattr(inject_status, "detect_external_status_change",
                             lambda: None)
         monkeypatch.setattr(inject_status, "sanitize_orig_status",
@@ -610,7 +610,7 @@ class TestMode2StatusLineCeiling:
         monkeypatch.setattr(inject_status, "tmux_batch",
                             lambda *cmds: batches.append(cmds))
         monkeypatch.setattr(inject_status, "build_project_list",
-                            lambda fast=False: projects)
+                            lambda fast=False, record_sidekicks=False: projects)
         monkeypatch.setattr(inject_status, "detect_external_status_change",
                             lambda: None)
         monkeypatch.setattr(inject_status, "sanitize_orig_status",
@@ -717,7 +717,7 @@ class TestCJKWidthInLayout:
         monkeypatch.setattr(inject_status, "tmux_batch",
                             lambda *cmds: batches_cjk.append(cmds))
         monkeypatch.setattr(inject_status, "build_project_list",
-                            lambda fast=False: projects)
+                            lambda fast=False, record_sidekicks=False: projects)
         monkeypatch.setattr(inject_status, "detect_external_status_change",
                             lambda: None)
         monkeypatch.setattr(inject_status, "sanitize_orig_status",
@@ -967,7 +967,7 @@ class TestMode1WidthBudget:
         monkeypatch.setattr(inject_status, "tmux_cmd", fake_tmux_cmd)
         monkeypatch.setattr(inject_status, "tmux_batch", lambda *cmds: None)
         monkeypatch.setattr(inject_status, "build_project_list",
-                            lambda fast=False: projects)
+                            lambda fast=False, record_sidekicks=False: projects)
         monkeypatch.setattr(inject_status, "scan_active_windows",
                             lambda p, include_all=False: p)
         monkeypatch.setattr(inject_status, "detect_external_status_change",

@@ -50,6 +50,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **Permission and confirmation dialogs whose key hints are lower case show as PERMIT** (`enter to confirm · esc to cancel`, Claude Code 2.1.341).
 - **`ccm send --now` names the network prompt of a sandboxed command as a permission request**, not as a dialog that is safe to dismiss.
 - **A Codex sidekick in a narrow pane shows as waiting on its approval dialog**, instead of idle, and `ccm sidekick-send` does not type into the dialog.
+- **The status bar shows a sidekick waiting (modes 1 and 2) or working (mode 2) while the dashboard is open**, and right after you switch windows.
 - **Git branches and listening ports are shown again** in the tree view, the dedicated status line and `ccm status`. The dashboard also shows branches, and `ccm ports` lists listening ports. Ports from 49152 up are left out.
 - **Idle auto-exit skips the target pane when it detects a dialog or a foreground shell**, even if another pane in the same window is idle.
 - **`ccm exit` exits Claude in the second window of a directory**, and refuses when it cannot read the window's state. A name that two windows carry is taken from the current session.

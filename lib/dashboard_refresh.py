@@ -121,7 +121,8 @@ class RefreshMixin:
         """Background thread: periodic state refresh."""
         try:
             listing = {}
-            projects = build_project_list(fast=False, listing=listing)
+            projects = build_project_list(fast=False, listing=listing,
+                                          record_sidekicks=True)
             # Skip the bg-section roster read when the section is
             # hidden — users who never use agent view should pay zero
             # I/O for it. When the user toggles bg on with `b` (or via
@@ -179,7 +180,7 @@ class RefreshMixin:
                 listing = {}
                 projects = build_project_list(
                     fast=self.docked and popup_dashboard_alive(),
-                    listing=listing)
+                    listing=listing, record_sidekicks=True)
                 with self.lock:
                     bg_visible = self.bg_visible
                 bg_sessions = (

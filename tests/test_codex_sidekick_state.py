@@ -227,6 +227,7 @@ WIN = "main:1"
 def window(monkeypatch):
     """One window holding a Claude pane (%1) and a Codex pane (%2)."""
     world = {"screen": IDLE, "hooks": {}, "marker": None, "toggle": "",
+             "badge": "", "writes": [],
              "server_reads": 0, "hook_reads": 0,
              "identity": [["200", "birth-A"]]}
     panes = [("@1", "100", "%1", "claude", "1", "40", "", ""),
@@ -238,7 +239,11 @@ def window(monkeypatch):
         world.__setitem__("server_reads", world["server_reads"] + 1)
         or "server-example" if a[0] == "display-message" else "rows"))
     monkeypatch.setattr(ccm_core, "_parse_window_line",
-                        lambda line: dict(row, attention_toggle=world["toggle"]))
+                        lambda line: dict(row, attention_toggle=world["toggle"],
+                                          sidekick_badge=world["badge"],
+                                          status_interval="5"))
+    monkeypatch.setattr(ccm_core, "tmux_batch",
+                        lambda *cmds: world["writes"].extend(cmds))
     monkeypatch.setattr(ccm_core, "ps_snapshot", lambda: "")
     monkeypatch.setattr(ccm_core, "_build_panes_cache", lambda: panes)
     monkeypatch.setattr(ccm_core, "_resolve_window_state", lambda *a: "IDLE")
@@ -521,3 +526,129 @@ class TestScreenCaptureKeepsIndent:
         self._tmux_stdout(monkeypatch, stdout)
         ccm_pane_state.prefetch_visible(["%2", "%3"])
         assert ccm_pane_state.capture_pane_visible("%2") == ["first", "second"]
+
+
+class TestSidekickBadgeCopy:
+    """The slow path of a refreshing display stores what it saw of a
+    window's sidekicks; the fast path shows that copy while it is
+    fresh."""
+
+    NOW = 1_000_000
+
+    @pytest.fixture(autouse=True)
+    def clock(self, monkeypatch):
+        monkeypatch.setattr(ccm_core.time, "time", lambda: self.NOW)
+
+    def copy(self, waiting="", working="", age=0, names="codex"):
+        return f"1|{self.NOW - age}|{names}|{waiting}|{working}"
+
+    def test_the_slow_path_stores_a_wait(self, window):
+        window["screen"] = APPROVAL
+        ccm_core.build_project_list(fast=False, record_sidekicks=True)
+        assert window["writes"] == [("set-option", "-wt", "@1",
+                                     "@ccm_sidekick_badge", self.copy("codex"))]
+
+    def test_only_a_refreshing_display_stores(self, window):
+        window["screen"] = APPROVAL
+        window["build"]()
+        assert window["writes"] == []
+
+    def test_an_unchanged_fresh_copy_is_not_written_again(self, window):
+        window["screen"] = APPROVAL
+        window["badge"] = self.copy("codex", age=3)
+        ccm_core.build_project_list(fast=False, record_sidekicks=True)
+        assert window["writes"] == []
+
+    def test_an_unchanged_copy_is_refreshed_when_old(self, window):
+        window["screen"] = APPROVAL
+        window["badge"] = self.copy("codex", age=ccm_core.SIDEKICK_BADGE_REFRESH_SEC)
+        ccm_core.build_project_list(fast=False, record_sidekicks=True)
+        assert window["writes"] == [("set-option", "-wt", "@1",
+                                     "@ccm_sidekick_badge", self.copy("codex"))]
+
+    def test_the_toggle_does_not_change_what_is_stored(self, window):
+        window["screen"] = APPROVAL
+        window["toggle"] = "off"
+        [p] = ccm_core.build_project_list(fast=False, record_sidekicks=True)
+        assert p.attention_agents == ()
+        assert window["writes"][0][-1] == self.copy("codex")
+
+    def test_a_window_without_sidekicks_unsets_its_copy(self, window, monkeypatch):
+        monkeypatch.setattr(ccm_core, "_build_panes_cache",
+                            lambda: [("@1", "100", "%1", "claude", "1", "40", "", "")])
+        window["badge"] = self.copy("codex", age=3)
+        ccm_core.build_project_list(fast=False, record_sidekicks=True)
+        assert window["writes"] == [("set-option", "-wt", "@1", "-u",
+                                     "@ccm_sidekick_badge")]
+
+    @pytest.mark.parametrize("panes", [
+        [], [("@2", "300", "%3", "claude", "1", "40", "", "")],
+    ], ids=["listing-failed", "window-not-listed"])
+    def test_a_window_whose_panes_were_not_listed_keeps_its_copy(
+            self, window, monkeypatch, panes):
+        monkeypatch.setattr(ccm_core, "_build_panes_cache", lambda: panes)
+        window["badge"] = self.copy("codex", age=3)
+        ccm_core.build_project_list(fast=False, record_sidekicks=True)
+        assert window["writes"] == []
+
+    def test_a_window_without_an_id_is_not_written(self, window, monkeypatch):
+        monkeypatch.setattr(ccm_core, "_parse_window_line", lambda line: {
+            "win_target": WIN, "project": "demo", "proj_dir": "/example/demo",
+            "completed_at_str": "", "win_activity_str": "",
+            "bg_active_str": "", "cached_session_id": "",
+            "attention_toggle": "", "window_id": "",
+            "sidekick_badge": self.copy("codex", age=3),
+            "status_interval": "5"})
+        ccm_core.build_project_list(fast=False, record_sidekicks=True)
+        assert window["writes"] == []
+
+    def test_a_copy_with_a_broken_time_is_overwritten(self, window):
+        window["screen"] = APPROVAL
+        window["badge"] = "1|\u00b2|codex|codex|"
+        ccm_core.build_project_list(fast=False, record_sidekicks=True)
+        assert window["writes"] == [("set-option", "-wt", "@1",
+                                     "@ccm_sidekick_badge", self.copy("codex"))]
+
+    def test_the_fast_path_shows_a_fresh_copy(self, window):
+        window["badge"] = self.copy("codex", age=5)
+        [p] = ccm_core.build_project_list(fast=True)
+        assert p.external_agents == ("codex",)
+        assert p.attention_agents == ("codex",)
+        assert window["writes"] == []
+
+    def test_the_fast_path_applies_the_toggle(self, window):
+        window["badge"] = self.copy("codex", age=5)
+        window["toggle"] = "off"
+        [p] = ccm_core.build_project_list(fast=True)
+        assert p.external_agents == ("codex",)
+        assert p.attention_agents == ()
+
+    def test_the_fast_path_ignores_a_stale_copy(self, window):
+        window["badge"] = self.copy("codex", age=31)
+        [p] = ccm_core.build_project_list(fast=True)
+        assert p.attention_agents == ()
+        assert p.external_agents == ()
+
+    @pytest.mark.parametrize("value", [
+        "", "2|1000000|codex|codex|", "1|x|codex|codex|", "1|1000000|codex|codex",
+        "1|1000000|#[fg=red]x|#[fg=red]x|", "1|1000100|codex|codex|",
+        "1|\u00b2|codex|codex|", "1|\u0661\u0660|codex|codex|",
+        "1|" + "9" * 13 + "|codex|codex|",
+    ], ids=["empty", "version", "time", "fields", "unknown-name", "future",
+            "superscript-digit", "arabic-digits", "long-time"])
+    def test_a_copy_that_cannot_be_trusted_is_ignored(self, value):
+        assert ccm_core.decode_sidekick_badge(value, self.NOW, 30) is None
+
+    def test_names_keep_their_order_and_count(self):
+        value = ccm_core.encode_sidekick_badge(
+            ("codex", "agy", "codex"), ("agy",), ("codex",), self.NOW)
+        assert ccm_core.decode_sidekick_badge(value, self.NOW, 30) == (
+            ("codex", "agy", "codex"), ("agy",), ("codex",))
+
+    def test_the_stored_form_has_no_tmux_command_separator(self):
+        value = ccm_core.encode_sidekick_badge(("codex",), (), (), self.NOW)
+        assert ";" not in value
+
+    def test_a_long_status_interval_keeps_the_copy_longer(self):
+        assert ccm_core.sidekick_badge_max_age("") == 30
+        assert ccm_core.sidekick_badge_max_age("15") == 45

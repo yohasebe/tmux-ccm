@@ -616,7 +616,8 @@ def _inject_status_impl(force_fast=False):
     # detection, or when the caller forced it (focus-refresh on a
     # window switch, which only needs the cached states + the new
     # current-window highlight).
-    projects = build_project_list(fast=dashboard_running or force_fast)
+    fast = dashboard_running or force_fast
+    projects = build_project_list(fast=fast, record_sidekicks=not fast)
 
     # Check for instant PERMIT flag set by hook (bypass polling delay)
     permit_pending = tmux_cmd("show-option", "-gqv", "@ccm-permit-pending")

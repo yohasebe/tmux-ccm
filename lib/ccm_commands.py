@@ -344,7 +344,8 @@ def cmd_unregister(name, window=None):
     tags = ["automatic-rename", "@ccm_project", "@ccm_dir", "@ccm_orig_name",
             "@ccm_prev_state", "@ccm_completed_at", "@ccm_idle_since",
             "@ccm_state_icon", "@ccm_state_color",
-            "@ccm_shell_history", "@ccm_permit_where", "@ccm_session_id"]
+            "@ccm_shell_history", "@ccm_permit_where", "@ccm_session_id",
+            ccm_core.SIDEKICK_BADGE_OPTION]
     cmds = [("set-option", "-wt", win_target, "-u", tag) for tag in tags]
     ccm_core.tmux_batch(*cmds)
 
@@ -716,6 +717,7 @@ _RESET_WINDOW_OPTIONS = (
     "@ccm_shell_history",
     "@ccm_bg_active",
     "@ccm_permit_where",
+    "@ccm_sidekick_badge",
 )
 
 
