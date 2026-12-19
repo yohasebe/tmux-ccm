@@ -21,15 +21,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - **Moving through the dashboard repaints less**: most moves send only what changed. Without a preview panel, a move draws once. A hidden preview returns after a short pause in navigation.
 - **`ccm send --no-enter` is refused instead of queued** when the target cannot take the text at once, since a queued message is submitted when it is delivered.
 - **`ccm setup-claude-md` replaces a ccm section whose text differs from the current one**, after showing the difference and asking, and `ccm doctor` reports such a section. Run `ccm setup-claude-md` once after updating.
+- **Close every dashboard, popup or docked, before updating, and open it again afterwards.** One left open goes on running the earlier version.
 
 ### Fixed
 
 - **A second tmux server (`tmux -L` or `-S`) no longer restores the projects of a running one at startup or saves its own windows over `_autosave`.** `_autosave` belongs to one server while it runs, and other servers cannot change, unprotect or delete it; `ccm doctor` says when the current server is not the one saved.
 - **A message queued by `ccm send` is delivered only in the tmux server it was queued in**, not to a project of the same name in another one. Each server also lists, expires and cancels only its own messages, and keeps its own Codex notices. Messages still queued at the update belong to the server on tmux's default socket; if you use another (`-L`, `-S`, `TMUX_TMPDIR`), let them be delivered or cancel them before updating.
 - **Idle auto-exit leaves a session open while a message queued by `ccm send` waits for it.**
-- **A message queued by `ccm send` whose delivery was cut off before ccm recorded it as held goes back to its queue**, instead of staying behind unlisted.
+- **A message queued by `ccm send` whose delivery was cut off before ccm recorded it as held goes back to its queue**, instead of staying behind unlisted. One left so by 0.14.0 or earlier is listed as held, since it may have been typed.
 - **A queued message is not typed a second time when ccm cannot tell whether the first was taken** or cannot record it. It is listed as held by `ccm spool list`; check the recipient's window.
 - **Messages queued by one sender at the same moment all wait**, instead of one replacing another.
+- **A message is not typed when the last look at the screen shows a permission dialog or cannot be read.** It is queued, or refused with `--now` or `--no-enter`.
+- **`ccm send` refuses to queue for projects whose names differ only in letter case** on a volume that ignores it, instead of delivering messages for one to the other. Keep a copy of messages already queued under either name and cancel them, rename one project, then send them again. If the refusal then names a queue directory of the other spelling, delete that once nothing in it is needed; until then no new Codex notice is kept for the project either.
+- **`ccm send` refuses to queue for a project whose name contains `/`.** Before updating, check for messages queued under an overlapping name (for example, `demo` for `./demo`), save their text and cancel them. Rename the project before sending again.
+- **A project whose name ends in `.lock` can receive queued messages.**
+- **The record of an expired message is kept for 7 days after it expired**, however long the message had waited.
+- **A dashboard open in one tmux server no longer holds back state detection in another one**, and opening a dashboard no longer closes one in another server.
 - **The directories of messages queued by `ccm send` are closed to other users of the machine**, including messages already there. If you replaced `spool` with a symbolic link, check the permissions of its target yourself.
 - **Dashboard row actions now check the displayed selection.** If a refresh changes which row is selected, the dashboard redraws the list and waits for another key.
 - **Enter in the dashboard's live-filter search follows the selected window when rows move.** If the window is no longer listed, the filter refreshes and stays open.

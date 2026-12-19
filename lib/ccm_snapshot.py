@@ -13,6 +13,7 @@ path traversal — the only legal forms are basename strings without
 filename hitting `os.path.join`.
 """
 
+import contextlib
 import glob
 import json
 import os
@@ -129,19 +130,14 @@ def _save_locked(name, quiet, seen=None, asked=False):
         if quiet:
             return "empty"
         raise
-    changed = store.write(name, data)
+    with owner.taking(me, standing) if autosave else contextlib.nullcontext():
+        changed = store.write(name, data)
     if autosave:
-        _taken(me, standing)
+        # A restore that no longer holds saving back.
+        ccm_restore.forget()
     if not quiet:
         ccm_core.ccm_info(f"Snapshot {'saved' if changed else 'unchanged'}: {name}")
     return "saved" if changed else "unchanged"
-
-
-def _taken(me, standing):
-    """After this server wrote `_autosave`: record it as the owner, and
-    drop the record of a restore that no longer holds saving back."""
-    owner.take(me, standing)
-    ccm_restore.forget()
 
 
 def autosave_and(then):
@@ -237,8 +233,9 @@ def cmd_prepare_logout(args):
                     if store.comparable(fresh) != store.comparable(data):
                         raise store.SnapshotError("Projects changed during confirmation; checkpoint unchanged, retry")
                     data = fresh
-            store.write("_autosave", data)
-            _taken(me, standing)
+            with owner.taking(me, standing):
+                store.write("_autosave", data)
+            ccm_restore.forget()
         ccm_core.ccm_info("Checkpoint saved and protected: _autosave (windows and agents are still running)")
     except (store.SnapshotError, OSError, ValueError) as exc:
         ccm_core.ccm_die(str(exc))

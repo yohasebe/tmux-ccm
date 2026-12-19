@@ -15,6 +15,7 @@ otherwise save its windows over those the next login restores.
 import json
 import os
 import subprocess
+from contextlib import contextmanager
 from typing import NamedTuple, Optional
 
 import ccm_core
@@ -139,12 +140,41 @@ def may_take(status, asked=False) -> bool:
 
 
 def take(me, status):
-    """Record `me` as the owner, after it wrote or restored `_autosave`.
+    """Record `me` as the owner, after it restored `_autosave` (a write
+    goes under `taking`).
     `status` is the standing `may_take` accepted under the same hold on
     `store.locked()`."""
     if status != MINE:
         store._put(path(), {'version': VERSION, 'server': me.key()})
         store._sync_dir()
+
+
+def _reads_as(snapshot, data):
+    try:
+        return store.read(snapshot) == data
+    except store.SnapshotError:
+        return False
+
+
+@contextmanager
+def taking(me, status):
+    """Around writing `_autosave`: `take` first, since a save cut off
+    before the owner is recorded would leave a snapshot of this server
+    that another one may take. A write that fails takes nothing, if the
+    snapshot is seen to be the one from before."""
+    snapshot = store.directory() / '_autosave.json'
+    old = store.read(snapshot)
+    before = path().read_bytes() if path().exists() else None
+    take(me, status)
+    try:
+        yield
+    except BaseException:
+        if status != MINE and _reads_as(snapshot, old):
+            if before is None:
+                path().unlink(missing_ok=True)
+            else:
+                path().write_bytes(before)
+        raise
 
 
 #: Why this server does not save or restore `_autosave`.

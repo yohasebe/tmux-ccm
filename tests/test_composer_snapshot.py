@@ -38,7 +38,8 @@ def stub_capture(monkeypatch, consumer, frames, alternate):
 
 def verdict(consumer):
     if consumer == "send":
-        return ccm_send._composer_draft_fragment("%51")
+        plain, attributed = ccm_send.capture_composer_snapshot("%51")
+        return ccm_send.composer_draft_fragment(plain, attributed)
     return ccm_spool._deliverable_pane("0:5")
 
 

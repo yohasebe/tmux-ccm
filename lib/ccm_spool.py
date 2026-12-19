@@ -16,12 +16,12 @@ socket goes on with its queues.
 Layout per project (`<project>` is the registered project name):
 
     <project>/<ms>-<sender>.msg     pending, sorted oldest-first
-    <project>/<ms>-<sender>.msg.delivering   claimed by a delivery pass
+    <project>/<ms>-<sender>.msg.claimed      claimed by a delivery pass
     <project>/delivered/            evidence of what went out
     <project>/held/                 typed, not known to be taken
     <project>/expired/              evidence of what outlived the TTL
     <project>/names.lock            held while a name is chosen and used
-    <project>.lock                  per-project mkdir lock (atomic)
+    <project>/delivery.lock         per-project mkdir lock (atomic)
 
 Delivery semantics, deliberately chosen and pinned by tests:
 
@@ -33,13 +33,15 @@ Delivery semantics, deliberately chosen and pinned by tests:
     SPOOL_BATCH_MAX_BYTES, and no more than the input box shows
     whole), so a target idle only briefly between long turns does
     not let the rest age out one turn at a time.
-  - **Claim-by-rename** (`msg` → `msg.delivering`) before typing, so
+  - **Claim-by-rename** (`msg` → `msg.claimed`) before typing, so
     a concurrent pass cannot pick the same message up.
   - **Typed once, never lost silently.** A message moves to `held/`
     before it is typed, and is not typed when it cannot be moved. A
     pass that dies earlier leaves it for the next one to deliver;
     from then on it never returns to the queue, and stays in `held/`
-    for a reader to judge unless it is seen to be taken.
+    for a reader to judge unless it is seen to be taken. A claim left
+    by a version that typed before it recorded (`.msg.delivering`)
+    goes to `held/` too: whether it was typed is not known.
   - **TTL.** A queued instruction goes stale: delivered hours late,
     it executes out of context. Messages older than
     `CCM_SPOOL_TTL_SEC` (default 60 min) move to `expired/` and are
@@ -67,6 +69,7 @@ Delivery semantics, deliberately chosen and pinned by tests:
 """
 
 import contextlib
+import errno
 import fcntl
 import json
 import os
@@ -83,7 +86,7 @@ import ccm_send  # shared typing helpers (_send_keys / _type_body)
 import ccm_signals
 from ccm_pane_state import (
     capture_composer_snapshot, detect_pane_state, enumerate_window_panes,
-    read_work_clock,
+    read_work_clock, screen_rows,
 )
 
 SPOOL_ROOT = os.path.join(ccm_constants.CCM_DATA_DIR, "spool")
@@ -109,6 +112,16 @@ SPOOL_BATCH_MAX_BYTES = 16384
 # `validate_name` collapses a run of hyphens, so no project is named
 # with `--`. A notice is never handed back.
 SYSTEM_SENDER = "ccm--notice"
+
+
+#: What a message claimed for delivery, and not begun to type, ends in.
+_CLAIM = ".claimed"
+#: The same in versions that moved a message to its record only after
+#: typing it.
+_OLD_CLAIM = ".delivering"
+
+#: A queue's delivery lock, a directory in the queue's own.
+_LOCK = "delivery.lock"
 
 
 def _pass_gap_sec():
@@ -194,8 +207,14 @@ def all_roots():
 def queued_elsewhere():
     """How many messages wait in the queues of other tmux servers."""
     here = root()
-    return sum(len(_pending(pdir)) for other in all_roots() if other != here
+    return sum(len(_waiting(pdir)) for other in all_roots() if other != here
                for _name, pdir in _iter_project_dirs(within=other))
+
+
+def can_have_queue(name):
+    """Whether `name` can be that of a queue directory. As a path, any
+    other name is that of another directory or of another queue."""
+    return os.path.basename(name) == name and name not in ("", ".", "..")
 
 
 def _project_dir(name):
@@ -222,7 +241,7 @@ def _parse_msg_name(filename):
 def _pending(pdir):
     """Pending message filenames in `pdir`, oldest first.
 
-    `.delivering` (claimed) and `.tmp` (mid-write) names are excluded;
+    `.claimed` and `.tmp` (mid-write) names are excluded;
     a claimed message belongs to the pass that claimed it
     (`_requeue_interrupted` once that pass died).
     """
@@ -240,21 +259,28 @@ def _claimed(pdir):
     """Messages claimed for delivery and not begun to type, or left so
     by a delivery that was cut off, oldest first. They still wait."""
     try:
-        return sorted(n for n in os.listdir(pdir) if n.endswith(".msg.delivering"))
+        return sorted(n for n in os.listdir(pdir) if n.endswith(".msg" + _CLAIM))
     except OSError:
         return []
+
+
+def _waiting(pdir):
+    """The messages still on their way: waiting ones and claimed ones."""
+    return _pending(pdir) + _claimed(pdir)
 
 
 def may_have_waiting(name):
     """Whether a message may still wait for project `name`: one is
     there, claimed or not, or the queue cannot be read."""
+    if not can_have_queue(name):
+        return False
     try:
         names = os.listdir(_project_dir(name))
     except FileNotFoundError:
         return False
     except OSError:
         return True
-    return any(n.endswith((".msg", ".msg.delivering")) for n in names)
+    return any(n.endswith((".msg", ".msg" + _CLAIM)) for n in names)
 
 
 def _taken(path):
@@ -320,7 +346,7 @@ def _unused_path(pdir, ms, label):
     while True:
         name = f"{ms}-{label}.msg"
         path = os.path.join(pdir, name)
-        if not (_taken(path) or _taken(path + ".delivering")
+        if not (_taken(path) or _taken(path + _CLAIM)
                 or _recorded(pdir, name)):
             return ms, path
         ms += 1
@@ -339,18 +365,92 @@ def enqueue(project, sender, body):
     would refuse to type.
     """
     body = ccm_send.clean_message(body)
-    pdir = _queue_dir(project)
-    with _naming(pdir):
+    with _queue(project) as pdir:
         name = _add(pdir, sender, body)
     return name[:-4], len(_pending(pdir))
 
 
-def _queue_dir(project):
-    """The project's queue directory, created when missing."""
+@contextlib.contextmanager
+def _queue(project):
+    """The project's queue directory, created when missing, under
+    `_naming` and seen to be this project's alone. Raises OSError when
+    it cannot be had."""
+    if not can_have_queue(project):
+        raise OSError("this name cannot be that of a queue directory; "
+                      "rename the project")
+    # Before the lock, which is not held while tmux is asked.
+    windows = registered_windows()
+    if windows is None:
+        # Passing, as a lock that cannot be had is.
+        raise TimeoutError("tmux could not be asked which projects exist")
     pdir = _project_dir(project)
     make_private(os.path.dirname(pdir))
     os.makedirs(pdir, exist_ok=True)
-    return pdir
+    with _naming(pdir):
+        _own_directory(project, pdir, windows)
+        yield pdir
+
+
+def _sharing(project, names):
+    """Which of `names`, other than `project`, have its queue directory:
+    on a volume that ignores letter case, names that differ only in it
+    do, and the messages there do not say whose they are."""
+    mine = _project_dir(project)
+    try:
+        os.stat(mine)
+    except FileNotFoundError:
+        return []
+    shared = []
+    for name in names:
+        try:
+            if (name != project and can_have_queue(name)
+                    and os.path.samefile(_project_dir(name), mine)):
+                shared.append(name)
+        except OSError as e:
+            # No directory, or a name too long for one.
+            if e.errno not in (errno.ENOENT, errno.ENAMETOOLONG):
+                raise
+    return sorted(shared)
+
+
+def _own_queue(name, windows):
+    """Whether no other project in `windows` has the queue directory of
+    `name`; False when that cannot be told."""
+    try:
+        return not _sharing(name, windows)
+    except OSError:
+        ccm_core.log_caught_exception("spool-sharing")
+        return False
+
+
+def spelled_otherwise(project):
+    """The other name the queue directory of `project` has on disk, None
+    when it has the project's own or is not there. What is in it is that
+    other project's, whether or not it is still registered, so ccm never
+    renames it: a reader that listed the old name could act on the new
+    one's messages. Raises OSError when it cannot be told."""
+    try:
+        entries = os.listdir(os.path.dirname(_project_dir(project)))
+    except FileNotFoundError:
+        return None
+    return None if project in entries else next(
+        iter(_sharing(project, entries)), None)
+
+
+def _own_directory(project, pdir, windows):
+    """See that the directory `pdir` is the queue of `project` alone,
+    among the projects registered in `windows`, and is spelled so.
+    Raises OSError when it is not."""
+    shared = _sharing(project, windows)
+    if shared:
+        raise OSError(f"{shared[0]} and {project} have the same queue directory "
+                      "on this volume; rename one of the projects")
+    other = spelled_otherwise(project)
+    if other is not None:
+        raise OSError(
+            f"its queue directory is still that of {other}; once nothing in it "
+            "is needed, delete "
+            + shlex.quote(os.path.join(os.path.dirname(pdir), other)))
 
 
 def _add(pdir, sender, body):
@@ -377,11 +477,9 @@ def pending_counts():
     except OSError:
         return counts
     for entry in entries:
-        if entry.endswith(".lock"):
-            continue
         pdir = os.path.join(here, entry)
         if os.path.isdir(pdir):
-            n = len(_pending(pdir)) + len(_claimed(pdir))
+            n = len(_waiting(pdir))
             if n:
                 counts[entry] = n
     return counts
@@ -472,8 +570,6 @@ def _subdir_counts(sub):
     except OSError:
         return counts
     for entry in entries:
-        if entry.endswith(".lock"):
-            continue
         n = len(_in_subdir(os.path.join(here, entry), sub))
         if n:
             counts[entry] = n
@@ -651,7 +747,7 @@ def _expire_and_prune(pdir, now, known=None):
                 # The sender's queue first: a message that expired while
                 # it could not take the notice would never be reported.
                 try:
-                    held.enter_context(_naming(_queue_dir(project)))
+                    held.enter_context(_queue(project))
                 except TimeoutError:
                     if not overdue:
                         continue  # expires on a later pass
@@ -661,10 +757,14 @@ def _expire_and_prune(pdir, now, known=None):
                     project = None
             os.makedirs(edir, exist_ok=True)
             try:
+                # The record is kept from now on, however long the
+                # message waited. Set first: one moved with its old time
+                # would be trimmed at once, with the notice pointing to it.
+                os.utime(os.path.join(pdir, name), (now, now))
                 os.rename(os.path.join(pdir, name),
                           os.path.join(edir, name))
             except OSError:
-                continue
+                continue  # tried again on the next pass
             try:
                 if project is not None:
                     _hand_back(pdir, name, project, queued)
@@ -700,8 +800,9 @@ def _expire_and_prune(pdir, now, known=None):
 def _acquire_lock(pdir):
     """mkdir lockdir: atomic across the (already flock-serialised)
     reconciler and any future second driver. A stale lock belongs to
-    a crashed pass — reclaim it."""
-    lock = pdir + ".lock"
+    a crashed pass — reclaim it. False too without the directory: made
+    here, it would keep a name its project may no longer have."""
+    lock = os.path.join(pdir, _LOCK)
     try:
         os.mkdir(lock)
         return True
@@ -720,7 +821,7 @@ def _acquire_lock(pdir):
 
 def _release_lock(pdir):
     try:
-        os.rmdir(pdir + ".lock")
+        os.rmdir(os.path.join(pdir, _LOCK))
     except OSError:
         pass
 
@@ -728,23 +829,31 @@ def _release_lock(pdir):
 def _requeue_interrupted(pdir):
     """Put back what a pass that died had claimed and not begun to type:
     whoever holds the lock is the only one delivering, so a claim found
-    then is nobody's."""
-    if not any(n.endswith(".msg.delivering") for n in os.listdir(pdir)):
+    then is nobody's. One that an earlier version left may have been
+    typed, so it is recorded as held instead."""
+    claims = (".msg" + _CLAIM, ".msg" + _OLD_CLAIM)
+    if not any(n.endswith(claims) for n in os.listdir(pdir)):
         return
     if not _acquire_lock(pdir):
         return
     try:
         for name in os.listdir(pdir):
-            if name.endswith(".msg.delivering"):
-                path = os.path.join(pdir, name)
-                waiting = path[:-len(".delivering")]
-                with _naming(pdir):
-                    if _taken(waiting):
-                        ms, _, label = os.path.basename(waiting)[:-4].partition("-")
-                        if not ms.isdigit():
-                            continue  # not a name of ours; left as it is
-                        _ms, waiting = _unused_path(pdir, int(ms), label)
-                    os.rename(path, waiting)
+            if not name.endswith(claims):
+                continue
+            path = os.path.join(pdir, name)
+            old = name.endswith(_OLD_CLAIM)
+            waiting = path[:-len(_OLD_CLAIM if old else _CLAIM)]
+            with _naming(pdir):
+                if _taken(waiting) or old and _recorded(
+                        pdir, os.path.basename(waiting)):
+                    ms, _, label = os.path.basename(waiting)[:-4].partition("-")
+                    if not ms.isdigit():
+                        continue  # not a name of ours; left as it is
+                    _ms, waiting = _unused_path(pdir, int(ms), label)
+                if old:
+                    os.makedirs(os.path.join(pdir, "held"), exist_ok=True)
+                    waiting = os.path.join(pdir, "held", os.path.basename(waiting))
+                os.rename(path, waiting)
     finally:
         _release_lock(pdir)
 
@@ -786,15 +895,18 @@ def _deliverable_pane(win_target, expected_pane=None):
         pane = claude_panes[0]
     else:
         return None, "delivery pane ambiguous"
-    raw = detect_pane_state(pane.pane_pid, pane.pane_id, ps_lines,
-                            str(os.getpgrp()),
-                            current_command=pane.current_command,
-                            stored_clock=read_work_clock(win_target))
-    if raw != "IDLE":
-        return None, f"raw state {raw}"
+    # One screen answers every question below: a dialog that a second
+    # look shows would have been missed by the first.
     cap, attributed = capture_composer_snapshot(pane.pane_id)
     if not cap.strip():
         return None, "capture unreadable"
+    raw = detect_pane_state(pane.pane_pid, pane.pane_id, ps_lines,
+                            str(os.getpgrp()),
+                            current_command=pane.current_command,
+                            stored_clock=read_work_clock(win_target),
+                            rows=screen_rows(cap))
+    if raw != "IDLE":
+        return None, f"raw state {raw}"
     if ccm_core.is_agents_tui(cap):
         return None, "agents TUI"
     if ccm_composer.composer_draft_fragment(
@@ -849,23 +961,19 @@ def _batch(pdir, pending):
     return chosen
 
 
-def _deliver_one(project, pdir, msg_name):
-    return _deliver(project, pdir, [msg_name])
-
-
 def _claim(pdir, msg_name):
     """Claim a waiting message, under `_naming`. Returns its name, a new
     one when a record has it, or None when it cannot be claimed."""
     src = path = os.path.join(pdir, msg_name)
     try:
-        if _taken(src + ".delivering"):
+        if _taken(src + _CLAIM):
             return None  # another message, cut off; never overwritten
         if _recorded(pdir, msg_name):
             ms, _, label = msg_name[:-4].partition("-")
             if not ms.isdigit():
                 return None  # not a name of ours; left as it is
             _ms, path = _unused_path(pdir, int(ms), label)
-        os.rename(src, path + ".delivering")
+        os.rename(src, path + _CLAIM)
     except OSError:
         return None  # claimed by a concurrent pass
     return os.path.basename(path)
@@ -908,7 +1016,7 @@ def _deliver_claimed(project, pdir, claimed, locked):
         with _naming(pdir):
             for name in claimed:
                 src = os.path.join(pdir, name)
-                os.rename(recorded(name) if name in moved else src + ".delivering", src)
+                os.rename(recorded(name) if name in moved else src + _CLAIM, src)
 
     moved = set()
     typing = False
@@ -929,7 +1037,7 @@ def _deliver_claimed(project, pdir, claimed, locked):
         for name in list(claimed):
             parsed = _parse_msg_name(name)
             queued, sender = parsed if parsed else (None, "unknown")
-            with open(os.path.join(pdir, name + ".delivering"),
+            with open(os.path.join(pdir, name + _CLAIM),
                       encoding="utf-8", newline="") as f:
                 body = f.read()
             try:
@@ -941,7 +1049,7 @@ def _deliver_claimed(project, pdir, claimed, locked):
                 # would retry it every pass: retire it unsent, where
                 # `ccm spool list` shows it, and deliver the rest.
                 os.makedirs(os.path.join(pdir, "expired"), exist_ok=True)
-                os.rename(os.path.join(pdir, name + ".delivering"),
+                os.rename(os.path.join(pdir, name + _CLAIM),
                           os.path.join(pdir, "expired", name))
                 claimed.remove(name)
                 continue
@@ -965,7 +1073,7 @@ def _deliver_claimed(project, pdir, claimed, locked):
                 or ccm_send.body_rows(compose(), box[0]) > box[1]):
             src = os.path.join(pdir, claimed[-1])
             with _naming(pdir):
-                os.rename(src + ".delivering", src)
+                os.rename(src + _CLAIM, src)
             claimed.pop()
             items.pop()
         text = compose()
@@ -976,7 +1084,7 @@ def _deliver_claimed(project, pdir, claimed, locked):
             return False
         os.makedirs(os.path.join(pdir, "held"), exist_ok=True)
         for name in claimed:
-            path = os.path.join(pdir, name + ".delivering")
+            path = os.path.join(pdir, name + _CLAIM)
             locked.append(open(path, "rb"))
             fcntl.flock(locked[-1], fcntl.LOCK_EX | fcntl.LOCK_NB)
             os.rename(path, recorded(name))
@@ -1026,11 +1134,12 @@ resolve_window = ccm_core.resolve_window
 
 
 def _still_registered(registry, name, project):
-    """Whether `name` is still registered on exactly one window, and
-    that is `project`'s."""
+    """Whether `name` is still registered on exactly one window, that is
+    `project`'s, and no other project has its queue directory."""
     windows = registry()
     return (windows is not None
-            and windows.get(name, set()) == {project.window_id})
+            and windows.get(name, set()) == {project.window_id}
+            and _own_queue(name, windows))
 
 
 @_waiting_once()
@@ -1053,6 +1162,7 @@ def reconcile_spools(projects, registry=None, resolve=resolve_window):
     list's Project when it is that window, else `resolve(window_id,
     name)` (a second window of a directory, which the list shows
     once). A name on two windows, or none, holds its messages, and so
+    does one whose directory is another name's too (`_sharing`), and so
     does a window whose detection failed this pass and again on its
     own. A queue that was empty when the pass reached it waits for
     the next pass.
@@ -1074,8 +1184,6 @@ def reconcile_spools(projects, registry=None, resolve=resolve_window):
     windows = _UNREAD
     senders = _sender_projects(by_name)
     for entry in entries:
-        if entry.endswith(".lock"):
-            continue
         pdir = os.path.join(here, entry)
         if not os.path.isdir(pdir):
             continue
@@ -1097,7 +1205,7 @@ def reconcile_spools(projects, registry=None, resolve=resolve_window):
                     windows = registry()
                 ids = (windows.get(entry, set()) if windows is not None
                        else set())
-                if len(ids) != 1:
+                if len(ids) != 1 or not _own_queue(entry, windows):
                     project = None
                 else:
                     (window_id,) = ids
@@ -1162,8 +1270,6 @@ def _iter_project_dirs(only=None, within=None):
     except OSError:
         return
     for entry in entries:
-        if entry.endswith(".lock"):
-            continue
         if only is not None and entry != only:
             continue
         pdir = os.path.join(within, entry)
@@ -1195,7 +1301,7 @@ def _cmd_list(rest):
             msg_id = fname[:-4]
             print(f"  {msg_id}  ({age})  {_preview(os.path.join(pdir, fname))}")
         for fname in claimed:
-            print(f"  {fname[:-len('.msg.delivering')]}  (claimed for delivery; "
+            print(f"  {fname[:-len('.msg' + _CLAIM)]}  (claimed for delivery; "
                   f"waits again if that fails)  "
                   f"{_preview(os.path.join(pdir, fname))}")
         for fname in held:
@@ -1395,6 +1501,12 @@ def _record_path(kind, msg_id, project):
     path = os.path.join(pdir, kind, msg_id + ".msg")
     if any(os.path.islink(p) for p in (pdir, os.path.dirname(path), path)):
         ccm_core.ccm_die("Refusing a linked spool record.")
+    try:
+        other = spelled_otherwise(project)
+    except OSError as e:
+        ccm_core.ccm_die(f"Cannot read spool record: {e}")
+    if other is not None:
+        ccm_core.ccm_die(f"{project} has no such record; {other} has its directory.")
     return path
 
 
@@ -1423,6 +1535,8 @@ def _cmd_record(action, rest):
     path = _record_path(kind, msg_id, project)
     if action == "resend" and kind != "expired":
         ccm_core.ccm_die("Held records cannot be resent; inspect the target input box.")
+    if not os.path.isfile(path):
+        ccm_core.ccm_die("No such spool record.")
     if action == "show":
         print(read_record(kind, msg_id, project))
         return

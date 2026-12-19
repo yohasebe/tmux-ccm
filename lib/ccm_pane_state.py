@@ -349,9 +349,14 @@ def capture_pane_rows(pane_target):
         raw = ccm_core.tmux_cmd("capture-pane", "-t", pane_target, "-p")
     if not raw or not raw.strip():
         raw = ccm_core.tmux_cmd("capture-pane", "-a", "-t", pane_target, "-p")
-    if not raw or not raw.strip():
+    return screen_rows(raw)
+
+
+def screen_rows(text):
+    """The rows of a captured screen, up to the last one with text."""
+    if not text or not text.strip():
         return []
-    rows = raw.split("\n")
+    rows = text.split("\n")
     while not rows[-1].strip():
         rows.pop()
     return rows
@@ -568,6 +573,22 @@ def _scan_work_clock(lines, stored_clock, now, clock_out) -> bool:
     return ticking
 
 
+def shows_dialog(rows):
+    """Whether the screen `rows` (`capture_pane_rows`) shows a dialog
+    waiting for its user."""
+    # PERMIT footer is always rendered at the very bottom of the
+    # pane — the last few lines are read, which avoids
+    # false-positives from "permit footer"-shaped strings appearing
+    # in conversation content above.
+    # Rows inside the input box are text being typed, which can be a
+    # pasted footer.
+    typed = ccm_composer.composer_rows(rows)
+    filled = [i for i, row in enumerate(rows) if row.strip()]
+    return (any(i not in typed and PATTERN_PERMIT_FOOTER.match(rows[i])
+                for i in filled[-BOTTOM_LINES:])
+            or bool(ccm_composer.dialog_waits_for_draft(rows)))
+
+
 def detect_pane_state(pane_pid, pane_target, ps_lines, own_pgid,
                       current_command="", stored_clock=None,
                       clock_out=None, rows=None):
@@ -631,18 +652,7 @@ def detect_pane_state(pane_pid, pane_target, ps_lines, own_pgid,
         rows = capture_pane_rows(pane_target)
     visible = [row for row in rows if row.strip()]
 
-    # PERMIT footer is always rendered at the very bottom of the
-    # pane — the last few lines are read, which avoids
-    # false-positives from "permit footer"-shaped strings appearing
-    # in conversation content above.
-    # Rows inside the input box are text being typed, which can be a
-    # pasted footer.
-    typed = ccm_composer.composer_rows(rows)
-    filled = [i for i, row in enumerate(rows) if row.strip()]
-    for i in filled[-BOTTOM_LINES:]:
-        if i not in typed and PATTERN_PERMIT_FOOTER.match(rows[i]):
-            return "PERMIT"
-    if ccm_composer.dialog_waits_for_draft(rows):
+    if shows_dialog(rows):
         return "PERMIT"
 
     if has_child:

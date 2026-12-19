@@ -621,6 +621,8 @@ class TestCmdSend:
             return [initial if call_count[0] == 1 else after_start]
         monkeypatch.setattr(ccm_core, "build_project_list", stub_build)
         monkeypatch.setattr(ccm_send, "_start_composer_ready", lambda pane: True)
+        monkeypatch.setattr(ccm_send, "_recheck_delivery_state",
+                            lambda *a: after_start.state)
         clock = [0.0]
         monkeypatch.setattr(ccm_send.time, "time", lambda: clock[0])
         monkeypatch.setattr(ccm_send.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s))
@@ -835,6 +837,7 @@ class TestCmdSend:
         monkeypatch.setattr("sys.stdin.isatty", lambda: False)
         monkeypatch.setattr("sys.stdout.isatty", lambda: False)
         monkeypatch.setattr(ccm_send, "_start_composer_ready", lambda pane: True)
+        monkeypatch.setattr(ccm_send, "_recheck_delivery_state", lambda *a: "IDLE")
         clock = [0.0]
         monkeypatch.setattr(ccm_send.time, "time", lambda: clock[0])
         monkeypatch.setattr(ccm_send.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s))
@@ -1115,6 +1118,8 @@ class TestDeliveryPaneResolution:
         monkeypatch.setattr(ccm_send.time, "time", lambda: clock[0])
         monkeypatch.setattr(ccm_send.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s))
         stub, calls = self._tmux_stub(self._PANES_CLAUDE_INACTIVE)
+        # Claude runs there by the time the body goes.
+        monkeypatch.setattr(ccm_send, "_recheck_delivery_state", lambda *a: "IDLE")
         with patch("ccm_core.tmux_cmd", side_effect=stub):
             _show_typed_body(monkeypatch, lambda: calls, "hi")
             ccm_send.cmd_send(["demo", "--start", "hi"])
@@ -1788,10 +1793,19 @@ class TestSendPreTypeRecheck:
 
     def test_a_subagent_only_permit_sends_to_an_idle_screen(self, monkeypatch):
         calls = self._patch(monkeypatch, "IDLE", project_state="PERMIT")
+        monkeypatch.setattr(ccm_send, "capture_pane_rows", lambda pane: ["❯ "])
         asked = self._subagent_only(monkeypatch, True)
         ccm_send.cmd_send(["demo", "--now", "hello"])
         assert asked == [("/tmp/demo", "")]
         assert self._literal_sent(calls)
+
+    def test_a_subagent_only_permit_on_an_empty_screen_is_refused(
+            self, monkeypatch):
+        calls = self._patch(monkeypatch, "IDLE", project_state="PERMIT")
+        self._subagent_only(monkeypatch, True)
+        with pytest.raises(SystemExit):
+            ccm_send.cmd_send(["demo", "--now", "hello"])
+        assert not self._literal_sent(calls)
 
     def test_a_subagent_only_permit_with_a_dialog_on_screen_is_refused(
             self, monkeypatch):
@@ -1868,9 +1882,8 @@ class TestSendPreTypeRecheck:
         assert len(queued) == 1
         assert not self._typed_anything(calls)
 
-    def test_an_ordinary_idle_send_still_fails_open_on_an_unreadable_screen(
+    def test_an_ordinary_idle_send_needs_only_the_last_screen(
             self, monkeypatch):
-        # Control: the existing fail-open for IDLE is unchanged.
         calls = self._patch(monkeypatch, "IDLE", project_state="IDLE")
         self._screens(monkeypatch, None)
         ccm_send.cmd_send(["demo", "--now", "hello"])
@@ -1913,20 +1926,34 @@ class TestSendPreTypeRecheck:
             ccm_send.cmd_send(["demo", "--now", "hello"])
         assert not self._literal_sent(calls)
 
-    def test_recheck_shell_after_start_launch_allowed(self, monkeypatch):
-        """The --start exemption (did_launch): we just launched Claude
-        and the wait loop confirmed IDLE a moment ago, so a raw=SHELL
-        re-check reading is detection lag (MCP loading can hide the
-        `❯` prompt), not a dead session — the send must proceed.
-        Pairs with test_recheck_shell_refused (no launch → refuse)."""
+    @pytest.mark.parametrize("comes_back", [True, False])
+    @pytest.mark.parametrize("meanwhile", ["SHELL", None])
+    def test_a_shell_after_start_must_show_claude_before_the_body(
+            self, monkeypatch, comes_back, meanwhile):
+        """Claude can be missing from the process list for a moment
+        after its launch, or have exited again; the panes can also be
+        unreadable then."""
         calls = self._patch(monkeypatch, "SHELL", project_state="SHELL",
                             pane_command="zsh", pane_claude=False)
         monkeypatch.setattr(ccm_core, "tmux_query", lambda *a, **kw: "")
         monkeypatch.setattr(ccm_send, "_wait_for_target_idle",
                             lambda *a, **k: "IDLE")
+        clock = [0.0]
+        monkeypatch.setattr(ccm_send.time, "monotonic", lambda: clock[0])
+        monkeypatch.setattr(ccm_send.time, "sleep",
+                            lambda s: clock.__setitem__(0, clock[0] + s))
+        monkeypatch.setattr(
+            ccm_send, "_recheck_delivery_state",
+            lambda *a: ("SHELL" if clock[0] == 0
+                        else "IDLE" if comes_back and clock[0] > 1
+                        else meanwhile))
         _show_typed_body(monkeypatch, lambda: calls, "hi")
-        ccm_send.cmd_send(["demo", "--start", "hi"])
-        assert self._literal_sent(calls, "hi")
+        if comes_back:
+            ccm_send.cmd_send(["demo", "--start", "hi"])
+        else:
+            with pytest.raises(SystemExit):
+                ccm_send.cmd_send(["demo", "--start", "--now", "hi"])
+        assert self._literal_sent(calls, "hi") is comes_back
 
     def test_recheck_busy_refused_without_force(self, monkeypatch, capsys):
         """A target that became BUSY during confirmation gets the
@@ -2167,10 +2194,9 @@ class TestComposerDraftGuard:
         assert not self._literal_sent(calls)
         assert "half-typed thought" in capsys.readouterr().err
 
-    def test_dialog_over_the_composer_is_not_a_draft(self, monkeypatch):
-        """A permission dialog replaces the input box entirely. With
-        no composer on screen there is no draft to protect, and the
-        open dialog is the state check's business, not this guard's."""
+    @pytest.mark.parametrize("force", [[], ["--force"]])
+    def test_a_dialog_on_the_draft_screen_is_not_typed_into(self, monkeypatch, force):
+        """The state check may have read an earlier screen, or none."""
         calls = self._patch(
             monkeypatch,
             "❯ a prompt sent earlier\n"
@@ -2179,17 +2205,75 @@ class TestComposerDraftGuard:
             " ❯ 1. Yes\n"
             " Esc to cancel \u00b7 Tab to amend\n",
         )
+        with pytest.raises(SystemExit):
+            ccm_send.cmd_send(["demo", "--now", *force, "hello"])
+        assert not self._literal_sent(calls)
+
+    @pytest.mark.parametrize("args", [["--now"], ["--force", "--now"], ["--no-enter"]])
+    def test_a_screen_that_stays_unreadable_is_not_typed_into(
+            self, monkeypatch, blind_screen, capsys, args):
+        """Neither a draft nor a dialog would be seen on it."""
+        calls = self._patch(monkeypatch, "")
+        with pytest.raises(SystemExit):
+            ccm_send.cmd_send(["demo", *args, "hello"])
+        assert not self._literal_sent(calls)
+        assert "could not be read" in capsys.readouterr().err
+
+    def test_a_message_for_an_unreadable_screen_is_queued(
+            self, monkeypatch, blind_screen):
+        calls = self._patch(monkeypatch, "")
+        queued = []
+        monkeypatch.setattr(ccm_send, "_queue_message", lambda *a: queued.append(a))
+        ccm_send.cmd_send(["demo", "hello"])
+        assert queued == [("demo", "hello", "target screen unreadable")]
+        assert not self._literal_sent(calls)
+
+    def test_force_into_a_busy_target_needs_the_last_screen_too(
+            self, monkeypatch, blind_screen):
+        calls = self._patch(monkeypatch, "", project_state="BUSY")
+        with pytest.raises(SystemExit):
+            ccm_send.cmd_send(["demo", "--force", "--now", "hello"])
+        assert not self._literal_sent(calls)
+
+    def test_a_subagents_permit_needs_the_last_screen_too(
+            self, monkeypatch, blind_screen):
+        calls = self._patch(monkeypatch, "", project_state="PERMIT")
+        monkeypatch.setattr(ccm_send.ccm_signals, "permit_is_subagent_only",
+                            lambda d, s: True)
+        monkeypatch.setattr(ccm_send, "_recheck_delivery_state", lambda *a: "IDLE")
+        with pytest.raises(SystemExit):
+            ccm_send.cmd_send(["demo", "--now", "hello"])
+        assert not self._literal_sent(calls)
+
+    def test_a_screen_read_at_the_second_try_is_used(self, monkeypatch, blind_screen):
+        screens = iter(["", "", "", ""])
+        calls = self._patch(
+            monkeypatch, lambda args: next(screens, composer_screen("\u276f ")))
         ccm_send.cmd_send(["demo", "--now", "hello"])
         assert self._literal_sent(calls)
 
-    def test_unreadable_composer_fails_open(self, monkeypatch):
-        """An empty capture (tmux hiccup) must not break an otherwise
-        ordinary send — the same fail-open call
-        `_recheck_delivery_state` makes. Pinned so a future
-        tightening is a deliberate choice, not a side effect."""
-        calls = self._patch(monkeypatch, "")
+    @pytest.mark.parametrize("shown", [
+        "Allow?\n \u276f 1. Yes\n Enter to confirm \u00b7 Esc to cancel",
+        composer_screen("\u276f typed meanwhile")])
+    def test_the_last_screen_read_before_typing_decides(self, monkeypatch, shown):
+        """However many earlier ones showed an empty input box."""
+        seen = []
+
+        def reads(until):
+            def capture(args):
+                seen.append(args)
+                return composer_screen("\u276f ") if len(seen) < until else shown
+            return capture
+        calls = self._patch(monkeypatch, reads(10**6))
         ccm_send.cmd_send(["demo", "--now", "hello"])
-        assert self._literal_sent(calls)
+        first_key = next(i for i, c in enumerate(calls)
+                         if c[0] == "send-keys" and "-l" in c)
+        looks = sum(c[0] == "capture-pane" for c in calls[:first_key])
+        seen.clear()
+        calls = self._patch(monkeypatch, reads(looks))
+        with pytest.raises(SystemExit):
+            ccm_send.cmd_send(["demo", "--now", "hello"])
+        assert not self._literal_sent(calls)
 
     def test_draft_found_via_alternate_screen(self, monkeypatch):
         """When the normal capture comes back empty the guard retries
@@ -2282,7 +2366,7 @@ class TestComposerDraftGuard:
         assert not self._literal_sent(calls)
 
     def test_unreadable_attribute_capture_uses_unreadable_composer_policy(
-        self, monkeypatch
+        self, monkeypatch, blind_screen
     ):
         """Without a readable snapshot there is no draft observation to merge."""
         def capture(args):
@@ -2290,8 +2374,9 @@ class TestComposerDraftGuard:
                 return ""
             return composer_screen("❯ half-typed thought")
         calls = self._patch(monkeypatch, capture)
-        ccm_send.cmd_send(["demo", "--now", "hello"])
-        assert self._literal_sent(calls)
+        with pytest.raises(SystemExit):
+            ccm_send.cmd_send(["demo", "--now", "hello"])
+        assert not self._literal_sent(calls)
 
 
 class TestControlCharacters:

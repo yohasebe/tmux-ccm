@@ -1,5 +1,6 @@
 """Each tmux server has its own message queues (`ccm_spool.root`)."""
 import os
+import shutil
 import subprocess
 import sys
 import threading
@@ -12,6 +13,7 @@ from unittest.mock import Mock
 import pytest
 
 import ccm_core
+import ccm_pane_state
 import ccm_send
 import ccm_sidekick_notify as notify
 import ccm_spool
@@ -142,8 +144,9 @@ def test_what_may_still_wait_for_a_project(on, monkeypatch):
     assert not ccm_spool.may_have_waiting("demo")
     ccm_spool.enqueue("demo", "tester", "for a")
     assert ccm_spool.may_have_waiting("demo")
+    assert not ccm_spool.may_have_waiting("./demo")
     (message,) = Path(ccm_spool.root(), "demo").glob("*.msg")
-    claimed = message.rename(f"{message}.delivering")
+    claimed = message.rename(f"{message}.claimed")
     assert ccm_spool.may_have_waiting("demo")
     (message.parent / "held").mkdir()
     claimed.rename(message.parent / "held" / message.name)
@@ -160,8 +163,8 @@ def test_a_message_whose_delivery_was_cut_off_waits_again(on, typed, state):
     ccm_spool.enqueue("demo", "tester", "for a")
     pdir = Path(ccm_spool.root(), "demo")
     (message,) = pdir.glob("*.msg")
-    message.rename(f"{message}.delivering")
-    lock = Path(f"{pdir}.lock")
+    message.rename(f"{message}.claimed")
+    lock = pdir / ccm_spool._LOCK
     lock.mkdir()  # still being delivered
     ccm_spool.reconcile_spools([demo(state)])
     assert not message.exists()
@@ -178,7 +181,7 @@ def same_name(body_cut_off, body_waiting):
     ccm_spool.enqueue("demo", "tester", body_cut_off)
     pdir = Path(ccm_spool.root(), "demo")
     (message,) = pdir.glob("*.msg")
-    message.rename(f"{message}.delivering")
+    message.rename(f"{message}.claimed")
     message.write_text(body_waiting)
     return message
 
@@ -188,14 +191,14 @@ def test_a_message_put_back_replaces_no_other(on, typed):
     ccm_spool.reconcile_spools([demo("BUSY")])
     waiting = sorted(message.parent.glob("*.msg"))
     assert [m.read_text() for m in waiting] == ["second", "first"]
-    assert list(message.parent.glob("*.delivering")) == []
+    assert list(message.parent.glob("*.claimed")) == []
 
 
 def test_a_claim_replaces_no_other(on, monkeypatch):
     monkeypatch.setattr(ccm_spool, "_deliverable_pane", lambda win: (None, "busy"))
     message = same_name("first", "second")
     assert ccm_spool._deliver(demo(), str(message.parent), [message.name]) is False
-    assert Path(f"{message}.delivering").read_text() == "first"
+    assert Path(f"{message}.claimed").read_text() == "first"
     assert message.read_text() == "second"
 
 
@@ -217,7 +220,7 @@ def test_a_new_message_takes_no_name_in_delivery(on, monkeypatch):
     monkeypatch.setattr(time, "time", lambda: now)
     ccm_spool.enqueue("demo", "tester", "first")
     (message,) = Path(ccm_spool.root(), "demo").glob("*.msg")
-    message.rename(f"{message}.delivering")
+    message.rename(f"{message}.claimed")
     ccm_spool.enqueue("demo", "tester", "second")
     assert not message.exists()
 
@@ -456,7 +459,7 @@ def test_a_send_replaces_no_message_on_its_way_back(slow_naming):
     ccm_spool.enqueue("demo", "tester", "waiting")
     pdir = Path(ccm_spool.SPOOL_ROOT) / "demo"
     (message,) = pdir.glob("*.msg")
-    Path(f"{message}.delivering").write_text("cut off")
+    Path(f"{message}.claimed").write_text("cut off")
     _together(lambda: ccm_spool._requeue_interrupted(str(pdir)),
               _send_at_one_moment("new"))
     assert _waiting() == ["cut off", "new", "waiting"]
@@ -490,7 +493,7 @@ def test_a_send_sees_a_message_that_returns_to_its_name(on, monkeypatch, back):
     monkeypatch.setattr(ccm_spool, "_taken", look)
     monkeypatch.setattr(ccm_spool, "_deliverable_pane", no_pane)
     if back == "interrupted":
-        message.rename(f"{message}.delivering")
+        message.rename(f"{message}.claimed")
         claimed.set()
     with ThreadPoolExecutor(1) as pool:
         def send():
@@ -525,7 +528,7 @@ def test_a_delivery_without_the_naming_lock_claims_nothing(one_waiting):
         with pytest.raises(OSError):
             ccm_spool.enqueue("demo", "tester", "another body")
     assert _waiting() == ["one body"]
-    assert not list(pdir.glob("*.delivering"))
+    assert not list(pdir.glob("*.claimed"))
 
 
 def test_a_message_that_cannot_be_put_back_is_still_listed(
@@ -560,7 +563,7 @@ def test_a_pass_waits_for_a_held_lock_once(on, monkeypatch):
         ccm_spool.enqueue(name, "tester", "body")
         pdir = Path(ccm_spool.SPOOL_ROOT) / name
         (message,) = pdir.glob("*.msg")
-        message.rename(f"{message}.delivering")
+        message.rename(f"{message}.claimed")
         held.append(ccm_spool._naming(str(pdir)))
     for lock in held:
         lock.__enter__()
@@ -667,3 +670,221 @@ def test_outside_tmux_the_default_server_is_asked_once(monkeypatch):
     assert REAL_SOCKET() is None
     assert REAL_SOCKET() == "/sockets/default"
     assert REAL_SOCKET() == "/sockets/default"
+
+
+# ─── names, old claims, records ───
+
+def folds_case(directory):
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "probe").touch()
+    return (directory / "PROBE").exists()
+
+
+@pytest.fixture
+def one_directory(monkeypatch):
+    """`demo` and `Demo` have one queue directory, on any volume."""
+    same = os.path.samefile
+
+    def samefile(a, b):
+        a, b = (os.path.join(os.path.dirname(p), os.path.basename(p).lower())
+                for p in (a, b))
+        return same(a, b)
+    monkeypatch.setattr(ccm_spool.os.path, "samefile", samefile)
+
+
+def test_a_queue_is_refused_to_names_that_share_its_directory(on, monkeypatch, one_directory):
+    ccm_spool.enqueue("demo", "tester", "first")
+    monkeypatch.setattr(ccm_spool, "registered_windows",
+                        lambda: {"demo": {"@5"}, "Demo": {"@6"}})
+    for name in ("demo", "Demo"):
+        with pytest.raises(OSError, match="same queue directory"):
+            ccm_spool.enqueue(name, "tester", "second")
+    assert ccm_spool.pending_counts() == {"demo": 1}
+
+
+def test_messages_in_a_shared_directory_go_to_neither(on, typed, one_directory):
+    ccm_spool.enqueue("demo", "tester", "for one of them")
+    both = {"demo": {demo().window_id}, "Demo": {"@6"}}
+    ccm_spool.reconcile_spools([demo()], registry=lambda: both)
+    assert typed == []
+    ccm_spool.reconcile_spools([demo()], registry=lambda: {"demo": both["demo"]})
+    assert typed == [["for one of them"]]
+
+
+@pytest.fixture
+def respelled(on, tmp_path, monkeypatch):
+    """`demo` is registered, and `Demo` left a queue directory."""
+    if not folds_case(tmp_path / "volume"):
+        pytest.skip("the volume tells letter cases apart")
+    pdir = Path(ccm_spool.root(), "Demo")
+    pdir.mkdir(parents=True)
+    monkeypatch.setattr(ccm_spool, "registered_windows", lambda: {"demo": {"@5"}})
+    return pdir
+
+
+@pytest.mark.parametrize("left", [None, "1000-tester.msg", "held/1000-tester.msg", "a.notice"])
+def test_a_respelled_project_queues_nothing_in_the_old_directory(respelled, left):
+    if left:
+        (respelled / left).parent.mkdir(exist_ok=True)
+        (respelled / left).write_text("for Demo")
+    with pytest.raises(OSError, match=f"that of Demo; .* delete {respelled}$"):
+        ccm_spool.enqueue("demo", "tester", "for demo")
+    assert os.listdir(respelled.parent) == ["Demo"]
+    assert ccm_spool.pending_counts() == ({"Demo": 1} if left == "1000-tester.msg" else {})
+    shutil.rmtree(respelled)
+    ccm_spool.enqueue("demo", "tester", "for demo")
+    assert ccm_spool.pending_counts() == {"demo": 1}
+
+
+@pytest.mark.parametrize("kind", ["expired", "held"])
+@pytest.mark.parametrize("action", ["show", "resend", "discard"])
+def test_a_record_is_reached_only_by_the_name_of_its_project(
+        respelled, monkeypatch, kind, action):
+    record = respelled / kind / "1000-tester.msg"
+    record.parent.mkdir()
+    record.write_text("for Demo")
+    sent = Mock()
+    monkeypatch.setattr(ccm_send, "cmd_send", sent)
+    with ccm_core.raise_on_die(), pytest.raises(ccm_core.CCMError, match="no such record"):
+        ccm_spool.cmd_spool([action, kind, "1000-tester", "demo", "--yes"])
+    assert record.read_text() == "for Demo"
+    sent.assert_not_called()
+    assert ccm_spool.read_record(kind, "1000-tester", "Demo") == "for Demo"
+
+
+def test_a_record_that_is_not_there_makes_no_directory(on):
+    for action in ("show", "resend", "discard"):
+        with ccm_core.raise_on_die(), pytest.raises(ccm_core.CCMError, match="record"):
+            ccm_spool.cmd_spool([action, "expired", "1000-tester", "demo", "--yes"])
+        with ccm_core.raise_on_die(), pytest.raises(ccm_core.CCMError, match="record|resent"):
+            ccm_spool.cmd_spool([action, "notice-held", "a" * 64, "demo", "--yes"])
+    assert files() == {}
+    assert not Path(ccm_spool.root(), "demo").exists()
+
+
+def test_a_name_no_directory_can_have_stops_no_other_queue(on, typed, monkeypatch):
+    windows = {"demo": {demo().window_id}, "x" * 300: {"@6"}, "a/b": {"@7"},
+               "./demo": {"@8"}, "demo/": {"@9"}}
+    same = os.path.samefile
+
+    def samefile(a, b):
+        if a.endswith("a/b"):
+            raise PermissionError(a)
+        return same(a, b)
+    monkeypatch.setattr(ccm_spool.os.path, "samefile", samefile)
+    monkeypatch.setattr(ccm_spool, "registered_windows", lambda: windows)
+    ccm_spool.enqueue("demo", "tester", "body")
+    for name in ("x" * 300, "a/b", "./demo", "demo/", ".."):
+        with pytest.raises(OSError):
+            ccm_spool.enqueue(name, "tester", "body")
+    ccm_spool.reconcile_spools([demo()], registry=lambda: windows)
+    assert typed == [["body"]]
+
+
+def test_a_queue_that_cannot_be_compared_holds_no_other_back(on, typed, monkeypatch):
+    other = project("other", window_id="@6")
+    windows = {"demo": {demo().window_id}, "other": {"@6"}}
+    for name in windows:
+        ccm_spool.enqueue(name, "tester", name)
+    sharing = ccm_spool._sharing
+
+    def refuse(name, names):
+        if name == "demo":
+            raise PermissionError(name)
+        return sharing(name, names)
+    monkeypatch.setattr(ccm_spool, "_sharing", refuse)
+    ccm_spool.reconcile_spools([demo(), other], registry=lambda: windows)
+    assert typed == [["other"]]
+
+
+def test_nothing_is_queued_while_the_projects_cannot_be_read(on, monkeypatch):
+    monkeypatch.setattr(ccm_spool, "registered_windows", lambda: None)
+    with pytest.raises(OSError, match="could not be asked"):
+        ccm_spool.enqueue("demo", "tester", "body")
+    assert ccm_spool.pending_counts() == {}
+
+
+def test_a_name_registered_during_the_pass_holds_the_shared_queue(on, typed, one_directory):
+    ccm_spool.enqueue("demo", "tester", "for one of them")
+    mine = {"demo": {demo().window_id}}
+    answers = [mine, {**mine, "Demo": {"@6"}}]
+    ccm_spool.reconcile_spools([demo()], registry=lambda: answers.pop(0))
+    assert answers == []
+    assert typed == []
+
+
+@pytest.mark.parametrize("recorded", [False, True])
+def test_a_claim_of_an_earlier_version_is_held_not_typed(on, typed, recorded):
+    """That version typed a message before it moved the claim."""
+    ccm_spool.enqueue("demo", "tester", "perhaps typed")
+    (message,) = Path(ccm_spool.root(), "demo").glob("*.msg")
+    message.rename(f"{message}.delivering")
+    held = message.parent / "held"
+    if recorded:
+        held.mkdir()
+        (held / message.name).write_text("another")
+    ccm_spool.reconcile_spools([demo()])
+    assert typed == []
+    assert not list(message.parent.glob("*.delivering"))
+    assert sorted(p.read_text() for p in held.glob("*.msg")) == (
+        ["another"] if recorded else []) + ["perhaps typed"]
+
+
+def test_a_record_is_kept_from_when_it_expired(on, monkeypatch):
+    ccm_spool.enqueue("demo", "tester", "late")
+    monkeypatch.setattr(ccm_spool.ccm_notify, "notify", lambda *a: None)
+    (message,) = Path(ccm_spool.root(), "demo").glob("*.msg")
+    start = time.time()
+    os.utime(message, (start, start))
+    expired = message.parent / "expired" / message.name
+    later = start + ccm_spool._EVIDENCE_KEEP_SEC + 86400
+    ccm_spool._expire_and_prune(str(message.parent), later)
+    assert expired.read_text() == "late"
+    ccm_spool._expire_and_prune(str(message.parent), later + ccm_spool._EVIDENCE_KEEP_SEC + 1)
+    assert not expired.exists()
+
+
+def test_a_record_whose_time_cannot_be_set_expires_later(on, monkeypatch):
+    ccm_spool.enqueue("demo", "tester", "late")
+    monkeypatch.setattr(ccm_spool.ccm_notify, "notify", lambda *a: None)
+    (message,) = Path(ccm_spool.root(), "demo").glob("*.msg")
+    later = time.time() + ccm_spool._EVIDENCE_KEEP_SEC + 86400
+    with monkeypatch.context() as m:
+        m.setattr(ccm_spool.os, "utime", Mock(side_effect=OSError))
+        assert ccm_spool._expire_and_prune(str(message.parent), later) == set()
+    assert message.read_text() == "late"
+    ccm_spool._expire_and_prune(str(message.parent), later)
+    assert (message.parent / "expired" / message.name).read_text() == "late"
+
+
+@pytest.mark.parametrize("name", ["demo.lock", "demo--lock", "delivery.lock"])
+def test_a_project_named_like_a_lock_has_a_queue(on, typed, name):
+    ccm_spool.enqueue(name, "tester", "for it")
+    assert ccm_spool.pending_counts() == {name: 1}
+    pdir = os.path.join(ccm_spool.root(), "demo")
+    os.makedirs(pdir)
+    assert ccm_spool._acquire_lock(pdir)
+    ccm_spool._release_lock(pdir)
+    ccm_spool.reconcile_spools([project(name)])
+    assert typed == [["for it"]]
+
+
+def test_claimed_messages_count_for_another_server(on):
+    ccm_spool.enqueue("demo", "tester", "for a")
+    (message,) = Path(ccm_spool.root(), "demo").glob("*.msg")
+    message.rename(f"{message}.claimed")
+    on("/sockets/b")
+    assert ccm_spool.queued_elsewhere() == 1
+
+
+def test_a_dialog_seen_after_an_empty_first_read_is_not_typed_into(monkeypatch):
+    pane = ccm_pane_state.PaneInfo("%51", "100", True, "claude", False, "101")
+    screens = iter(["", "", "Allow?\n ❯ 1. Yes\n Esc to cancel · Tab to amend"])
+    monkeypatch.setattr(ccm_core, "ps_snapshot",
+                        lambda: "100 1 100 zsh 00:05\n101 100 101 claude 00:05")
+    monkeypatch.setattr(ccm_core, "tmux_cmd",
+                        lambda *a, **k: next(screens, "") if a[0] == "capture-pane" else "")
+    monkeypatch.setattr(ccm_spool, "enumerate_window_panes", lambda *a: [pane])
+    monkeypatch.setattr(ccm_spool, "read_work_clock", lambda win: None)
+    assert ccm_spool._deliverable_pane("@5") == (None, "capture unreadable")
+    assert ccm_spool._deliverable_pane("@5") == (None, "raw state PERMIT")

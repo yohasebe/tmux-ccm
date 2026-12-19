@@ -57,7 +57,7 @@ def test_a_project_without_a_window_id_is_not_typed_into(tmp_path, monkeypatch):
                         lambda w: pytest.fail(f"looked for a pane in {w}"))
     monkeypatch.setattr(ccm_send, "_type_body", lambda *a, **k: pytest.fail("typed"))
     pdir = os.path.join(str(tmp_path), "demo")
-    assert ccm_spool._deliver_one(_project(window_id=""), pdir, msg_id + ".msg") is False
+    assert ccm_spool._deliver(_project(window_id=""), pdir, [msg_id + ".msg"]) is False
     assert len(ccm_spool._pending(pdir)) == 1
 
 
@@ -719,7 +719,7 @@ class TestReconcileDelivery:
     def test_held_lock_skips_the_project(self, spool_root, monkeypatch):
         typed, _ = self._stub_delivery(monkeypatch)
         ccm_spool.enqueue("demo", "tester", "body")
-        os.mkdir(os.path.join(spool_root, "demo.lock"))
+        os.mkdir(os.path.join(spool_root, "demo", ccm_spool._LOCK))
         ccm_spool.reconcile_spools([_project(state="IDLE")])
         assert not typed
         assert len(_pending(spool_root)) == 1
@@ -727,7 +727,7 @@ class TestReconcileDelivery:
     def test_stale_lock_is_reclaimed(self, spool_root, monkeypatch):
         typed, _ = self._stub_delivery(monkeypatch)
         ccm_spool.enqueue("demo", "tester", "body")
-        lock = os.path.join(spool_root, "demo.lock")
+        lock = os.path.join(spool_root, "demo", ccm_spool._LOCK)
         os.mkdir(lock)
         old = time.time() - (ccm_spool._LOCK_STALE_SEC + 10)
         os.utime(lock, (old, old))
@@ -755,7 +755,7 @@ class TestReconcileDelivery:
         with open(os.path.join(pdir, "1000-tester.msg"), "w") as f:
             f.write("claimed already")
         # Simulate the race: the claim rename finds no source file.
-        ccm_spool._deliver_one(_project(), pdir, "9999-tester.msg")
+        ccm_spool._deliver(_project(), pdir, ["9999-tester.msg"])
         assert not typed
 
     def test_typing_failure_leaves_the_messages_for_review(

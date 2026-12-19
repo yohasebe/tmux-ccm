@@ -423,6 +423,33 @@ class TestFastPathSkipsMaintenanceSideEffects:
             "notifications")
 
 
+class TestDashboardOfAnotherServer:
+    """The servers share the temp directory; only a dashboard of this
+    server does this server's detection."""
+
+    @pytest.mark.parametrize("pid_file,stands_back", [
+        ("dashboard.pid", True), ("dashboard-dock.pid", True),
+        ("dashboard-0123456789ab.pid", False)])
+    def test_which_dashboard_takes_over_detection(
+            self, monkeypatch, tmp_path, pid_file, stands_back):
+        monkeypatch.setattr(inject_status, "CCM_TMP_DIR", str(tmp_path))
+        (tmp_path / pid_file).write_text(f"{os.getpid()}\n")
+        monkeypatch.setattr(inject_status, "detect_external_status_change", lambda: None)
+        monkeypatch.setattr(inject_status, "sanitize_orig_status", lambda: None)
+        monkeypatch.setattr(inject_status, "tmux_cmd", lambda *a, **k: "")
+
+        class Listed(Exception):
+            pass
+
+        def listing(**kwargs):
+            raise Listed(kwargs)
+        monkeypatch.setattr(inject_status, "build_project_list", listing)
+        with pytest.raises(Listed) as seen:
+            inject_status._inject_status_impl()
+        assert seen.value.args[0] == {"fast": stands_back,
+                                      "record_sidekicks": not stands_back}
+
+
 class TestSubagentRequestNotification:
     """A footer-only PERMIT is notified only when a fresh hook backs
     it. A subagent's request still waiting is such a hook, also after

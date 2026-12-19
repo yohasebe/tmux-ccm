@@ -181,6 +181,13 @@ def test_the_dock_pid_file_is_not_a_popup(pid_dir):
     assert dashboard_refresh.popup_dashboard_alive() is False
 
 
+def test_a_popup_of_another_server_is_not_seen(pid_dir, monkeypatch):
+    (pid_dir / "dashboard.pid").write_text(f"{os.getpid()}\n/sockets/a\n", encoding="utf-8")
+    assert dashboard_refresh.popup_dashboard_alive() is True
+    monkeypatch.setattr(dashboard_refresh.ccm_core, "tmux_socket", lambda: "/sockets/b")
+    assert dashboard_refresh.popup_dashboard_alive() is False
+
+
 @pytest.mark.parametrize("content", ["", "not a pid"])
 def test_an_unreadable_pid_file_means_no_popup(pid_dir, content):
     (pid_dir / "dashboard.pid").write_text(content, encoding="utf-8")

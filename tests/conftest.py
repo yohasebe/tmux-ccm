@@ -384,7 +384,36 @@ def one_tmux_server(monkeypatch):
     restore; tests about several servers set their own."""
     import ccm_core
     import ccm_owner
+    import ccm_spool
     monkeypatch.setattr(ccm_owner, "current",
                         lambda query=None: ccm_owner.Server(4242, 1000000000, "/sockets/a"))
     monkeypatch.setattr(ccm_core, "DEFAULT_SOCKET", "/sockets/a")
     monkeypatch.setattr(ccm_core, "tmux_socket", lambda: "/sockets/a")
+    monkeypatch.setattr(ccm_spool, "registered_windows", lambda: {})
+
+
+@pytest.fixture(autouse=True)
+def send_sees_a_screen(request, monkeypatch):
+    """`ccm send` types nothing on a screen it cannot read. Where a
+    test's tmux answers nothing, the last look before typing finds an
+    idle input box; a test about unreadable screens asks for
+    `blind_screen`."""
+    import ccm_send
+    if "blind_screen" in request.fixturenames:
+        return
+
+    def readable(pane):
+        plain, attributed = ccm_send.capture_composer_snapshot(pane)
+        if plain.strip():
+            return plain, attributed
+        rule = "\u2500" * 40
+        screen = f"{rule}\n\u276f \n{rule}"
+        return screen, screen
+    monkeypatch.setattr(ccm_send, "_readable_screen", readable)
+
+
+@pytest.fixture
+def blind_screen(monkeypatch):
+    """The real reading of the screen, without its waits."""
+    import ccm_send
+    monkeypatch.setattr(ccm_send.time, "sleep", lambda seconds: None)

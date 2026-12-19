@@ -129,7 +129,7 @@ def detect_external_status_change():
             ("set", "-g", "@ccm-orig-sr-length", orig_len),
         )
         # Clear cache to force re-injection
-        cache_file = os.path.join(CCM_TMP_DIR, "status-cache")
+        cache_file = ccm_core.server_file(CCM_TMP_DIR, "status-cache")
         try:
             os.unlink(cache_file)
         except OSError:
@@ -597,17 +597,9 @@ def _inject_status_impl(force_fast=False):
     # Both inject-status and dashboard write @ccm_prev_state via _set_win_state;
     # running both causes state flickering between different detection results.
     # The popup and the docked dashboard keep separate pid files.
-    dashboard_running = False
-    for name in ("dashboard.pid", "dashboard-dock.pid"):
-        dash_pidfile = os.path.join(CCM_TMP_DIR, name)
-        if not os.path.exists(dash_pidfile):
-            continue
-        try:
-            dash_pid = int(open(dash_pidfile, encoding="utf-8").read().strip())
-            os.kill(dash_pid, 0)
-            dashboard_running = True
-        except (ProcessLookupError, ValueError, PermissionError, OSError):
-            pass
+    dashboard_running = any(
+        ccm_core.running_dashboard(CCM_TMP_DIR, name) is not None
+        for name in ("dashboard.pid", "dashboard-dock.pid"))
 
     # Get mode
     mode = tmux_cmd("show-option", "-gqv", "@ccm-status-line") or "2"
@@ -643,7 +635,7 @@ def _inject_status_impl(force_fast=False):
         # Desktop notifications on state transitions
         # Read previous states BEFORE build_project_list overwrites them
         # (build_project_list already ran above, so we use a cache file approach)
-        notify_cache = os.path.join(CCM_TMP_DIR, "notify-cache")
+        notify_cache = ccm_core.server_file(CCM_TMP_DIR, "notify-cache")
         prev_states = {}
         try:
             if os.path.exists(notify_cache):
@@ -739,7 +731,7 @@ def _inject_status_impl(force_fast=False):
 
     # Status bar rendering (continues even when dashboard is running,
     # using fast-mode project list to stay in sync without race conditions)
-    cache_file = os.path.join(CCM_TMP_DIR, "status-cache")
+    cache_file = ccm_core.server_file(CCM_TMP_DIR, "status-cache")
     prev_status = ""
     try:
         if os.path.exists(cache_file):

@@ -717,7 +717,7 @@ _RESET_WINDOW_OPTIONS = (
     "@ccm_shell_history",
     "@ccm_bg_active",
     "@ccm_permit_where",
-    "@ccm_sidekick_badge",
+    ccm_core.SIDEKICK_BADGE_OPTION,
 )
 
 

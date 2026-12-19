@@ -58,8 +58,8 @@ from ccm_composer import (
 )
 from ccm_constants import external_agent_name
 from ccm_pane_state import (
-    capture_composer_snapshot, detect_pane_state, enumerate_window_panes,
-    read_work_clock,
+    capture_composer_snapshot, capture_pane_rows, detect_pane_state,
+    enumerate_window_panes, read_work_clock, screen_rows, shows_dialog,
 )
 
 
@@ -579,7 +579,8 @@ def _recheck_delivery_state(win_target, pane_target):
     Returns the raw state, or None when delivery resolution already
     fell back to the window target (no pane was pinned), or when a
     pinned pane missing from the window's pane list is confirmed in
-    the window by its own id (its screen is then not read). None fails
+    the window by its own id (its screen is then not read), or when the
+    screen came back empty. None fails
     OPEN: refusing there would break ordinary sends. `"UNPLACED"`
     when a pinned pane is not shown in the window and tmux does not
     confirm it is there: a pane id follows its pane, so typing to it
@@ -592,11 +593,14 @@ def _recheck_delivery_state(win_target, pane_target):
                 pane_target, win_target):
             return "UNPLACED"
         return None
-    return detect_pane_state(
+    rows = capture_pane_rows(pane.pane_id)
+    state = detect_pane_state(
         pane.pane_pid, pane.pane_id, ps_lines, str(os.getpgrp()),
         current_command=pane.current_command,
-        stored_clock=read_work_clock(win_target),
+        stored_clock=read_work_clock(win_target), rows=rows,
     )
+    # A screen that could not be read shows no dialog either way.
+    return None if state == "IDLE" and not rows else state
 
 
 # ─── Composer-draft guard ───
@@ -608,18 +612,11 @@ def _recheck_delivery_state(win_target, pane_target):
 # refuses while a draft is present. This shrinks the mixing race from
 # "the whole IDLE period" to the capture→send-keys gap;
 # that residual TOCTOU cannot be closed from outside the TUI and is
-# accepted. Fail-OPEN when no composer line is visible at all: a
-# transient capture error must not break sends that worked before
-# this guard existed — the same call `_recheck_delivery_state` makes.
-def _composer_draft_fragment(pane_target):
-    """Return a one-line fragment of the draft in the target pane's
-    composer, or None when the composer is bare (or unreadable).
-
-    Which line is the composer is the whole question — see
-    `composer_draft_fragment`, which both this and the spool's
-    delivery check call so they cannot answer it differently."""
-    plain, attributed = capture_composer_snapshot(pane_target)
-    return composer_draft_fragment(plain, pane_text_attributed=attributed)
+# accepted. A screen that stays empty is refused: neither a draft nor a
+# dialog would be seen on it.
+# Which line is the composer is the whole question — see
+# `composer_draft_fragment`, which both `cmd_send` and the spool's
+# delivery check call so they cannot answer it differently.
 
 
 _SEND_USAGE = (
@@ -681,15 +678,24 @@ def _busy_refusal(project_name, when, no_enter):
         "that is what you want.")
 
 
-def _agents_tui_blocks_send(pane_target, project_name, message, now):
-    """Refuse or queue delivery into an agents dispatch box."""
-    raw_tail = ccm_core.tmux_cmd(
-        "capture-pane", "-t", pane_target, "-p", "-S", "-10"
-    ) or ""
-    if not raw_tail.strip():
-        raw_tail = ccm_core.tmux_cmd(
-            "capture-pane", "-a", "-t", pane_target, "-p", "-S", "-10"
-        ) or ""
+#: How long a Claude that `--start` launched may read as a shell before
+#: its message is left untyped.
+_LAUNCH_SETTLE_SEC = 3.0
+
+
+def _readable_screen(pane_target):
+    """`capture_composer_snapshot`, tried again briefly while it comes
+    back empty (a tmux hiccup)."""
+    for wait in (0.1, 0.2, None):
+        plain, attributed = capture_composer_snapshot(pane_target)
+        if plain.strip() or wait is None:
+            return plain, attributed
+        time.sleep(wait)
+
+
+def _agents_tui_blocks_send(raw_tail, project_name, message, now):
+    """Refuse or queue delivery into an agents dispatch box, when the
+    screen `raw_tail` shows one."""
     if ccm_core.is_agents_tui(raw_tail):
         if not now:
             _queue_message(
@@ -1137,7 +1143,7 @@ def cmd_send(args):
         ccm_core.ccm_die(_busy_refusal(project_name, "is BUSY", no_enter))
 
     if state == "IDLE" and _agents_tui_blocks_send(
-            pane_target, project_name, message, now):
+            capture_composer_snapshot(pane_target)[0], project_name, message, now):
         return
 
     # Confirmation prompt (skip when piping or --yes)
@@ -1169,8 +1175,16 @@ def cmd_send(args):
     # PERMIT in the meantime must never receive the body (it would
     # be typed into the permission dialog). A None result (pane no
     # longer enumerable) fails open, matching the delivery-pane
-    # resolution fallback.
+    # resolution fallback, except in a pane where Claude was just launched.
     rechecked = _recheck_delivery_state(window_ref, pane_target)
+    # Just launched, Claude can be missing from the process list for a
+    # moment. One that stays away, or whose pane cannot be read, may have
+    # gone back to the shell.
+    deadline = time.monotonic() + _LAUNCH_SETTLE_SEC
+    while (did_launch and rechecked in ("SHELL", None)
+           and time.monotonic() < deadline):
+        time.sleep(0.25)
+        rechecked = _recheck_delivery_state(window_ref, pane_target)
     if rechecked == "UNPLACED":
         ccm_core.ccm_die(
             f"The pane chosen in {project_name} could not be confirmed in "
@@ -1187,6 +1201,14 @@ def cmd_send(args):
             "its screen could not be read again before typing — send "
             "refused. Retry, or wait for the request to be answered."
         )
+    if rechecked is None and did_launch:
+        if not now:
+            _queue_message(project_name, message,
+                           "Claude could not be seen running after its launch")
+            return
+        ccm_core.ccm_die(
+            f"Claude was launched in {project_name}, but could not be seen "
+            "running there just before typing — nothing typed. Retry.")
     if rechecked == "PERMIT":
         if not now:
             _queue_message(project_name, message,
@@ -1198,12 +1220,9 @@ def cmd_send(args):
             "keystrokes; resolve the dialog in the target pane, then "
             "retry."
         )
-    if rechecked == "SHELL" and not did_launch:
+    if rechecked == "SHELL":
         # SHELL means no claude under the pane — the body would be
-        # typed into a bare shell (the same shape
-        # class). The --start path is exempt: it just launched Claude
-        # and the wait loop confirmed IDLE a moment ago, so a raw
-        # SHELL reading there is detection lag, not a dead session.
+        # typed into a bare shell.
         if not now:
             _queue_message(project_name, message,
                            "target no longer hosts a running Claude")
@@ -1227,14 +1246,36 @@ def cmd_send(args):
     # as copy-mode bindings rather than typed input.
     _send_keys(pane_target, "-X", "cancel", label="pre-cancel")
 
-    # Composer-draft guard (see the note above
-    # `_composer_draft_fragment`). Runs after the mode cancel so the
+    # Composer-draft guard (see the note under that heading). Runs after the mode cancel so the
     # capture reads the live composer, and before any payload
     # keystrokes. Applies to every delivery path — including `--force`
     # (queueing into a BUSY turn must not also merge into a draft) and
     # `--start` (the user may have typed into the freshly launched
     # composer during the IDLE wait).
-    draft = _composer_draft_fragment(pane_target)
+    # The last look before typing, and one screen for all of it: it can
+    # show a dialog or another view that the checks above could not read,
+    # or that opened since (confirmation, startup and leaving a mode all
+    # take time). Applies to --force and --start too.
+    plain, attributed = _readable_screen(pane_target)
+    if not plain.strip():
+        if not now:
+            _queue_message(project_name, message, "target screen unreadable")
+            return
+        ccm_core.ccm_die(
+            f"The screen of {project_name} could not be read, so a dialog or "
+            "a draft there would not be seen — nothing typed. Retry.")
+    if shows_dialog(screen_rows(plain)):
+        if not now:
+            _queue_message(project_name, message,
+                           "target transitioned to PERMIT mid-send")
+            return
+        ccm_core.ccm_die(
+            f"{project_name} shows a dialog now — send refused. PERMIT "
+            "never receives keystrokes; resolve the dialog in the target "
+            "pane, then retry.")
+    if _agents_tui_blocks_send(plain, project_name, message, now):
+        return
+    draft = composer_draft_fragment(plain, pane_text_attributed=attributed)
     if draft is not None:
         if not now:
             _queue_message(
@@ -1248,11 +1289,6 @@ def cmd_send(args):
             f"  Draft: \"{draft}\"\n"
             "  Finish or clear the draft in the target pane, then retry."
         )
-
-    # Confirmation, startup and mode cancellation can change the TUI.
-    # Check every delivery path, including --force and --start.
-    if _agents_tui_blocks_send(pane_target, project_name, message, now):
-        return
 
     # Literal send, converting `\n` into M-Enter (Claude Code's
     # "newline without submit" key) so the body is delivered as a

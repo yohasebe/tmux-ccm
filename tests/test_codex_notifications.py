@@ -1,6 +1,7 @@
 """Synthetic Codex hooks: no real model, settings, tmux or spool."""
 import json
 import os
+import shutil
 from pathlib import Path
 
 import pytest
@@ -110,7 +111,7 @@ def test_synthetic_approval_and_interrupt_sequences(world):
     assert notices.BINDING in world['options']
 
 
-@pytest.mark.parametrize('suffix', ['', '.delivering'])
+@pytest.mark.parametrize('suffix', ['', '.claimed'])
 def test_a_notice_waits_out_the_pass_that_delivers_a_message(world, monkeypatch, suffix):
     monkeypatch.setattr(ccm_send, 'pane_in_window', lambda *a: True)
     world['emit'](last_assistant_message='done')
@@ -145,13 +146,13 @@ def _pass(world):
         registry=lambda: {'demo': {'@1'}})
 
 
-@pytest.mark.parametrize('unreadable', [None, '.msg', '.msg.delivering'])
+@pytest.mark.parametrize('unreadable', [None, '.msg', '.msg.claimed'])
 def test_two_messages_of_one_name_are_each_typed_once(world, monkeypatch, unreadable):
     monkeypatch.setattr(ccm_send, 'pane_in_window', lambda *a: True)
     monkeypatch.setattr(ccm_send, 'composer_capacity', lambda pane: (80, 40))
     ccm_spool.enqueue('demo', 'tester', 'first body')
     (message,) = (Path(ccm_spool.SPOOL_ROOT) / 'demo').glob('*.msg')
-    message.rename(f'{message}.delivering')
+    message.rename(f'{message}.claimed')
     message.write_text('second body')
     if unreadable:
         left = _refuse_once(monkeypatch, 'lstat', lambda p: p == f"{str(message)[:-4]}{unreadable}")
@@ -219,7 +220,7 @@ def test_a_message_being_typed_is_not_listed_as_held(world, monkeypatch, capsys)
     during = []
 
     def check(*args, **kwargs):
-        os.utime(f'{pdir}.lock', (0, 0))  # a long body, or a sleep
+        os.utime(pdir / ccm_spool._LOCK, (0, 0))  # a long body, or a sleep
         during.append(ccm_spool.held_counts())
         ccm_spool.cmd_spool(['clear-held'])
         (record,) = (pdir / 'held').glob('*.msg')
@@ -1435,3 +1436,68 @@ def test_expiry_leaves_records_it_cannot_attribute(world):
     assert unbound.exists()
     assert unreadable.exists()
     assert odd.exists()
+
+
+def test_no_notice_goes_to_the_directory_of_another_spelling(world, monkeypatch):
+    monkeypatch.setattr(ccm_spool, 'spelled_otherwise', lambda project: 'Demo')
+    world['emit']()
+    assert records() == []
+
+
+def moved_to(name):
+    """The one notice of demo, in the directory of project `name`."""
+    root = Path(ccm_spool.root())
+    (path,) = (root / 'demo').glob('*.notice')
+    (root / name).mkdir()
+    return path.rename(root / name / path.name)
+
+
+def test_a_notice_is_that_of_the_project_it_names(world):
+    world['emit']()
+    path = moved_to('other')
+    record = json.loads(path.read_text())
+    path.write_text(json.dumps(dict(record, status='held')))
+    (shown,) = notices.attention_records()
+    assert shown['project'] == 'demo'
+    with ccm_core.raise_on_die(), pytest.raises(ccm_core.CCMError):
+        notices.record_action('discard', 'notice-held', record['id'], 'other', True)
+    assert json.loads(path.read_text())['status'] == 'held'
+    path.rename(Path(ccm_spool.root()) / 'demo' / path.name)
+    notices.record_action('discard', 'notice-held', record['id'], 'demo', True)
+    assert records()[0]['status'] == 'discarded'
+
+
+def test_a_notice_in_the_directory_of_another_project_is_not_typed(world):
+    world['emit']()
+    path = moved_to('other')
+    projects = [SimpleNamespace(name=n, state='IDLE') for n in ('demo', 'other')]
+    notices.reconcile(projects, set())
+    assert world['bodies'] == []
+    assert json.loads(path.read_text())['status'] == 'pending'
+    path.rename(Path(ccm_spool.root()) / 'demo' / path.name)
+    notices.reconcile(projects, set())
+    assert len(world['bodies']) == 1
+
+
+def test_clearing_old_states_makes_no_queue_directory(world):
+    world['emit']()
+    shutil.rmtree(Path(ccm_spool.root()) / 'demo')
+    world['now'] += notices.STATE_RETENTION + 60
+    notices.reconcile([], set())
+    assert not (Path(ccm_spool.root()) / 'demo').exists()
+
+
+def test_a_reception_kept_past_its_time_hides_no_missing_hook(world, monkeypatch, tmp_path):
+    monkeypatch.setenv('CODEX_HOME', str(tmp_path))
+    world['emit']()
+    (state,) = (Path(ccm_spool.root()) / '.sidekick').glob('*.json')
+    window = json.loads(state.read_text())['binding']['window']
+    shutil.rmtree(Path(ccm_spool.root()) / 'demo')
+    project = SimpleNamespace(name='new', window_id=window, window_ref=window,
+                              external_agents=('codex',))
+    received = 'new: no Codex hook reception'
+    assert received not in '\n'.join(notices.doctor_lines([project]))
+    world['now'] += notices.STATE_RETENTION + 60
+    notices.reconcile([], set())
+    assert state.exists()
+    assert received in '\n'.join(notices.doctor_lines([project]))

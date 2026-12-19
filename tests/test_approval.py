@@ -725,10 +725,10 @@ class TestSpoolForSecondWindow:
         import ccm_spool
         with patch.object(ccm_core, "tmux_query",
                           return_value="@5\tmain\n@9\tdup\n@9\tdup\n@7\t"):
-            assert ccm_spool.registered_windows() == {
+            assert ccm_core.registered_windows() == {
                 "main": {"@5"}, "dup": {"@9"}}
         with patch.object(ccm_core, "tmux_query", return_value=None):
-            assert ccm_spool.registered_windows() is None
+            assert ccm_core.registered_windows() is None
 
     @pytest.mark.parametrize("found", [
         [SimpleNamespace(name="renamed", window_id="@9")],

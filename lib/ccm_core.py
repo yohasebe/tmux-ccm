@@ -225,6 +225,29 @@ def socket_tag(socket_path):
     return hashlib.md5(socket_path.encode()).hexdigest()[:12]
 
 
+def server_file(directory, name):
+    """The path in `directory` of this tmux server's own `name`: the
+    servers share the temp directory. On the default socket, or when the
+    server is not known, it is `name` itself."""
+    socket_path = tmux_socket()
+    if socket_path not in (None, DEFAULT_SOCKET):
+        stem, ext = os.path.splitext(name)
+        name = f"{stem}-{socket_tag(socket_path)}{ext}"
+    return os.path.join(directory, name)
+
+
+def running_dashboard(directory, name):
+    """The pid in this server's dashboard file `name` when a process has
+    it, else None."""
+    try:
+        with open(server_file(directory, name), encoding="utf-8") as f:
+            pid = int(f.readline())
+        os.kill(pid, 0)
+        return pid
+    except (OSError, ValueError):
+        return None
+
+
 def tmux_query(*args, timeout=5, errors=None):
     """Like `tmux_cmd`, but a failure is None rather than "".
 

@@ -1,5 +1,6 @@
 """Default diagnostics retain problems while verbose retains evidence details."""
 import json
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -114,7 +115,8 @@ def test_codex_reception_is_per_window(monkeypatch, tmp_path):
     monkeypatch.setattr(ccm_core, 'tmux_cmd', lambda *args: 'on' if notices.OPTION in args else '')
     state = Path(ccm_spool.SPOOL_ROOT) / '.sidekick' / 'one.json'
     state.parent.mkdir(parents=True)
-    state.write_text(json.dumps({'received': 1, 'binding': {'window': '@1'}}))
+    received = time.time()
+    state.write_text(json.dumps({'received': received, 'binding': {'window': '@1'}}))
     # Bindings hold window IDs, which the projects carry.
     seen = []
     monkeypatch.setattr(ccm_core, 'tmux_query', lambda *args: seen.append(args) or ('on' if notices.OPTION in args else ''))
@@ -126,7 +128,7 @@ def test_codex_reception_is_per_window(monkeypatch, tmp_path):
     warnings = '\n'.join(text for warning, text in rows if warning)
     assert 'two: no Codex hook reception' in warnings
     assert 'one: no Codex hook reception' not in warnings
-    assert json.loads(state.read_text())['received'] == 1
+    assert json.loads(state.read_text())['received'] == received
 
 
 @pytest.mark.parametrize('status', ['expired', 'held', 'limited', 'uncertain', 'attempted', 'cancelled'])

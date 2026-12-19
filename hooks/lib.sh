@@ -710,15 +710,19 @@ _ccm_pane_is_watched() {
     # `CCM_TMP_DIR` when that is set. A pid left by a dashboard that
     # crashed may since belong to something else, so the process is
     # asked what it is, as the dashboard does before trusting the file.
-    local pane="$1" pid
-    local pidfile="${CCM_TMP_DIR:-${TMPDIR:-/tmp}/ccm-${UID}}/dashboard.pid"
-    if [[ -f "$pidfile" ]]; then
-        pid=$(cat "$pidfile" 2>/dev/null)
+    # Its second line names the tmux server the dashboard is open in.
+    local pane="$1" pid sock pidfile
+    local dir="${CCM_TMP_DIR:-${TMPDIR:-/tmp}/ccm-${UID}}"
+    for pidfile in "$dir"/dashboard.pid "$dir"/dashboard-*.pid; do
+        [[ -f "$pidfile" && "$pidfile" != */dashboard-dock* ]] || continue
+        pid="" sock=""
+        { read -r pid; read -r sock; } < "$pidfile" 2>/dev/null || true
+        [[ -z "$sock" || "$sock" == "${TMUX%,*,*}" ]] || continue
         if [[ "$pid" =~ ^[0-9]+$ ]] \
                 && ps -p "$pid" -o command= 2>/dev/null | grep -q 'dashboard\.py'; then
             return 1
         fi
-    fi
+    done
     tmux list-clients -F '#{pane_id} #{client_flags}' 2>/dev/null \
         | grep -Eq "^${pane} (.*,)?focused(,|\$)"
 }

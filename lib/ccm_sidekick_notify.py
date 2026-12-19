@@ -195,7 +195,7 @@ def _option(win, name):
 
 
 def _pdir(project):
-    if not project or project in ('.', '..') or os.path.basename(project) != project:
+    if not ccm_spool.can_have_queue(project):
         raise ValueError('invalid project name')
     path = Path(ccm_spool.root()) / project
     if path.is_symlink():
@@ -338,6 +338,8 @@ def _enqueue(state, payload, now, prepared_excerpt=None):
     if not context.get('target') or _option(context['window'], OPTION) != 'on':
         return
     event_id = _key([context['server'], context['session'], payload['turn_id'], 'Stop'])
+    if ccm_spool.spelled_otherwise(context['project']) is not None:
+        return  # the directory, and any notice in it, is another project's
     pdir = _pdir(context['project'])
     path = pdir / (event_id + '.notice')
     if path.exists():
@@ -565,7 +567,8 @@ def _expire_states(states, now):
     Such a record already reads as IDLE (HOOK_ACTIVITY_MAX_AGE), and the
     turns it remembers as closed are dropped after the same week, so no
     reader or late event loses anything. Each removal re-reads the record
-    under its project's lock, the lock the hook writes it under. Returns
+    under its project's lock, the lock the hook writes it under, and
+    waits while that project has no queue directory to lock. Returns
     the records kept."""
     kept = []
     for path, state in states:
@@ -658,7 +661,8 @@ def reconcile(projects, regular_pending):
                     record['status'] = 'limited'
                     _write(path, record)
                     continue
-                if (attempted or project in regular_pending or ccm_spool._pending(str(pdir))
+                if (attempted or binding['project'] != project
+                        or project in regular_pending or ccm_spool._pending(str(pdir))
                         or not any(p.name == project and p.state == 'IDLE' for p in projects)):
                     continue
                 pane, _ = ccm_spool._deliverable_pane(binding['window'], binding['target']['pane'])
@@ -755,10 +759,10 @@ def process_identity(pane_pid, ps_lines):
 
 def attention_records():
     result = []
-    for project, pdir in ccm_spool._iter_project_dirs():
+    for _, pdir in ccm_spool._iter_project_dirs():
         for path, record in _notices(pdir):
             if record['status'] in TERMINAL or record['status'] == 'attempted':
-                result.append({'project': project, 'kind': 'notice-' + record['status'],
+                result.append({'project': record['binding']['project'], 'kind': 'notice-' + record['status'],
                                'id': path.stem, 'sender': 'codex',
                                'age': ccm_spool._msg_age(time.time(), record['created']),
                                'preview': f"{record['count']} completion(s): " + (record.get('excerpt', '')
@@ -781,7 +785,9 @@ def _record(kind, msg_id, project):
     except ValueError:
         ccm_core.ccm_die('Invalid notification project.')
     record = _read(path)
-    if not record or 'notice-' + record.get('status', '') != kind:
+    # One directory can hold notices of two spellings of a name.
+    if (not record or 'notice-' + record.get('status', '') != kind
+            or record['binding']['project'] != project):
         ccm_core.ccm_die('Notification record changed or missing.')
     return path, record
 
@@ -800,6 +806,7 @@ def record_action(action, kind, msg_id, project, yes):
         ccm_core.ccm_die('Automatic notifications cannot be resent. Read the source pane instead.')
     if not yes:
         ccm_core.ccm_die('Review the record and pass --yes to discard it.')
+    _record(kind, msg_id, project)
     pdir = _pdir(project)
     if not ccm_spool._acquire_lock(str(pdir)):
         ccm_core.ccm_die('Spool is busy; retry later.')
@@ -947,9 +954,11 @@ def doctor_rows(projects):
         result.append((True, 'Codex hook reception: could not inspect records — check spool permissions'))
     latest = max((s.get('received', 0) for s in states), default=0)
     result.append((False, 'Recent Codex hook reception: ' + (f'{int(time.time() - latest)}s ago (not proof of current trust)' if latest else 'none observed')))
+    since = time.time() - STATE_RETENTION
     for project in active:
-        # Bindings record tmux's window ID.
-        if not any(s.get('received') and s.get('binding', {}).get('window') == project.window_id
+        # Bindings record tmux's window ID, which a restarted server
+        # gives out again.
+        if not any(s.get('received', 0) >= since and s.get('binding', {}).get('window') == project.window_id
                    for s in states):
             result.append((True, f'{project.name}: no Codex hook reception observed in the last {STATE_RETENTION // 86400} days — complete a turn in Codex; if this stays, check hook installation and trust in Codex'))
     counts = {}

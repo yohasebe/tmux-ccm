@@ -14,6 +14,7 @@ setup() {
     # pane each client is showing as its active one, and its flags.
     CLIENTS=("%3 attached,UTF-8")
     export TMPDIR="${BATS_TEST_TMPDIR}"
+    unset CCM_TMP_DIR FAKE_PID
     export TMUX_PANE="%7"
     tmux() {
         echo "$*" >> "$CALLS"
@@ -129,6 +130,27 @@ _wait_for_gate() {
     echo "$FAKE_PID" > "${CCM_TMP_DIR}/dashboard.pid"
     _ccm_mark_unread
     [[ "$(_set_calls)" -eq 1 ]]
+}
+
+@test "a dashboard covers only the tmux server it is open in" {
+    CLIENTS=("%7 attached,focused,UTF-8")
+    ps() { echo "python3 dashboard.py"; }
+    mkdir -p "${TMPDIR}/ccm-${UID}"
+    printf '%s\n%s\n' 4242 /sockets/b > "${TMPDIR}/ccm-${UID}/dashboard-0123456789ab.pid"
+    TMUX="/sockets/a,1,0" _ccm_mark_unread
+    [[ "$(_set_calls)" -eq 0 ]]
+    TMUX="/sockets/b,1,0" _ccm_mark_unread
+    [[ "$(_set_calls)" -eq 1 ]]
+}
+
+@test "the docked dashboard covers nothing" {
+    CLIENTS=("%7 attached,focused,UTF-8")
+    ps() { echo "python3 dashboard.py"; }
+    mkdir -p "${TMPDIR}/ccm-${UID}"
+    echo 4242 > "${TMPDIR}/ccm-${UID}/dashboard-dock.pid"
+    echo 4242 > "${TMPDIR}/ccm-${UID}/dashboard-dock-0123456789ab.pid"
+    _ccm_mark_unread
+    [[ "$(_set_calls)" -eq 0 ]]
 }
 
 @test "a pid that now belongs to some other process is not the dashboard" {

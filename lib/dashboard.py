@@ -816,16 +816,18 @@ def _pid_is_dashboard(pid):
 
 
 def acquire_pidfile(name="dashboard.pid"):
-    """Replace a previous dashboard of the same kind. The docked dashboard
+    """Replace a previous dashboard of the same kind in this tmux server.
+    The file holds the pid, then the server's socket, by which the hooks
+    tell the servers apart (`_ccm_pane_is_watched`). The docked dashboard
     keeps its own file, so opening a popup (menu, tree, filter) never
     ends it, and a new dock replaces only an old dock."""
-    pidfile = os.path.join(CCM_TMP_DIR, name)
+    pidfile = ccm_core.server_file(CCM_TMP_DIR, name)
     if not ccm_core.secure_tmp_root(CCM_TMP_DIR):
         sys.exit(f"Refusing to use {CCM_TMP_DIR}: it must be a directory owned by you, not a symlink")
     # Kill existing
     if os.path.exists(pidfile):
         try:
-            old_pid = int(open(pidfile, encoding="utf-8").read().strip())
+            old_pid = int(open(pidfile, encoding="utf-8").readline())
             # Verify the stale PID is actually a dashboard before
             # signalling it. After an unclean exit the pidfile
             # survives and the PID may have been recycled for an
@@ -841,7 +843,7 @@ def acquire_pidfile(name="dashboard.pid"):
         except (ProcessLookupError, ValueError, PermissionError, OSError):
             pass
     with open(pidfile, "w", encoding="utf-8") as f:
-        f.write(str(os.getpid()))
+        f.write(f"{os.getpid()}\n{ccm_core.tmux_socket() or ''}\n")
     return pidfile
 
 

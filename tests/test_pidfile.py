@@ -18,6 +18,7 @@ import types
 
 import pytest
 
+import ccm_core
 import dashboard
 
 
@@ -64,20 +65,28 @@ class TestAcquirePidfile:
                             is_dashboard=True)
         pidfile = dashboard.acquire_pidfile()
         assert kills == []
-        assert (tmp_path / "dashboard.pid").read_text() == str(os.getpid())
+        assert (tmp_path / "dashboard.pid").read_text() == f"{os.getpid()}\n/sockets/a\n"
         assert pidfile == os.path.join(str(tmp_path), "dashboard.pid")
+
+    def test_another_server_keeps_its_dashboard(self, tmp_path, monkeypatch):
+        kills = self._setup(tmp_path, monkeypatch, "424242")
+        monkeypatch.setattr(ccm_core, "tmux_socket", lambda: "/sockets/b")
+        pidfile = dashboard.acquire_pidfile()
+        assert kills == []
+        assert (tmp_path / "dashboard.pid").read_text() == "424242"
+        assert open(pidfile).read() == f"{os.getpid()}\n/sockets/b\n"
 
     def test_no_pidfile_just_writes(self, tmp_path, monkeypatch):
         kills = self._setup(tmp_path, monkeypatch, None)
         dashboard.acquire_pidfile()
         assert kills == []
-        assert (tmp_path / "dashboard.pid").read_text() == str(os.getpid())
+        assert (tmp_path / "dashboard.pid").read_text() == f"{os.getpid()}\n/sockets/a\n"
 
     def test_pidfile_always_rewritten_with_own_pid(
             self, tmp_path, monkeypatch):
         self._setup(tmp_path, monkeypatch, "424242", is_dashboard=False)
         dashboard.acquire_pidfile()
-        assert (tmp_path / "dashboard.pid").read_text() == str(os.getpid())
+        assert (tmp_path / "dashboard.pid").read_text() == f"{os.getpid()}\n/sockets/a\n"
 
 
 class TestPidIsDashboard:

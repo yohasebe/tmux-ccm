@@ -5,6 +5,7 @@ import os
 import time
 
 import ccm_agentview
+import ccm_core
 from ccm_constants import CCM_TMP_DIR
 from ccm_core import (
     build_project_list, external_permit_stands, log_caught_exception,
@@ -32,12 +33,7 @@ IDLE_REFRESH_INTERVAL = 6
 
 def popup_dashboard_alive():
     """True while a popup dashboard (or menu / tree / filter) runs."""
-    try:
-        pid = int(open(os.path.join(CCM_TMP_DIR, "dashboard.pid"), encoding="utf-8").read().strip())
-        os.kill(pid, 0)
-        return True
-    except (OSError, ValueError):
-        return False
+    return ccm_core.running_dashboard(CCM_TMP_DIR, "dashboard.pid") is not None
 
 
 class RefreshMixin:

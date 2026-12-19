@@ -105,7 +105,7 @@ def test_spool_unchanged_submission_is_held(monkeypatch, clock):
     monkeypatch.setattr(ccm_send, "_send_keys", lambda *a, **k: None)
     monkeypatch.setattr(ccm_send, "capture_composer_snapshot", lambda p: (composer_screen("❯ " + "\n".join(body)), None))
     pdir = Path(ccm_spool.SPOOL_ROOT) / "demo"
-    assert ccm_spool._deliver_one(_with_id(SendHelpers()._make_project()), str(pdir), msg_id + ".msg") is False
+    assert ccm_spool._deliver(_with_id(SendHelpers()._make_project()), str(pdir), [msg_id + ".msg"]) is False
     assert (pdir / "held" / (msg_id + ".msg")).exists()
     assert not (pdir / "delivered").exists()
 
@@ -138,7 +138,7 @@ def test_resend_removes_only_after_success(monkeypatch, success):
         with pytest.raises(SystemExit):
             ccm_spool.cmd_spool(args)
     assert path.exists() != success
-    assert not Path(str(path.parent.parent) + ".lock").exists()
+    assert not (path.parent.parent / ccm_spool._LOCK).exists()
 
 
 def test_held_cannot_be_resent(monkeypatch):

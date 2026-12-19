@@ -785,3 +785,41 @@ def test_doctor_names_why_this_server_is_not_autosaved(owned):
     owned.me = B
     assert (True, f'not autosaved from this tmux server: {owner.REASONS[owner.OTHER]}') \
         in snapshot.snapshot_diagnostics()
+
+
+@pytest.mark.parametrize('save', [
+    lambda: snapshot.save_outcome('_autosave'),
+    lambda: snapshot.cmd_prepare_logout(['--yes'])])
+def test_the_owner_is_recorded_before_the_snapshot_is_written(owned, monkeypatch, save):
+    """A save cut off after the snapshot must not leave it to be taken
+    by another server."""
+    owner.path().unlink()
+    seen = []
+    monkeypatch.setattr(store, 'write', lambda *a, **k: seen.append(recorded()) or True)
+    save()
+    assert seen == [A]
+
+
+def test_a_first_save_that_fails_leaves_no_owner(owned, monkeypatch):
+    owner.path().unlink()
+    monkeypatch.setattr(store, 'write', Mock(side_effect=OSError('disk full')))
+    with pytest.raises(OSError):
+        snapshot.save_outcome('_autosave')
+    assert recorded() is None
+
+
+@pytest.mark.parametrize('error', [OSError, KeyboardInterrupt])
+def test_a_snapshot_that_stays_written_keeps_its_owner(owned, monkeypatch, tmp_path, error):
+    """Cut off after the snapshot was replaced, whatever it says."""
+    owner.path().unlink()
+    show(monkeypatch, tmp_path, 'beta')
+    write = store.write
+
+    def cut_off(*args, **kwargs):
+        write(*args, **kwargs)
+        raise error
+    monkeypatch.setattr(store, 'write', cut_off)
+    with pytest.raises(error):
+        snapshot.save_outcome('_autosave')
+    assert saved_names() == ['beta']
+    assert recorded() == A
